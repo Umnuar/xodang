@@ -1,5 +1,5 @@
 import { getLoadedDictionary } from '@/features/home/home';
-import { classifyEntryKind, type EntryKind } from '@/services/dictionary.service';
+import { classifyEntryKind, type DictionaryEntry, type EntryKind } from '@/services/dictionary.service';
 import { getStorageItem } from '@/services/storage.service';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { snapshotFallback } from '@snapshot/data';
@@ -123,6 +123,11 @@ function isLegacyCachedEntry(raw: Record<string, unknown>): boolean {
 }
 
 const loadedGameVocabCache = new WeakMap<object[], GameWordPair[]>();
+let standaloneDictionary: DictionaryEntry[] = [];
+
+export function setGameDictionary(entries: DictionaryEntry[]): void {
+    standaloneDictionary = Array.isArray(entries) ? entries : [];
+}
 
 function normalizeAndDeduplicateList(
     rawList: Array<{
@@ -218,6 +223,18 @@ function sampleRandomItems<T>(items: T[], maxCount: number): T[] {
 }
 
 export function getAllGameVocab(): GameWordPair[] {
+    if (standaloneDictionary.length >= 4) {
+        const cached = loadedGameVocabCache.get(standaloneDictionary);
+        if (cached) {
+            return cached;
+        }
+        const standaloneMapped = normalizeAndDeduplicateList(standaloneDictionary);
+        if (standaloneMapped.length >= 4) {
+            loadedGameVocabCache.set(standaloneDictionary, standaloneMapped);
+            return standaloneMapped;
+        }
+    }
+
     const dict = getLoadedDictionary();
     if (Array.isArray(dict) && dict.length >= 4) {
         const cached = loadedGameVocabCache.get(dict);

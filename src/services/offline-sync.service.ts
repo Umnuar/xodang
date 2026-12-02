@@ -1,6 +1,7 @@
 import { APP_CONFIG } from '@/shared/constants/config';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { getStorageItemByKey, setStorageItemByKey } from './storage.service';
+import { isSupabaseConfigured, submitSupabaseContribution } from './supabase.service';
 
 export interface ContributionItem {
     id: string;
@@ -17,6 +18,16 @@ export function getAudioUrl(driveId: string): string {
     const cleanId = (driveId || '').trim();
     if (!cleanId || cleanId === 'null' || cleanId === 'undefined') {
         return '';
+    }
+    if (/^https?:\/\//i.test(cleanId)) {
+        try {
+            const parsed = new URL(cleanId);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                return cleanId;
+            }
+        } catch {
+            return '';
+        }
     }
     return `${APP_CONFIG.AUDIO_BASE_URL}/${encodeURIComponent(cleanId)}.webm`;
 }
@@ -87,6 +98,23 @@ export async function sendContribution(data: {
     const ext = getExtensionFromMime(mimeType);
     const baseName = sanitizeFilename(data.filename || data.name || 'audio') || 'audio';
     const filename = `${baseName}_${Date.now()}.${ext}`;
+
+    if (!data.endpointUrl && isSupabaseConfigured()) {
+        await submitSupabaseContribution({
+            type: data.type,
+            vietnamese: data.vietnamese,
+            xodang: data.xodang,
+            readingContent: data.readingContent,
+            contributorName: data.name,
+            filename,
+            blob: data.blob
+        });
+        return {
+            success: true,
+            message: 'Đã gửi đóng góp thành công vào hàng chờ kiểm duyệt'
+        };
+    }
+
     const targetUrl = (data.endpointUrl || APP_CONFIG.CONTRIBUTE_API_URL || APP_CONFIG.CONTRIBUTE_URL).trim();
 
     const controller = new AbortController();

@@ -3,6 +3,7 @@ import { showToast } from '@/components/toast';
 import { showLoading, hideLoading } from '@/components/loading-overlay';
 import { eventBus } from '@/utils/event-bus';
 import { sendContribution, isAppsScriptEndpoint } from '@/services/offline-sync.service';
+import { isSupabaseConfigured } from '@/services/supabase.service';
 import { enqueueContribution, flushContributionOutbox, getOutboxCount } from '@/services/contribution-outbox.service';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 import { APP_CONFIG } from '@/shared/constants/config';
@@ -56,6 +57,7 @@ function isNetworkOrTimeoutError(err: unknown): boolean {
 }
 
 function isUsingNoCorsAppsScript(): boolean {
+    if (isSupabaseConfigured()) return false;
     const targetUrl = (APP_CONFIG.CONTRIBUTE_API_URL || APP_CONFIG.CONTRIBUTE_URL || '').trim();
     return isAppsScriptEndpoint(targetUrl);
 }

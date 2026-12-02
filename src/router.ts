@@ -2,12 +2,16 @@ export type RouteChangeCallback = (route: string) => void | Promise<void>;
 
 export class HashRouter {
     private routes = new Set<string>();
+    private aliases = new Map<string, string>();
     private defaultRoute: string;
     private listener?: RouteChangeCallback;
 
-    constructor(routes: string[], defaultRoute: string = 'home') {
+    constructor(routes: string[], defaultRoute: string = 'home', aliases: Record<string, string> = {}) {
         this.routes = new Set(routes.map((route) => route.trim().toLowerCase()));
         this.defaultRoute = defaultRoute.trim().toLowerCase();
+        Object.entries(aliases).forEach(([alias, target]) => {
+            this.aliases.set(alias.trim().toLowerCase(), target.trim().toLowerCase());
+        });
     }
 
     init(callback: RouteChangeCallback): void {
@@ -17,7 +21,7 @@ export class HashRouter {
     }
 
     navigate(route: string): void {
-        const normalized = route.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+        const normalized = this.resolveRoute(route);
         const targetHash = `#${normalized}`;
         if (window.location.hash.toLowerCase() === targetHash) {
             this.handleRoute();
@@ -26,11 +30,18 @@ export class HashRouter {
         }
     }
 
+    private resolveRoute(rawRoute: string): string {
+        const cleaned = rawRoute.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+        const mapped = this.aliases.get(cleaned) || cleaned;
+        return this.routes.has(mapped) ? mapped : this.defaultRoute;
+    }
+
     private handleRoute(): void {
-        const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
-        const activeRoute = this.routes.has(hash) ? hash : this.defaultRoute;
+        const activeRoute = this.resolveRoute(window.location.hash);
         this.listener?.(activeRoute);
     }
 }
 
-export const router = new HashRouter(['home', 'contribute', 'quiz', 'game'], 'home');
+export const router = new HashRouter(['home', 'contribute', 'quiz', 'game', 'dashboard'], 'home', {
+    admin: 'dashboard'
+});

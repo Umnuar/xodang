@@ -5,6 +5,13 @@ import { getStorageItemByKey, setStorageItemByKey, removeStorageKeysByPrefix } f
 import { snapshotFallback } from '@snapshot/data';
 import { classifyEntryKind, normalizeUnicodeNFC, type DictionaryEntry } from './dictionary.service';
 import {
+    fetchSupabaseChatFaqs,
+    fetchSupabaseDictionaryEntries,
+    fetchSupabaseQuizItems,
+    isSupabaseConfigured,
+    type SupabaseDictionaryRow
+} from './supabase.service';
+import {
     clearDictionaryStore,
     isDictionaryStoreSupported,
     readStoredChunk,
@@ -375,6 +382,92 @@ export function clearSheetsCache(clearPersistent: boolean = false): void {
     }
 }
 
+function mapSupabaseDictRow(row: SupabaseDictionaryRow): DictionaryEntry {
+    const viet = normalizeUnicodeNFC(row.viet || '').trim();
+    const ethnic = normalizeUnicodeNFC(row.ethnic || '').trim();
+    const mappedKind = row.entry_kind === 'word'
+        ? 'word'
+        : (row.entry_kind === 'phrase' || row.entry_kind === 'sentence'
+            ? 'phrase'
+            : classifyEntryKind(viet, ethnic));
+    const entry: DictionaryEntry = {
+        viet,
+        ethnic,
+        kind: mappedKind
+    };
+    if (row.pronunciation) entry.pronunciation = normalizeUnicodeNFC(row.pronunciation).trim();
+    if (row.audio_url) entry.driveId = row.audio_url.trim();
+    if (row.example_viet) entry.exampleViet = normalizeUnicodeNFC(row.example_viet).trim();
+    if (row.example_ethnic) entry.exampleEthnic = normalizeUnicodeNFC(row.example_ethnic).trim();
+    return entry;
+}
+
+function mergeSupabaseDictionaryRows(
+    baseEntries: DictionaryEntry[],
+    sbRows: SupabaseDictionaryRow[]
+): DictionaryEntry[] {
+    if (sbRows.length >= Math.max(100, Math.floor(baseEntries.length * 0.5))) {
+        const added = sbRows
+            .filter((row) => !row.is_hidden && row.source_index === null)
+            .sort((a, b) => b.id - a.id)
+            .map(mapSupabaseDictRow);
+        const core = sbRows
+            .filter((row) => !row.is_hidden && row.source_index !== null)
+            .map(mapSupabaseDictRow);
+        return [...added, ...core];
+    }
+
+    const overlayByKey = new Map<string, SupabaseDictionaryRow>();
+    for (const row of sbRows) {
+        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+        overlayByKey.set(key, row);
+    }
+
+    const consumedKeys = new Set<string>();
+    const merged: DictionaryEntry[] = [];
+
+    for (const base of baseEntries) {
+        const key = `${normalizeUnicodeNFC(base.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(base.ethnic).trim().toLowerCase()}`;
+        const override = overlayByKey.get(key);
+        if (override) {
+            consumedKeys.add(key);
+            if (!override.is_hidden) {
+                merged.push(mapSupabaseDictRow(override));
+            }
+        } else {
+            merged.push(base);
+        }
+    }
+
+    const extraAdded: DictionaryEntry[] = [];
+    for (const row of sbRows) {
+        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+        if (!consumedKeys.has(key) && !row.is_hidden) {
+            extraAdded.push(mapSupabaseDictRow(row));
+        }
+    }
+
+    return [...extraAdded.reverse(), ...merged];
+}
+
+async function overlaySupabaseDictionaryIfConfigured(baseEntries: DictionaryEntry[]): Promise<DictionaryEntry[]> {
+    if (!isSupabaseConfigured()) {
+        return baseEntries;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return baseEntries;
+    }
+    try {
+        const sbRows = await fetchSupabaseDictionaryEntries();
+        if (!Array.isArray(sbRows) || sbRows.length === 0) {
+            return baseEntries;
+        }
+        return mergeSupabaseDictionaryRows(baseEntries, sbRows);
+    } catch {
+        return baseEntries;
+    }
+}
+
 export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
     if (dictionaryMemoryCache && dictionaryMemoryCache.length > 0) {
         return dictionaryMemoryCache;
@@ -391,8 +484,9 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
         ]);
 
         if (storedWords && storedPhrases) {
-            const entries = unpackDictionaryChunks(storedWords.data, storedPhrases.data);
-            if (entries.length > 0) {
+            const baseEntries = unpackDictionaryChunks(storedWords.data, storedPhrases.data);
+            if (baseEntries.length > 0) {
+                const entries = await overlaySupabaseDictionaryIfConfigured(baseEntries);
                 dictionaryMemoryCache = entries;
                 if (!hasTriggeredBackgroundSync) {
                     hasTriggeredBackgroundSync = true;
@@ -414,8 +508,7 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
             ]);
 
             if (wordsRows && phrasesRows) {
-                const entries = unpackDictionaryChunks(wordsRows, phrasesRows);
-                dictionaryMemoryCache = entries;
+                const baseEntries = unpackDictionaryChunks(wordsRows, phrasesRows);
                 if (isDictionaryStoreSupported()) {
                     await Promise.all([
                         persistManifestChunk('words', wordsRows, manifest.chunks.words.sha256),
@@ -424,11 +517,13 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
                     ]);
                     void requestPersistentStorage();
                 }
+                const entries = await overlaySupabaseDictionaryIfConfigured(baseEntries);
+                dictionaryMemoryCache = entries;
                 return entries;
             }
         }
 
-        const fallback = mapSnapshotDictionaryFallback();
+        const fallback = await overlaySupabaseDictionaryIfConfigured(mapSnapshotDictionaryFallback());
         if (fallback.length > 0) {
             dictionaryMemoryCache = fallback;
         }
@@ -443,9 +538,45 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
 }
 
 export async function fetchChatData(): Promise<string[][]> {
+    if (isSupabaseConfigured() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+            const sbFaqs = await fetchSupabaseChatFaqs();
+            if (Array.isArray(sbFaqs) && sbFaqs.length > 0) {
+                const rows = sbFaqs.map((row) => [
+                    normalizeUnicodeNFC(row.question || '').trim(),
+                    normalizeUnicodeNFC(row.answer || '').trim()
+                ]);
+                memoryCache.set(APP_CONFIG.CHAT_RANGE, rows);
+                return rows;
+            }
+        } catch {
+            void 0;
+        }
+    }
     return fetchStaticRowChunkWithCache('chat', APP_CONFIG.CHAT_RANGE, snapshotFallback.chat);
 }
 
 export async function fetchQuizData(): Promise<string[][]> {
+    if (isSupabaseConfigured() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+            const sbQuizzes = await fetchSupabaseQuizItems();
+            if (Array.isArray(sbQuizzes) && sbQuizzes.length > 0) {
+                const rows = sbQuizzes.map((row) => [
+                    String(row.id || ''),
+                    normalizeUnicodeNFC(row.question || '').trim(),
+                    normalizeUnicodeNFC(row.option_a || '').trim(),
+                    normalizeUnicodeNFC(row.option_b || '').trim(),
+                    normalizeUnicodeNFC(row.option_c || '').trim(),
+                    normalizeUnicodeNFC(row.option_d || '').trim(),
+                    String(row.correct_answer || 'A'),
+                    normalizeUnicodeNFC(row.category || 'Chung').trim()
+                ]);
+                memoryCache.set(APP_CONFIG.QUIZ_RANGE, rows);
+                return rows;
+            }
+        } catch {
+            void 0;
+        }
+    }
     return fetchStaticRowChunkWithCache('quiz', APP_CONFIG.QUIZ_RANGE, snapshotFallback.quiz);
 }

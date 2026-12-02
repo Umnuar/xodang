@@ -14,9 +14,12 @@ export const APP_CONFIG = {
     DATA_BASE_URL: stripTrailingSlashes(viteEnv.VITE_DATA_BASE_URL || nodeEnv.VITE_DATA_BASE_URL || './data'),
     AUDIO_BASE_URL: stripTrailingSlashes(viteEnv.VITE_AUDIO_BASE_URL || nodeEnv.VITE_AUDIO_BASE_URL || './audio'),
     AUDIO_CACHE_NAME: 'tudien-audio',
-    APP_CACHE_NAME: 'tudien-modular-v10.0.4',
+    APP_CACHE_NAME: 'tudien-modular-v10.0.5',
     REQUEST_TIMEOUT_MS: 8000,
-    UPLOAD_TIMEOUT_MS: 45000
+    UPLOAD_TIMEOUT_MS: 45000,
+    DASHBOARD_SYNC_URL: (viteEnv.VITE_DASHBOARD_SYNC_URL || nodeEnv.VITE_DASHBOARD_SYNC_URL || '').trim(),
+    SUPABASE_URL: stripTrailingSlashes(viteEnv.VITE_SUPABASE_URL || nodeEnv.VITE_SUPABASE_URL || ''),
+    SUPABASE_ANON_KEY: (viteEnv.VITE_SUPABASE_ANON_KEY || nodeEnv.VITE_SUPABASE_ANON_KEY || '').trim()
 } as const;
 
 export const GOOGLE_CONFIG = {

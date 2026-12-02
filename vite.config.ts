@@ -14,7 +14,8 @@ export default defineConfig(({ command }) => ({
         {
             name: 'html-transform-csp',
             transformIndexHtml(html, ctx) {
-                if (command === 'build' && ctx.filename && path.basename(ctx.filename) === 'index.html') {
+                const htmlBasename = ctx.filename ? path.basename(ctx.filename) : '';
+                if (command === 'build' && (htmlBasename === 'index.html' || htmlBasename === 'games.html')) {
                     const appendEnvOrigin = (sources: string[], rawUrl: string | undefined) => {
                         if (!rawUrl) return;
                         try {
@@ -41,6 +42,8 @@ export default defineConfig(({ command }) => ({
                     appendEnvOrigin(connectSources, process.env.VITE_DATA_BASE_URL);
                     appendEnvOrigin(connectSources, process.env.VITE_AUDIO_BASE_URL);
                     appendEnvOrigin(mediaSources, process.env.VITE_AUDIO_BASE_URL);
+                    appendEnvOrigin(connectSources, process.env.VITE_SUPABASE_URL);
+                    appendEnvOrigin(mediaSources, process.env.VITE_SUPABASE_URL);
                     const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src ${mediaSources.join(' ')}; connect-src ${connectSources.join(' ')}; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data:;">`;
                     return html.replace(/<head(\s[^>]*)?>/i, (match) => `${match}\n    ${cspMeta}`);
                 }
@@ -65,6 +68,7 @@ export default defineConfig(({ command }) => ({
         rollupOptions: {
             input: {
                 main: path.resolve(__dirname, 'index.html'),
+                games: path.resolve(__dirname, 'games.html'),
                 sw: path.resolve(__dirname, 'src/service-worker.ts')
             },
             output: {

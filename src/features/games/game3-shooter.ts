@@ -275,9 +275,9 @@ export class Game3Shooter {
         if (!this.canvas) return;
         const wrap = this.container.querySelector<HTMLElement>('.shooter-canvas-wrap');
         const measuredW = wrap?.clientWidth || this.container.clientWidth || 0;
-        const nextW = measuredW > 0 ? Math.max(320, Math.min(920, Math.floor(measuredW))) : 600;
+        const nextW = measuredW > 0 ? Math.max(320, Math.min(1040, Math.floor(measuredW))) : 600;
         const viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
-        const nextH = measuredW > 0 ? Math.max(360, Math.min(520, Math.round(viewportH * 0.54))) : 420;
+        const nextH = measuredW > 0 ? Math.max(360, Math.min(680, Math.floor(viewportH - 185))) : 420;
         const nextDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
         this.logicalWidth = nextW;

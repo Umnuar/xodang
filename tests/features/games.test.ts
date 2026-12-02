@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import gamesHtml from '@/features/games/games.html?raw';
+import navbarHtml from '@/components/navbar/navbar.html?raw';
 import { initGames, launchGame, exitToMenu, getActiveGame, getCurrentScore } from '@/features/games/games';
+import { getAllGameVocab, setGameDictionary } from '@/features/games/game-data';
+import { initNavbar } from '@/components/navbar/navbar';
 import { eventBus } from '@/utils/event-bus';
 import { Game1Memory } from '@/features/games/game1-memory';
 import { Game2Catcher } from '@/features/games/game2-catcher';
@@ -51,6 +54,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         exitToMenu();
         closeCertificateModal();
         closeAllLeaderboardModals();
+        setGameDictionary([]);
         snapshotFallback.dictionary = originalDictionary;
         vi.useRealTimers();
         vi.restoreAllMocks();
@@ -577,5 +581,52 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         game4.destroy();
         vi.advanceTimersByTime(1000);
         expect(onComplete4).not.toHaveBeenCalled();
+    });
+
+    it('supports standalone dictionary feed, full-viewport focus layout, and Escape pause toggle', () => {
+        setGameDictionary([
+            { viet: 'Con voi', ethnic: 'Rôi' },
+            { viet: 'Con gà', ethnic: 'Í' },
+            { viet: 'Con cá', ethnic: 'Ka' },
+            { viet: 'Con chim', ethnic: 'Chêm' }
+        ]);
+        const standaloneVocab = getAllGameVocab();
+        expect(standaloneVocab.some((item) => item.viet === 'Con voi' && item.ethnic === 'Rôi')).toBe(true);
+
+        launchGame('game2', 1, 0);
+        const activeView = document.getElementById('gameActiveView')!;
+        const previewPanel = document.getElementById('vocabPreviewPanel')!;
+        const pauseBtn = document.getElementById('btnPauseGame') as HTMLButtonElement;
+
+        expect(activeView.style.display).toBe('flex');
+        expect(previewPanel.style.display).toBe('flex');
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
+
+        document.getElementById('btnStartFromPreview')!.click();
+        expect(previewPanel.style.display).toBe('none');
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(pauseBtn.getAttribute('aria-pressed')).toBe('true');
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('links navbar game entries cleanly to standalone games.html without SPA preventDefault', () => {
+        document.body.innerHTML = navbarHtml;
+        initNavbar();
+
+        const gameLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.menu-link[data-external-page="games"]'));
+        expect(gameLinks.length).toBe(2);
+        for (const link of gameLinks) {
+            expect(link.getAttribute('href')).toBe('./games.html');
+            expect(link.dataset.section).toBeUndefined();
+            const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+            const notCancelled = link.dispatchEvent(clickEvent);
+            expect(notCancelled).toBe(true);
+            expect(clickEvent.defaultPrevented).toBe(false);
+        }
     });
 });

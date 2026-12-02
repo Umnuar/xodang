@@ -47,6 +47,7 @@ export function showSection(sectionId: string): void {
         section.classList.remove('active');
     });
     targetSection.classList.add('active');
+    document.body.classList.toggle('dashboard-mode', sectionId === 'dashboard');
 
     setActiveNavLink(sectionId);
 
@@ -65,11 +66,13 @@ export function initNavbar(): void {
         const target = e.target as HTMLElement;
         const link = target.closest('.menu-link') as HTMLAnchorElement | null;
         if (link) {
-            e.preventDefault();
-            const sectionId = link.dataset.section || link.getAttribute('href')?.replace('#', '');
-            if (sectionId) {
-                router.navigate(sectionId);
+            const href = link.getAttribute('href') || '';
+            const sectionId = link.dataset.section || (href.startsWith('#') ? href.slice(1) : '');
+            if (!sectionId) {
+                return;
             }
+            e.preventDefault();
+            router.navigate(sectionId);
         }
     };
 

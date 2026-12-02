@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tudien-modular-v10.0.4';
+const CACHE_NAME = 'tudien-modular-v10.0.5';
 const AUDIO_CACHE_NAME = 'tudien-audio';
 const STT_RUNTIME_CACHE_NAME = 'tudien-stt-runtime';
 const OFFLINE_URL = './offline.html';
@@ -6,6 +6,7 @@ const OFFLINE_URL = './offline.html';
 const STATIC_PRECACHE = [
     './',
     './index.html',
+    './games.html',
     './offline.html',
     './manifest.json',
     './theme-init.js',

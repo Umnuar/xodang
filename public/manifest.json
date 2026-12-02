@@ -106,7 +106,7 @@
       "name": "Trò chơi từ vựng",
       "short_name": "Trò chơi",
       "description": "Luyện ghi nhớ từ vựng qua trò chơi",
-      "url": "./#game",
+      "url": "./games.html",
       "icons": [
         {
           "src": "./icons/icon-96x96.png",

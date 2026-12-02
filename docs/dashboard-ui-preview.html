@@ -1,0 +1,3184 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bàn kiểm duyệt từ vựng Xơ Đăng</title>
+<link rel="stylesheet" href="../public/fonts/be-vietnam-pro/be-vietnam-pro.css">
+<style>
+:root {
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --bg-canvas: #fbfbfa;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f4f4f0;
+  --bg-surface-hover: #f5f5f3;
+  --bg-surface-subtle: #f8f8f6;
+
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-tertiary: #6b6661;
+  --text-inverse: #ffffff;
+
+  --border-subtle: #e7e5e4;
+  --border-default: #d6d3d1;
+  --border-strong: #a8a29e;
+
+  --color-primary: #1e7e48;
+  --color-primary-hover: #166534;
+  --color-primary-light: #e8f5e9;
+
+  --color-secondary: #c05621;
+  --color-secondary-light: #feebc8;
+
+  --color-tertiary: #2c5282;
+  --color-tertiary-light: #ebf8ff;
+
+  --color-warning: #d97706;
+  --color-warning-light: #fef3c7;
+  --color-danger: #dc2626;
+  --color-danger-light: #fef2f2;
+  --color-info: #0284c7;
+
+  --rail-width: 244px;
+  --header-height: 56px;
+}
+
+body.dark-mode {
+  --bg-canvas: #0f1012;
+  --bg-surface: #17181b;
+  --bg-surface-elevated: #1f2124;
+  --bg-surface-hover: #27292d;
+  --bg-surface-subtle: #141518;
+
+  --text-primary: #e8e8ea;
+  --text-secondary: #a0a3a8;
+  --text-tertiary: #8b909a;
+  --text-inverse: #0f1012;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  --color-primary: #34d399;
+  --color-primary-hover: #10b981;
+  --color-primary-light: rgba(52, 211, 153, 0.12);
+
+  --color-secondary: #fbbf24;
+  --color-secondary-light: rgba(251, 191, 36, 0.14);
+
+  --color-tertiary: #60a5fa;
+  --color-tertiary-light: rgba(96, 165, 250, 0.14);
+
+  --color-warning: #fbbf24;
+  --color-warning-light: rgba(251, 191, 36, 0.12);
+  --color-danger: #f87171;
+  --color-danger-light: rgba(248, 113, 113, 0.12);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--color-tertiary);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--header-height);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 13px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.brand-text {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.brand-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.brand-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.btn:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--text-inverse);
+}
+
+.btn-primary:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.btn-secondary {
+  background: var(--color-secondary-light);
+  border-color: var(--color-secondary);
+  color: var(--color-secondary);
+}
+
+.btn-danger {
+  background: var(--color-danger-light);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.btn-sm {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pill-primary {
+  background: var(--color-primary-light);
+  border-color: transparent;
+  color: var(--color-primary);
+}
+
+.pill-secondary {
+  background: var(--color-secondary-light);
+  border-color: transparent;
+  color: var(--color-secondary);
+}
+
+.pill-tertiary {
+  background: var(--color-tertiary-light);
+  border-color: transparent;
+  color: var(--color-tertiary);
+}
+
+.pill-danger {
+  background: var(--color-danger-light);
+  border-color: transparent;
+  color: var(--color-danger);
+}
+
+.chip-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ref-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.ref-list li {
+  margin-bottom: 3px;
+}
+
+.shell {
+  display: flex;
+  min-height: calc(100vh - var(--header-height));
+}
+
+.rail {
+  width: var(--rail-width);
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rail-group-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 10px 10px 4px;
+}
+
+.rail-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 3px;
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.rail-item:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.rail-item.active {
+  background: var(--bg-surface-elevated);
+  border-left-color: var(--color-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rail-foot {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.route-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border-subtle);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 26px 40px;
+  max-width: 1380px;
+}
+
+.view-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.view-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.view-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.kpi-ledger {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  margin-bottom: 18px;
+}
+
+.kpi-cell {
+  padding: 14px 16px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.kpi-cell:last-child {
+  border-right: none;
+}
+
+.kpi-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.kpi-num {
+  margin-top: 4px;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.kpi-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.panel-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.rounds-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.round-step {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  padding: 12px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.round-step:hover {
+  background: var(--bg-surface-hover);
+}
+
+.round-step.active {
+  background: var(--color-primary-light);
+  border-color: var(--color-primary);
+}
+
+.round-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.round-scope {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.round-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.legend-list {
+  flex: 1;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.legend-row:hover,
+.legend-row.active {
+  background: var(--bg-surface-elevated);
+}
+
+.legend-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.subtabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.subtab {
+  height: 31px;
+  padding: 0 12px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subtab.active {
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  border-color: var(--text-primary);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.input, .select, .textarea {
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  border-radius: 4px;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+
+.input, .select {
+  height: 32px;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-surface);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+th, td {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--bg-surface-elevated);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+tr:hover td {
+  background: var(--bg-surface-subtle);
+}
+
+.kwic-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.kwic-queue {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.kwic-queue-list {
+  max-height: 540px;
+  overflow-y: auto;
+}
+
+.kwic-item {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kwic-item:last-child {
+  border-bottom: none;
+}
+
+.kwic-item:hover {
+  background: var(--bg-surface-hover);
+}
+
+.kwic-item.active {
+  background: var(--color-primary-light);
+  border-left: 3px solid var(--color-primary);
+}
+
+.kwic-word-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kwic-word {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.kwic-desk {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 18px 20px;
+}
+
+.kwic-sentence-box {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  border-radius: 4px;
+  padding: 11px 13px;
+  margin-bottom: 9px;
+}
+
+.kwic-hit {
+  background: var(--color-secondary-light);
+  color: var(--text-primary);
+  padding: 0 3px;
+  border-radius: 2px;
+  font-weight: 700;
+}
+
+.warn-banner {
+  background: var(--color-danger-light);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
+  padding: 7px 10px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+
+.ok-banner {
+  background: var(--color-primary-light);
+  border: 1px solid var(--color-primary);
+  color: var(--color-primary);
+  padding: 7px 10px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 16, 18, 0.48);
+  display: none;
+  justify-content: flex-end;
+}
+
+.drawer-backdrop.open {
+  display: flex;
+}
+
+.drawer {
+  width: min(480px, 100vw);
+  height: 100%;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-subtle);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(15, 16, 18, 0.54);
+  display: none;
+  place-items: center;
+  padding: 16px;
+}
+
+.modal-backdrop.open {
+  display: grid;
+}
+
+.modal {
+  width: min(400px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.toast {
+  position: fixed;
+  bottom: 18px;
+  right: 20px;
+  z-index: 80;
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  padding: 9px 14px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  max-width: 420px;
+  display: none;
+}
+
+.toast.open {
+  display: block;
+}
+
+.corpus-card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: 4px;
+  padding: 13px 15px;
+  margin-bottom: 10px;
+}
+
+.corpus-xd {
+  font-size: 14.5px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.corpus-vi {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+@media (max-width: 1040px) {
+  .kpi-ledger,
+  .rounds-grid,
+  .charts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kwic-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .shell {
+    flex-direction: column;
+  }
+  .rail {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .rail-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .rail-group-label,
+  .rail-foot {
+    display: none;
+  }
+  .rail-item {
+    width: auto;
+    white-space: nowrap;
+    border-left: none;
+    border-bottom: 2px solid transparent;
+  }
+  .rail-item.active {
+    border-left-color: transparent;
+    border-bottom-color: var(--color-primary);
+  }
+  .main {
+    padding: 16px;
+  }
+  .kpi-ledger,
+  .rounds-grid,
+  .charts-grid,
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+  .kpi-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .kpi-cell:last-child {
+    border-bottom: none;
+  }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">XĐ</div>
+    <div class="brand-text">
+      <span class="brand-title">Bàn kiểm duyệt từ vựng Xơ Đăng</span>
+      <span class="brand-sub">Tổng hợp 35.479 mục tiếng Xơ Đăng · 13 bảng dữ liệu</span>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button type="button" class="btn" id="btn-auth"></button>
+    <button type="button" class="btn" id="btn-outbox"></button>
+    <button type="button" class="btn" id="btn-export">Tải bảng Excel (.csv)</button>
+    <button type="button" class="btn" id="btn-theme">Nền tối</button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="rail">
+    <div>
+      <div class="rail-group-label">Mục lục kiểm duyệt</div>
+      <nav class="rail-nav" id="rail-nav" aria-label="Danh mục chính"></nav>
+    </div>
+    <div class="rail-foot">
+      <div class="route-note">Khu vực riêng cho giáo viên</div>
+      <div>Giữ nguyên 1.259 file ghi âm</div>
+      <div>Tự động chuẩn hóa dấu chữ</div>
+    </div>
+  </aside>
+
+  <main class="main" id="main-view"></main>
+</div>
+
+<div class="drawer-backdrop" id="outbox-backdrop" role="dialog" aria-modal="true" aria-label="Danh sách chờ lưu lên Google Trang tính">
+  <div class="drawer">
+    <div class="panel-head" style="margin-bottom: 0;">
+      <div>
+        <h2 class="panel-title">Danh sách chờ lưu</h2>
+        <div class="panel-sub">Các chỉnh sửa mới sẽ được gộp lại để lưu lên Google Trang tính</div>
+      </div>
+      <button type="button" class="btn btn-sm" id="btn-close-outbox">Đóng</button>
+    </div>
+    <div id="outbox-list"></div>
+    <div style="margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border-subtle); padding-top: 12px;">
+      <button type="button" class="btn btn-primary" id="btn-sync-now">Lưu tất cả lên Google Trang tính (Mô phỏng)</button>
+      <button type="button" class="btn" id="btn-clear-outbox">Xóa danh sách</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="pin-backdrop" role="dialog" aria-modal="true" aria-label="Mở khóa biên tập giáo viên">
+  <form class="modal" id="pin-form">
+    <h2 class="panel-title">Mở khóa biên tập giáo viên</h2>
+    <div class="panel-sub">Dành cho giáo viên phụ trách kiểm duyệt. Nhập mã dùng thử: <span style="font-weight: 700;">2026</span></div>
+    <label for="pin-input" style="font-size: 12.5px; font-weight: 600;">Mã xác nhận giáo viên</label>
+    <input type="password" id="pin-input" class="input" placeholder="Nhập 2026 để mở khóa" autocomplete="off">
+    <div id="pin-error" class="warn-banner" style="display: none; margin-top: 0;"></div>
+    <div style="display: flex; justify-content: flex-end; gap: 8px;">
+      <button type="button" class="btn" id="btn-pin-cancel">Hủy</button>
+      <button type="submit" class="btn btn-primary">Xác nhận mở khóa</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  var SVG_NS = 'http:' + '/' + '/www.w3.org/2000/svg';
+
+  var SHEET_LABELS = {
+    Tu_Dien: 'Từ điển chính',
+    Loi_P0_Can_Sua: 'Mục cần sửa gấp',
+    Game: 'Câu hỏi trò chơi',
+    Data_Tracnghiem: 'Trắc nghiệm',
+    Data_Chat: 'Hỏi đáp nhanh',
+    Tu_Don_VOV4_KWIC_Cho_Duyet: 'Từ mới báo VOV4'
+  };
+
+  var FIELD_LABELS = {
+    Tu_Xo_Dang: 'Từ Xơ Đăng sửa lại',
+    Cau_Hoi: 'Câu hỏi tiếng Việt',
+    Ghi_Chu_Doi_Chieu: 'Ghi chú kiểm duyệt',
+    Nghia_Viet_Chot: 'Nghĩa tiếng Việt đã chọn',
+    DakTo_Trang_Thai: 'Cách viết Kon Tum & Trạng thái'
+  };
+
+  var FLAG_LABELS = {
+    EMPTY_TARGET_XD: 'Trống nghĩa Xơ Đăng',
+    UNACCENTED_VIETNAMESE_LEAK: 'Nghi lẫn chữ Việt / thiếu dấu',
+    IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED: 'Chưa dịch (trùng tiếng Việt)',
+    P0_THIEU_CAU_HOI_GOC: 'Thiếu câu hỏi tiếng Việt',
+    P0_MAT_DAU_CAN_RA: 'Thiếu dấu thanh cần rà',
+    P1_CAN_RA_TIEN_TO_KUE: 'Cần rà tiền tố Kuê̆'
+  };
+
+  var PRIORITY_LABELS = {
+    P1_RAT_PHO_BIEN: 'Rất hay gặp',
+    P2_PHO_BIEN: 'Hay gặp',
+    P3_BO_SUNG: 'Bổ sung'
+  };
+
+  var ORIGIN_LABELS = {
+    VOV4_MOI_HOAN_TOAN: 'Từ mới hoàn toàn',
+    VOV4_BIEN_THE_CHINH_TA: 'Cách viết khác trên báo',
+    CAU_SONG_NGU_MOI: 'Từ mới trong câu mẫu'
+  };
+
+  var KWIC_DECISION_LABELS = {
+    CHOT_THEM_TU_DIEN: 'Thêm thành từ mới vào Từ điển',
+    BO_SUNG_BIEN_THE_VOV4: 'Gắn làm cách viết khác (biến thể)',
+    GIU_NGUYEN_CHUA_CHOT: 'Để lại, cần trao đổi thêm',
+    BO_QUA_TU_LOI: 'Bỏ qua (lỗi gõ hoặc tên riêng)'
+  };
+
+  var TUDIEN_STATUS_LABELS = {
+    DA_XAC_THUC_DA_NGUON: 'Đã kiểm chứng nhiều nguồn',
+    CHUAN_NGUON_A: 'Chuẩn theo tài liệu gốc',
+    CAN_GIAO_VIEN_DUYET: 'Cần giáo viên xem lại',
+    DA_KHOI_PHUC_TU_VXD2008: 'Khôi phục từ Từ điển 2008'
+  };
+
+  var SOURCE_CODE_LABELS = {
+    TUDIEN_APP: 'Bản App',
+    TUDIEN_COPYSHEET1: 'Bảng phụ 1',
+    TUDIEN_DATACU: 'Dữ liệu cũ',
+    VXD2008: 'Từ điển 2008',
+    CHINH_DIU_2017: 'Chinh & Dịu 2017',
+    WIKTIONARY_SED: 'Wiktionary'
+  };
+
+  var WORKBOOK_METRICS = {
+    totalRows: 35479,
+    sheetCounts: {
+      Tu_Dien: 9203,
+      Data_Tracnghiem: 221,
+      Data_Chat: 39,
+      Game: 153,
+      Tu_Vung_Hoc_Thuat_IPA: 4023,
+      Tu_Vung_Dia_Phuong_Xo_Dang: 885,
+      Cum_Tu_Thuat_Ngu_VOV4: 1800,
+      Kho_Cau_Mau_Song_Ngu: 6252,
+      Kho_Cau_VOV4_Day_Du: 11086,
+      Tu_Don_VOV4_KWIC_Cho_Duyet: 1755,
+      Loi_P0_Can_Sua: 29,
+      Tong_Quan_Tu_Dien_Tong: 22,
+      Nguon_Va_Quy_Trinh: 11
+    },
+    tuDienAudio: 1242,
+    tuDienStatus: [
+      { key: 'DA_XAC_THUC_DA_NGUON', label: 'Đã kiểm chứng nhiều nguồn', count: 3862, color: '#1e7e48' },
+      { key: 'CHUAN_NGUON_A', label: 'Chuẩn theo tài liệu gốc', count: 2271, color: '#2c5282' },
+      { key: 'CAN_GIAO_VIEN_DUYET', label: 'Cần giáo viên xem lại', count: 2015, color: '#d97706' },
+      { key: 'DA_KHOI_PHUC_TU_VXD2008', label: 'Khôi phục từ Từ điển 2008', count: 1031, color: '#0284c7' },
+      { key: 'DA_GIONG_CAU', label: 'Đã đối chiếu báo song ngữ', count: 24, color: '#c05621' }
+    ],
+    kwicPriority: [
+      { key: 'P1_RAT_PHO_BIEN', label: 'Rất hay gặp', count: 387, color: '#c05621' },
+      { key: 'P2_PHO_BIEN', label: 'Hay gặp', count: 432, color: '#d97706' },
+      { key: 'P3_BO_SUNG', label: 'Bổ sung', count: 936, color: '#2c5282' }
+    ],
+    kwicOrigin: [
+      { key: 'VOV4_MOI_HOAN_TOAN', label: 'Từ mới hoàn toàn', count: 692, color: '#1e7e48' },
+      { key: 'VOV4_BIEN_THE_CHINH_TA', label: 'Cách viết khác trên báo', count: 612, color: '#c05621' },
+      { key: 'CAU_SONG_NGU_MOI', label: 'Từ mới trong câu mẫu', count: 451, color: '#2c5282' }
+    ],
+    vovCategories: [
+      { slug: 'iva-suc-khoe', label: 'Ivá — Sức khỏe', group: 'Thời sự & Chính sách', sentences: 2327, articles: 217, words: 75022 },
+      { slug: 'thon-pole-neo-nong-thon-moi', label: 'Thôn pơlê nếo — Nông thôn mới', group: 'Thời sự & Chính sách', sentences: 1952, articles: 217, words: 63882 },
+      { slug: 'pei-chiak-nha-nong', label: 'Pêi chiâk — Nhà nông', group: 'Thời sự & Chính sách', sentences: 1649, articles: 217, words: 58476 },
+      { slug: 'mohno-tua-lem-tro-van-hoa', label: 'Mơhno túa lĕm tro — Văn hóa', group: 'Dân gian & Văn hóa', sentences: 1392, articles: 216, words: 51378 },
+      { slug: 'troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song', label: 'Troăng mơ’no — Chính sách & Cuộc sống', group: 'Thời sự & Chính sách', sentences: 1356, articles: 217, words: 49429 },
+      { slug: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', label: 'Tơdroăng nếo — Thời sự xã hội', group: 'Thời sự & Chính sách', sentences: 1036, articles: 217, words: 40915 },
+      { slug: 'pro-poro-san-khau-truyen-thanh', label: 'Pro pơro — Sân khấu truyền thanh', group: 'Dân gian & Văn hóa', sentences: 619, articles: 208, words: 15005 },
+      { slug: 'cheh-xo-ing-pole-pola-van-nghe-dan-gian', label: 'Chêh xô ing — Văn nghệ dân gian', group: 'Dân gian & Văn hóa', sentences: 488, articles: 210, words: 13762 },
+      { slug: 'topui-ing-rojiu-phat-thanh', label: 'Tơpui ing rơjiu — Phát thanh', group: 'Thời sự & Chính sách', sentences: 267, articles: 201, words: 23724 }
+    ],
+    derivativePrefixes: [
+      { prefix: 'tơ-', role: 'Tương hỗ / danh hóa / phản thân', hits: 24340 },
+      { prefix: 'pơ-', role: 'Gây khiến / tác động', hits: 17459 },
+      { prefix: 'kơ-', role: 'Danh từ / phẩm chất / động vật', hits: 10171 },
+      { prefix: 'mơ-', role: 'Động từ / trạng thái nội tại', hits: 9437 },
+      { prefix: 'rơ-', role: 'Trạng thái / láy tính chất', hits: 6324 },
+      { prefix: 'hơ-', role: 'Danh từ / tính từ mở rộng', hits: 3620 }
+    ],
+    dialectSubgroups: [
+      { code: 'Tơ Đrá (Didrá)', total: 326 },
+      { code: 'Tơ Đrá (Mơdra)', total: 289 },
+      { code: 'Tơ Đrá (Todrah)', total: 249 },
+      { code: 'Ca Dong (Quảng Ngãi)', total: 13 },
+      { code: 'Mơ Nâm (Monom)', total: 8 }
+    ]
+  };
+
+  var VOV_CAT_LABELS = {};
+  WORKBOOK_METRICS.vovCategories.forEach(function (c) {
+    VOV_CAT_LABELS[c.slug] = c.label;
+  });
+
+  var TEACHER_ROUNDS = [
+    {
+      id: 1,
+      title: 'Vòng 1: Sửa gấp lỗi nặng',
+      scope: '29 mục lỗi + 14 câu trò chơi thiếu đề + Câu 8 Trắc nghiệm',
+      summary: 'Ưu tiên làm trước: điền nghĩa Xơ Đăng đang bị trống, sửa 5 từ còn lẫn chữ tiếng Việt, và viết bổ sung 14 câu hỏi cho phần Trò chơi.',
+      actionTab: 'p0qa',
+      actionSubTab: 'p0',
+      actionLabel: 'Mở danh sách cần sửa gấp'
+    },
+    {
+      id: 2,
+      title: 'Vòng 2: Thống nhất cách viết',
+      scope: 'Cách viết Kon Tum và báo VOV4 + Hệ đếm Thứ + Tiền tố Kuê̆',
+      summary: 'Chọn cách hiển thị song song giữa sách chuẩn Kon Tum và báo VOV4, rà lại cách gọi Thứ Hai (hai môi hay hai péa) cùng 13 thẻ có tiền tố Kuê̆.',
+      actionTab: 'tudiendb',
+      actionSubTab: null,
+      actionLabel: 'Đối chiếu Từ điển chính'
+    },
+    {
+      id: 3,
+      title: 'Vòng 3: Đặt nghĩa từ mới',
+      scope: '1.755 từ mới trên báo VOV4 (ưu tiên 387 từ rất hay gặp)',
+      summary: 'Đọc 3 câu ví dụ báo chí có sẵn để chốt nghĩa tiếng Việt cho những từ xuất hiện hàng nghìn lần như mâu (6.383), vâ (4.061), châ (3.686), ngăn (3.399).',
+      actionTab: 'kwic',
+      actionSubTab: null,
+      actionLabel: 'Vào bàn đặt nghĩa từ mới'
+    },
+    {
+      id: 4,
+      title: 'Vòng 4: Đối chiếu pháp quy & vùng miền',
+      scope: 'Quyết định 748 UBND Kon Tum + 4.023 từ học thuật + 885 từ vùng miền',
+      summary: 'Kiểm tra đối chiếu bảng chữ cái theo Quyết định 748 của tỉnh Kon Tum và rà tách bạch nhóm Tơ Đrá, Ca Dong, Mơ Nâm trước khi đưa lên ứng dụng.',
+      actionTab: 'scholar',
+      actionSubTab: 'dialect',
+      actionLabel: 'Xem Học thuật & Vùng miền'
+    }
+  ];
+
+  var SOURCE_ROWS = [
+    { id: 1, group: 'Sách từ điển chuẩn', name: 'Từ điển Việt - Xơ Đăng (Lê Đông & Tạ Văn Thông 2008)', tier: 'Độ tin cậy cao', inCount: '5.973', outCount: '5.999 mục', loc: 'Tài liệu lưu trong kho dự án', note: 'Nền chuẩn Kon Tum / DakTo, khôi phục các câu ví dụ bị cắt ngắn và liên kết cách viết báo VOV4' },
+    { id: 2, group: 'Giáo trình cổ điển', name: 'Bài học tiếng Xơ Đăng (Kenneth Smith 1967 / 1976)', tier: 'Độ tin cậy cao', inCount: '302', outCount: '302 câu', loc: 'Tài liệu lưu trong kho dự án', note: 'Đã loại bỏ trang tiếng Jeh ở trang 26, trích 302 câu mẫu tam ngữ và 16 cặp đối âm' },
+    { id: 3, group: 'Báo chí tiếng Xơ Đăng', name: 'Đài Tiếng nói Việt Nam VOV4 (9 chuyên mục văn bản)', tier: 'Độ tin cậy cao', inCount: '11.086', outCount: '1.800 cụm và 11.086 câu', loc: 'https:' + '/' + '/vov4.vov.vn/xodang', note: 'Chỉ lấy bài viết văn xuôi và văn nghệ dân gian thuần tiếng Xơ Đăng, loại 3 mục clip ca nhạc' },
+    { id: 4, group: 'Đối chiếu báo song ngữ', name: 'Bản tin tiếng Việt đối chiếu với 1.920 bài báo Xơ Đăng', tier: 'Cần đối chiếu thêm', inCount: '1.403', outCount: '423 cặp bài -> 212 câu', loc: 'https:' + '/' + '/vov.vn/', note: 'Tự động bắt cặp bài báo có cùng tên riêng, ngày tháng và độ dài tương xứng' },
+    { id: 5, group: 'Dữ liệu ứng dụng cũ', name: 'Bảng từ vựng, Trắc nghiệm, Trò chơi và Hỏi đáp đang dùng', tier: 'Đã làm sạch cơ bản', inCount: '7.283', outCount: 'Tách 29 mục lỗi riêng', loc: 'Bảng tính gốc trong kho dự án', note: 'Giữ nguyên toàn bộ file ghi âm giọng đọc, tự sửa lỗi dấu mũ ngược và Câu 8 Trắc nghiệm' },
+    { id: 6, group: 'Tư liệu học thuật', name: 'Kho ngữ âm Smith & Lexibank Đông Nam Á', tier: 'Độ tin cậy cao', inCount: '4.002', outCount: '4.023 mục', loc: 'http:' + '/' + '/www.sealang.net/monkhmer/database/', note: 'Đã gộp trùng lặp và lọc sạch hoàn toàn các nhánh ngôn ngữ khác như Halang, Jeh, Hrê' },
+    { id: 7, group: 'Từ vựng vùng miền', name: 'Nhánh Tơ Đrá, Ca Dong (Quảng Ngãi) và Mơ Nâm', tier: 'Tách bảng riêng', inCount: '885', outCount: '885 mục', loc: 'https:' + '/' + '/archive.org/download/rosettaproject_tdr_swadesh-1/tdr.txt', note: 'Xếp sang bảng vùng miền riêng để không trộn lẫn vào chuẩn chính Kon Tum' },
+    { id: 8, group: 'Văn bản pháp quy', name: 'Quyết định 748 UBND Kon Tum (2023) & Chinh - Dịu (2017)', tier: 'Độ tin cậy cao', inCount: '21', outCount: '21 mục', loc: 'https:' + '/' + '/jst-ud.vn/jst-ud/article/download/3195/3195/6674', note: 'Chỉ lấy Phụ lục 3 tiếng Xê Đăng, loại trừ phần tiếng Bahnar, Jẻ-Triêng và Jrai' },
+    { id: 9, group: 'Nguồn cộng đồng', name: 'Từ điển mở Wiktionary tiếng Xơ Đăng', tier: 'Cần đối chiếu thêm', inCount: '602', outCount: '602 mục', loc: 'https:' + '/' + '/kaikki.org/viwiktionary/Ti%E1%BA%BFng%20X%C6%A1%20%C4%90%C4%83ng/', note: 'Dùng tham khảo đối chiếu nghĩa, không ưu tiên hơn Từ điển 2008 khi trùng lặp' },
+    { id: 10, group: 'Nguồn khóa tài khoản', name: 'Trang tra cứu từ điển VOV & một số kho tư liệu cần đăng nhập', tier: 'Cần đăng nhập nguồn', inCount: '0', outCount: '0 mục', loc: 'https:' + '/' + '/tudien.vov.gov.vn/', note: 'Yêu cầu đăng nhập riêng nên không thu thập tự động, giáo viên có thể tự tra cứu khi cần' },
+    { id: 11, group: 'Kiểm định tệp tổng', name: 'Kiểm tra toàn vẹn 13 bảng dữ liệu chuẩn chữ tiếng Việt & Xơ Đăng', tier: 'Kiểm tra chất lượng', inCount: '1.755', outCount: '13 bảng hợp lệ', loc: 'Quy trình kiểm tra tự động trong dự án', note: 'Kiểm tra tên bảng hợp lệ, giữ nguyên 100% file ghi âm và chuẩn hóa toàn bộ dấu chữ' }
+  ];
+
+  var P0_ITEMS = [
+    { id: 1, origRow: '2', vi: '26', xd: '', audioId: '1tcpFIJQTq2gakySDg-us78wkyi7SzQkj', flag: 'EMPTY_TARGET_XD', note: 'O mơjiang hdrối khu tơdroă hok nếu.' },
+    { id: 2, origRow: '425', vi: 'Lớp', xd: 'Khu', audioId: '1fQtbI9pyZpUZKh3X51TtXUaF9zdz-hzT', flag: 'UNACCENTED_VIETNAMESE_LEAK', note: 'Cần xác nhận lại nghĩa từ Khu hoặc thiếu ngữ cảnh' },
+    { id: 3, origRow: '430', vi: 'Luật', xd: 'Luật', audioId: '1aAyypno2Ckyyd9L18RNwF62n8JqpP8a_', flag: 'IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED', note: 'Gợi ý đối chiếu: khôp (pháp luật)' },
+    { id: 4, origRow: '498', vi: 'Ngoan', xd: 'Ngoan', audioId: '1JbWXWJyUpFkhqtwdbSncweQFR-1r0fI7', flag: 'IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED', note: 'Trùng chữ tiếng Việt, cần viết từ Xơ Đăng tương ứng' },
+    { id: 5, origRow: '530', vi: 'Nhạc cụ', xd: 'Nhạc cụ', audioId: '1jxBfXJ6gD1Xs4zEs6oudfTDTbJmHIhNc', flag: 'IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED', note: 'Trùng chữ tiếng Việt, cần viết từ Xơ Đăng tương ứng' },
+    { id: 6, origRow: '605', vi: 'Khen', xd: 'Khen', audioId: '1St3cPZmJToV20R76yFX-w5p553iXvBaE', flag: 'IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED', note: 'Trùng chữ tiếng Việt, cần viết từ Xơ Đăng tương ứng' }
+  ];
+
+  var GAME_ITEMS = [
+    { id: '1', mode: 'Bảo vệ cứ điểm', prompt: '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]', answer: 'Muán mơdráng nah', block: 3, cat: 'Khối 3', status: 'P0_THIEU_CAU_HOI_GOC' },
+    { id: '2', mode: 'Bảo vệ cứ điểm', prompt: '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]', answer: 'Sinh hok', block: 3, cat: 'Khối 3', status: 'P0_THIEU_CAU_HOI_GOC' },
+    { id: '3', mode: 'Bảo vệ cứ điểm', prompt: '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]', answer: 'The duc', block: 3, cat: 'Khối 3', status: 'P0_THIEU_CAU_HOI_GOC' },
+    { id: '4', mode: 'Bảo vệ cứ điểm', prompt: '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]', answer: 'Tơdroă bok hne', block: 3, cat: 'Khối 3', status: 'P0_THIEU_CAU_HOI_GOC' },
+    { id: '5', mode: 'Bảo vệ cứ điểm', prompt: '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]', answer: 'Le khai giang', block: 3, cat: 'Khối 3', status: 'P0_THIEU_CAU_HOI_GOC' },
+    { id: '6', mode: 'Từ vựng trò chơi', prompt: 'Cây cà phê / Cà phê (mất dấu hoặc vay mượn)', answer: 'Loáng cà phê', block: 2, cat: 'Đời sống', status: 'P0_MAT_DAU_CAN_RA' },
+    { id: '7', mode: 'Từ vựng trò chơi', prompt: 'Từ cần kiểm tra dấu thanh hoặc gốc từ', answer: 'Báu', block: 2, cat: 'Đời sống', status: 'P0_MAT_DAU_CAN_RA' },
+    { id: '8', mode: 'Từ vựng trò chơi', prompt: 'Từ vay mượn / tên gọi quen thuộc', answer: 'Pơ-lô', block: 2, cat: 'Đời sống', status: 'P0_MAT_DAU_CAN_RA' },
+    { id: '14', mode: 'Lật ô ghi nhớ', prompt: '"Con trâu" được gọi là gì?', answer: 'Kuê̆ kơpô', block: 5, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' },
+    { id: '15', mode: 'Lật ô ghi nhớ', prompt: 'Để gọi "Con bò", người Xê Đăng dùng từ nào?', answer: 'Kuê̆ ro', block: 5, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' },
+    { id: '16', mode: 'Lật ô ghi nhớ', prompt: '"Con mèo" trong tiếng Xê Đăng là:', answer: 'Kuê̆ miu', block: 6, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' },
+    { id: '17', mode: 'Lật ô ghi nhớ', prompt: '"Con voi" to lớn được gọi là gì?', answer: 'Kuê̆ rui', block: 6, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' },
+    { id: '18', mode: 'Lật ô ghi nhớ', prompt: '"Con chim" bay trên trời gọi là:', answer: 'Kuê̆ chêm', block: 6, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' },
+    { id: '19', mode: 'Lật ô ghi nhớ', prompt: '"Con ngựa" trong tiếng Xê Đăng là từ nào?', answer: 'Kuê̆ xei', block: 7, cat: 'Con vật', status: 'P1_CAN_RA_TIEN_TO_KUE' }
+  ];
+
+  var QUIZ_ITEMS = [
+    { id: 1, q: 'Trong tiếng Xê Đăng, "Thứ Hai" được gọi là gì?', a: 'Hai péa', b: 'Hai pái', c: 'Hai pŭn', d: 'Hai tiếu', ans: 'A', cat: 'Thứ ngày', note: 'Cần đối chiếu hệ đếm Thứ: Kon Tum thường dùng hai môi, một số vùng đếm hai péa' },
+    { id: 2, q: 'Từ "Thứ Ba" dịch sang tiếng Xê Đăng là từ nào?', a: 'Hai pái', b: 'Hai péa', c: 'Hai tơ-drốu', d: 'Hai pơ-tă', ans: 'A', cat: 'Thứ ngày', note: 'Cần đối chiếu hệ đếm Thứ theo vùng Kon Tum (hai môi = Thứ Hai)' },
+    { id: 3, q: 'Để nói "Thứ Tư", em chọn từ nào sau đây?', a: 'Hai pŭn', b: 'Hai pái', c: 'Hai tơ-pah', d: 'Hai kố', ans: 'A', cat: 'Thứ ngày', note: 'Cần đối chiếu hệ đếm Thứ giữa hai cách đếm phổ biến' },
+    { id: 8, q: 'Từ chỉ "Hôm nay" trong tiếng Xê Đăng là từ nào?', a: 'Hai hnah', b: 'Hai kố', c: 'So ah', d: 'Hai péa', ans: 'B', cat: 'Thứ ngày', note: 'Đã tự động sửa lỗi đáp án đúng thành B (Hai kố là Hôm nay, còn Hai hnah là Hôm qua)' },
+    { id: 14, q: '"Con trâu" được gọi là gì?', a: 'Kuê̆ kơpô', b: 'Kuê̆ kơ-pái', c: 'Kuê̆ kơ-tỏng', d: 'Kuê̆ kơ-la', ans: 'A', cat: 'Con vật', note: 'Cần giáo viên rà lại có nên giữ tiền tố Kuê̆ trước tên con vật không' }
+  ];
+
+  var KWIC_ITEMS = [
+    {
+      stt: 1,
+      word: 'mâu',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 6383,
+      articles: 1518,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['mâu tơdroăng (1.196)', 'mâu ngế (576)', 'ai mâu (288)'],
+      refs: [
+        'Từ điển 2008 (tr. 83): mau — "các"',
+        'Từ điển 2008 (tr. 437): mau — "nhóm"',
+        'Tư liệu học thuật Smith 2000: /maw/ — "they, them"'
+      ],
+      autoVi: 'thường',
+      autoNote: 'Gợi ý tự động từ báo song ngữ (độ tin cậy cao)',
+      c1: '[Dak Lak pơreăng HIV tâk rế hên a khu vâi kơnốu ki vâ dêi rơpó] ôh tá xúa mâu kế ki mơdât tơniăn.',
+      c2: '[Kal rĕng châ ‘nâi ƀă rĕng pơlât thĕn zona thần kinh] Rế hên hơnăm mâu ngế ki tro rế hên.',
+      c3: '[Dak Lak pơkuâ pêt mơjiâng tơmeăm, tê plâi sầu riêng rơnó hơnăm 2025 tiô pơkâ tê ngi kong têa ê] Mâu tơdroăng pro xôi kô châ pơxâu phâk.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/iva-suc-khoe/dak-lak-poreang-hiv-tak-re-hen-a-khu-vai-konou-ki-va-dei-ropo-500138.vov4'
+    },
+    {
+      stt: 2,
+      word: 'vâ',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 4061,
+      articles: 1295,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['tâng vâ pơchông (96)', 'rơhêng vâ tối (50)', 'châ vâ chê (25)'],
+      refs: [
+        'Từ điển 2008 (tr. 68): vá — "bố chồng / bố vợ"',
+        'Từ điển 2008 (tr. 119): \'va — "chèo"'
+      ],
+      autoVi: '',
+      autoNote: '',
+      c1: '[Tăng ngăn ki lĕm drêh Măng Deang] Rơhêng vâ ối akố, ôh tá hêng vêh’\'.',
+      c2: '[Hòn Yến Dak Lak chiâng tơmeăm ôm hyô ki lĕm má môi] Kuăn mơngế akố cho á hâk vâ ‘nâng”.',
+      c3: '[Kơpong pêt hên kơchâi Đơn Dương – Lâm Đồng dế ‘mâi pêt kơchâi vâ tê hdrối Têt] Tiah mê, mê tơnêi vâ pêt hơlât ki kố.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/thon-pole-neo-nong-thon-moi/tang-ngan-ki-lem-dreh-mang-deang-468523.vov4'
+    },
+    {
+      stt: 3,
+      word: 'châ',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 3686,
+      articles: 1209,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['hiăng châ (270)', 'châ hlo (140)', 'châ xo (140)'],
+      refs: [
+        'Từ điển 2008 (tr. 111): cha — "chắc"',
+        'Từ điển 2008 (tr. 118): chá — "chẻ"',
+        'Từ điển 2008 (tr. 149): cha — "cùi"'
+      ],
+      autoVi: 'nhìn',
+      autoNote: 'Gợi ý tự động từ báo song ngữ (độ tin cậy cao)',
+      c1: '[Rơtế xúa khoa hok – kong ngê̆ tung pêi chiâk pêi deăng] Pêt alâi tơbrêi châ xo liăn iâ.',
+      c2: '[Gia Lai mơ’no kơxô̆ liăn tŏng gum vâi kơdrâi hdroâng kuăn ngo] “Á châ vâi gum roê ăm tah ăm o kŭn.',
+      c3: '[Po rơnêu bro tơnêi, pêt tơmeăm tung chiâk deăng krá ton] Kơchâ klêi chôu, châ rơvât ăm loăng.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/pei-chiak-nha-nong/rote-xua-khoa-hok-kong-nge-tung-pei-chiak-pei-deang-502561.vov4'
+    },
+    {
+      stt: 4,
+      word: 'ngăn',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 3399,
+      articles: 1186,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['hnê ngăn (1.152)', 'xiâm hnê ngăn (615)', 'rak ngăn (436)'],
+      refs: [
+        'Từ điển 2008 (tr. 141): ngán — "coi"',
+        'Từ điển 2008 (tr. 273): ngán — "giữ"',
+        'Từ điển 2008 (tr. 319): ngán — "khám"'
+      ],
+      autoVi: 'khá',
+      autoNote: 'Gợi ý tự động từ báo song ngữ (độ tin cậy cao)',
+      c1: '[Pêi pro kơtăng túa pơlât pơreăng kơ-o lo mơheăm vâ mơdât pôi tá vêh tâ tú xếo] Séa ngăn kơhêa ƀă xup X quang.',
+      c2: '[Dak Lak: Mot tung rơnó mê hngê, pơreăng tơngê lo mơheăm tâ tú hên] Á lăm chiâk ôh tá tơmâng ngăn.',
+      c3: '[Tơniăn tơdroăng loi tĭng tiô khôp tung pơlê pơla Việt Nam] A hnê tối hên tơpui ngăn to kâi”.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/iva-suc-khoe/pei-pro-kotang-tua-polat-poreang-ko-o-lo-moheam-va-modat-poi-ta-veh-ta-tu-xeo-512840.vov4'
+    },
+    {
+      stt: 5,
+      word: 'ăm',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 2787,
+      articles: 1111,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['ăm \'nâi (410)', 'ăm kuăn (238)', 'tối ăm (192)'],
+      refs: [
+        'Từ điển 2008 (tr. 125-126): ám — "cho"',
+        'Tư liệu học thuật Smith 2000: /ʔa̰m/ — "give, offer, pay, permit (động từ)"'
+      ],
+      autoVi: '',
+      autoNote: '',
+      c1: '[Ăm mah kơxô̆ kơpong pêt troh achê tâ ƀă kuăn pơlê pêi chiâk] Bêng xuân tŏng kum ăm á ai inâi.',
+      c2: '[Dak Lak: Mot tung rơnó mê hngê, pơreăng tơngê lo mơheăm tâ tú hên] Pin athế mơgrúa ăm gá krúa lĕm”.',
+      c3: '[Gia Lai mơ’no kơxô̆ liăn tŏng gum vâi kơdrâi hdroâng kuăn ngo] “Á châ vâi gum roê ăm tah ăm o kŭn.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/pei-chiak-nha-nong/am-mah-koxo-kopong-pet-troh-ache-ta-ba-kuan-pole-pei-chiak-529595.vov4'
+    },
+    {
+      stt: 6,
+      word: 'hên',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 2574,
+      articles: 983,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['hên tơdroăng (282)', 'hên mâu (156)', 'hên hơnăm (79)'],
+      refs: [
+        'Từ điển 2008 (tr. 224): hen — "đông"',
+        'Từ điển 2008 (tr. 312): hen — "kéo"',
+        'Từ điển 2008 (tr. 435): hen — "nhiều"'
+      ],
+      autoVi: 'nhiều',
+      autoNote: 'Gợi ý tự động từ báo song ngữ (độ tin cậy cao)',
+      c1: '[Mơngế Bơhnéa ối a pơlê Đăk Kjông môi tuăn vâ xăm kơtiê, mơjiâng thôn pơlê nếo] Tơdroăng rêh ối trâm hên xơpá.',
+      c2: '[Troăng kân, hơlâ kŭn châ tơkoh kơnôm môi tuăn dêi kuăn pơlê] Tối tơdjuôm á hlo ai pơxúa hên”.',
+      c3: '[Tơniăn tơdroăng loi tĭng tiô khôp tung pơlê pơla Việt Nam] A hnê tối hên tơpui ngăn to kâi”.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/thon-pole-neo-nong-thon-moi/monge-bohnea-oi-a-pole-dak-kjong-moi-tuan-va-xam-kotie-mojiang-thon-pole-neo-468246.vov4'
+    },
+    {
+      stt: 7,
+      word: 'xiâm',
+      origin: 'VOV4_MOI_HOAN_TOAN',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 2425,
+      articles: 915,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Danh từ',
+      collocations: ['kăn xiâm (717)', 'xiâm hnê ngăn (615)', 'xiâm pơkuâ (336)'],
+      refs: [
+        'Từ điển 2008 (gần âm, tr. 72): xiêm — "bụi"',
+        'Từ điển 2008 (gần âm, tr. 89): xia — "cạn"',
+        'Tư liệu học thuật Smith 2000: /ʂiəm/ — "go to, approach (động từ)"'
+      ],
+      autoVi: '',
+      autoNote: '',
+      c1: '[Po rơnêu bro tơnêi, pêt tơmeăm tung chiâk deăng krá ton] Kơchâ biochar mê rơvât tơdrêng ăm xiâm loăng.',
+      c2: '[Lêi tah “tíu kreăng” vâ pơhlêh xúa kơmăi kơmok chiâng kơvâ cheăng kâ xiâm] Pái tơdroăng ki xiâm kố cho ivá vâ toi tá khu.',
+      c3: '[Pơkâ Buôn Ma Thuột troh hơnăm 2050, phuâng tơniăn tơnêi tơníu mơnhông nếo] Bêng Tân Lập cho kơphô̆ ki xiâm peăng mâ hâi Lo.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/pei-chiak-nha-nong/po-roneu-bro-tonei-pet-tomeam-tung-chiak-deang-kra-ton-531845.vov4'
+    },
+    {
+      stt: 8,
+      word: '\'nâi',
+      origin: 'VOV4_BIEN_THE_CHINH_TA',
+      priority: 'P1_RAT_PHO_BIEN',
+      freq: 1776,
+      articles: 893,
+      morph: 'Gốc đơn tiết',
+      posGuess: 'Động từ / Tính từ',
+      collocations: ['kơ \'nâi (564)', 'ăm \'nâi (410)', 'klêi kơ \'nâi (342)'],
+      refs: [
+        'Từ điển 2008 (tr. 61): \'nai — "biết"',
+        'Tư liệu học thuật Smith 2000: /ʔnaj/ — "know, understand (biết, hiểu)"'
+      ],
+      autoVi: '',
+      autoNote: '',
+      c1: '[‘No mơhá liăn ăm tơdroăng rak ngăn kong rôh má 1] Mê to lâi khế nếo gá xo mế ‘nâi há.',
+      c2: '[Mâu rơnó kơtếo a tơnêi ki khăng khoăng a kơpong hdrông kuăn ngo a Gia Lai] Pôa tối ăm ‘nâi, kơtếo ga tơ’lêi pêt.',
+      c3: '[Kơchăng rôe tơmeăm online roh Têt] Pro pơro kơ\'nâi kố ai tối tơdroăng mê.',
+      url: 'https:' + '/' + '/vov4.vov.vn/xodang/pro-poro-san-khau-truyen-thanh/no-moha-lian-am-todroang-rak-ngan-kong-roh-ma-1-417667.vov4'
+    }
+  ];
+
+  var TUDIEN_ITEMS = [
+    { id: 'TD-1', vi: 'ai', xd: 'Kơbố', phon: 'Kơ-bố', audioId: '10CELkDEgNTNRwcPsvAbimQ85QZYLbsHW', exVi: 'Ai đấy? | Ai là bố nó? | Không ai ở nhà', exXd: 'kơbố me? | kơbố cho pa gá? | ôh ti ái kơbố a hngêi', topic: 'Vần A', dakTo: 'kơbố', vovVariant: 'Kơbố', sourceCodes: ['CHINH_DIU_2017', 'TUDIEN_APP', 'TUDIEN_COPYSHEET1', 'VXD2008'], freq: 33, status: 'DA_XAC_THUC_DA_NGUON', trace: 'Từ điển 2008 (tr. 14), Chinh & Dịu 2017 (tr. 27), bản App dòng 1023' },
+    { id: 'TD-2', vi: 'Ái chà', xd: 'Êêh', phon: 'Ê', audioId: '108GevNJoRT1Xg6OzF6lOYx7TZx7Zz1c3', exVi: 'Ái chà, kết quả tốt hơn mình nghĩ!', exXd: 'Êêh, hiă xet lém lua tơnă xĕh tơmiet!', topic: 'Cảm thán', dakTo: '', vovVariant: 'Êêh', sourceCodes: ['TUDIEN_APP'], freq: 0, status: 'CAN_GIAO_VIEN_DUYET', trace: 'Bản App dòng 1024' },
+    { id: 'TD-3', vi: 'An lành', xd: 'Hơniap lẽ', phon: 'Hơ-ni-áp lẽ', audioId: '170xsM5MXH4ImxnHKr4CN9aea1rpMI0xG', exVi: 'Cuộc sống an lành sau khi nước nhà độc lập.', exXd: 'Tơdroă ereh hơniap lẽ kơnai ah têa hngêi krá tơléang.', topic: 'Cảm xúc', dakTo: '', vovVariant: 'Hơniap lẽ', sourceCodes: ['TUDIEN_APP'], freq: 0, status: 'CAN_GIAO_VIEN_DUYET', trace: 'Bản App dòng 1033' },
+    { id: 'TD-4', vi: 'An ninh', xd: 'Ối kra', phon: 'Ối k-ra', audioId: '1QSLhE6UY1qc5je61H55J43zCqy8kauCY', exVi: 'Tình hình an ninh ở địa phương được thắt chặt.', exXd: 'Tơdroă ối kra a tơnêi xiam hôm rít i krá.', topic: 'Xã hội', dakTo: '', vovVariant: 'Ối kra', sourceCodes: ['TUDIEN_APP'], freq: 3, status: 'DA_XAC_THUC_DA_NGUON', trace: 'Bản App dòng 1034' },
+    { id: 'TD-5', vi: 'An tâm', xd: 'Ối hơniap', phon: 'Ối hơ-ni-áp', audioId: '1BObUSvC4FqSxS1_2glRfxx9KTCsS6Iwk', exVi: 'Em rất an tâm khi có bố mẹ ở bên.', exXd: 'O ối hơniap \'nang dế ái pa nôu ối \'bă.', topic: 'Cảm xúc', dakTo: '', vovVariant: 'Ối hơniap', sourceCodes: ['TUDIEN_APP'], freq: 1, status: 'CAN_GIAO_VIEN_DUYET', trace: 'Bản App dòng 1036' },
+    { id: 'TD-6', vi: 'anh', xd: 'Ngoh', phon: 'Ngoh', audioId: '1zQeyyO9HdAX06WLbyeNaFNNU8D5fHSdq', exVi: 'Anh tôi', exXd: 'ngoh á', topic: 'Vần A', dakTo: 'ngoh', vovVariant: 'Ngoh', sourceCodes: ['TUDIEN_APP', 'TUDIEN_COPYSHEET1', 'TUDIEN_DATACU', 'VXD2008', 'WIKTIONARY_SED'], freq: 369, status: 'DA_XAC_THUC_DA_NGUON', trace: 'Từ điển 2008 (tr. 16), bản App dòng 1041, Dữ liệu cũ dòng 19' },
+    { id: 'TD-7', vi: 'Anh em', xd: 'Ngoh o', phon: 'Ngoh o', audioId: '1QTr4se19GDyu-FpeALikKocay6W8Rx3e', exVi: 'Anh em như thể tay chân.', exXd: 'Ngoh o môi tiah kŏ chêng.', topic: 'Gia đình', dakTo: '', vovVariant: 'Ngoh o', sourceCodes: ['TUDIEN_APP'], freq: 369, status: 'DA_XAC_THUC_DA_NGUON', trace: 'Bản App dòng 1042' },
+    { id: 'TD-8', vi: 'Anh họ', xd: 'Ngoh mơmỏ', phon: 'Ngoh mơ-mỏ', audioId: '1yoD4mUrjDYKridfU1gYOBKi1d2ovGnjh', exVi: 'Anh họ em đang học bác sĩ.', exXd: 'Ngoh mơmỏ o dế hok bok thái pơkeă.', topic: 'Gia đình', dakTo: '', vovVariant: 'Ngoh mơmỏ', sourceCodes: ['TUDIEN_APP'], freq: 0, status: 'CAN_GIAO_VIEN_DUYET', trace: 'Bản App dòng 1043' }
+  ];
+
+  var IPA_ITEMS = [
+    { stt: 1, xd: 'Hmui tún', en: 'Kiến (Ant)', vi: '', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 192)', tier: 'Độ tin cậy cao' },
+    { stt: 2, xd: 'Hmui pôk', en: 'Kiến (Ant)', vi: '', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 192)', tier: 'Độ tin cậy cao' },
+    { stt: 3, xd: 'Plo', en: 'Ong & ong bắp cày', vi: 'men; ong bắp cày; tro', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 183)', tier: 'Độ tin cậy cao' },
+    { stt: 4, xd: 'Susá', en: 'Ong & ong bắp cày', vi: '', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 183)', tier: 'Độ tin cậy cao' },
+    { stt: 5, xd: 'Susá kodo', en: 'Ong & ong bắp cày', vi: '', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 183)', tier: 'Độ tin cậy cao' },
+    { stt: 6, xd: 'Hlếang kau', en: 'Ong & ong bắp cày', vi: '', field: 'Côn trùng', note: 'Kenneth Smith 1976 (tập 5, mục 184)', tier: 'Độ tin cậy cao' }
+  ];
+
+  var DIALECT_ITEMS = [
+    { stt: 1, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'Deac Ka’ring', vi: 'sông Rin', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' },
+    { stt: 2, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'Deac Ha-Lo', vi: 'sông Xà Lò', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' },
+    { stt: 3, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'Ha-lơi', vi: 'loại cá chình', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' },
+    { stt: 4, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'Ka-I ling', vi: 'cá niêng', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' },
+    { stt: 5, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'ka-pen', vi: 'khố', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' },
+    { stt: 6, subgroup: 'Ca Dong (Quảng Ngãi)', region: 'Nhánh Ca Dong · Quảng Ngãi', xd: 'ha-tu', vi: 'váy', src: 'Sở Dân tộc & Tôn giáo Quảng Ngãi' }
+  ];
+
+  var PHRASE_ITEMS = [
+    { stt: 1, phrase: 'kong pơlê', words: 2, freq: 2568, articles: 1174, domain: 'Hành chính & Quản trị', ex: 'Laga, kong pơlê xuân ối trâm hên xơpá.', viHint: 'tỉnh', matchNote: 'Khớp 312 bài báo VOV', url: 'https:' + '/' + '/vov4.vov.vn/xodang/troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song/dak-lak-pa-the-lei-tah-ki-tova-tovan-na-tonei-toniu-am-kopong-hdrong-kuan-ngo-521999.vov4' },
+    { stt: 2, phrase: 'kong pơlê dak lak', words: 4, freq: 776, articles: 499, domain: 'Hành chính & Quản trị', ex: 'Tiô tơdroăng ki ai khât a kong pơlê Dak Lak.', viHint: 'tỉnh đắk lắk', matchNote: 'Khớp 145 bài báo VOV', url: 'https:' + '/' + '/vov4.vov.vn/xodang/iva-suc-khoe/rak-ngan-tro-tua-dreng-vai-neng-tro-chai-klea-eak-lo-tea-486673.vov4' },
+    { stt: 3, phrase: 'kuăn pơlê', words: 2, freq: 1998, articles: 843, domain: 'Xã hội & Đời sống', ex: 'Kuăn pơlê akố nah vâi xơpá khât.', viHint: 'người dân', matchNote: 'Khớp 188 bài báo VOV', url: 'https:' + '/' + '/vov4.vov.vn/xodang/thon-pole-neo-nong-thon-moi/dak-ha-cheam-khen-tonou-tung-roh-topla-tiu-troh-honiap-lem-monhong-447205.vov4' },
+    { stt: 4, phrase: 'tơnêi têa', words: 2, freq: 1620, articles: 747, domain: 'Hành chính & Quản trị', ex: 'Tơnêi têa nôkố tŏng kum 55% kơlo nâp.', viHint: 'đất nước / quê hương', matchNote: 'Chưa gắn số khớp bài tự động', url: 'https:' + '/' + '/vov4.vov.vn/xodang/troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song/hne-toi-na-troang-hola-bao-hiem-kham-polat-hok-tro-sinh-vien-530501.vov4' },
+    { stt: 5, phrase: 'mâu tơdroăng', words: 2, freq: 1196, articles: 727, domain: 'Ngữ pháp & Liên từ', ex: 'Mâu tơdroăng pro xôi kô châ pơxâu phâk.', viHint: 'những vấn đề / các việc', matchNote: 'Chưa gắn số khớp bài tự động', url: 'https:' + '/' + '/vov4.vov.vn/xodang/iva-suc-khoe/dak-lak-poreang-hiv-tak-re-hen-a-khu-vai-konou-ki-va-dei-ropo-500138.vov4' }
+  ];
+
+  var BIL_ITEMS = [
+    { stt: 1, xd: 'á préa hơ\'neng nang xúa kơ cha véang eh ôh', vi: 'Tôi rất áy náy vì không giúp được anh', tags: ['áy náy', 'Câu phức / Liên từ', 'Bị động / Kết quả', 'Cảm xúc'], src: 'Từ điển 2008 (tr. 20) · Bảng phụ dòng 96', reliability: 'Nguồn chuẩn', region: 'Vùng Kon Tum / DakTo' },
+    { stt: 2, xd: 'rơkong gá \'báng rơkong nôu gá tơ tro dêi pó \'nang | tơdróang chéang pêi tơtro \'báng tơmíêt', vi: 'Lời nói và lời mẹ nó rất ăn khớp với nhau | Công việc làm ăn khớp với dự tính', tags: ['ăn khớp', 'Bị động / Kết quả', 'Tương hỗ / Phản thân', 'Đại từ 3 số'], src: 'Từ điển 2008 (tr. 22) · Dữ liệu cũ dòng 926', reliability: 'Nguồn chuẩn', region: 'Vùng Kon Tum / DakTo' },
+    { stt: 3, xd: 'tơpui hbah tro túên dêi pó | pêi chéang tro túên dêi pó', vi: 'Nói chuyện ăn ý nhau | Làm việc ăn ý nhau', tags: ['ăn ý', 'Bị động / Kết quả', 'Tương hỗ / Phản thân', 'Đại từ 3 số'], src: 'Từ điển 2008 (tr. 24) · Bảng phụ dòng 123', reliability: 'Nguồn chuẩn', region: 'Vùng Kon Tum / DakTo' },
+    { stt: 4, xd: 'ja á híêng kra | pa \'báng ja \'na pa', vi: 'Bà tôi đã già | Bố và bà nội', tags: ['Thì - Thể', 'Gia đình & Xã hội'], src: 'Từ điển 2008 (tr. 29) · Dữ liệu cũ dòng 23', reliability: 'Nguồn chuẩn', region: 'Vùng Kon Tum / DakTo' },
+    { stt: 5, xd: 'dế pôu pá, tro vai mơhníêng athế chiu trối me', vi: 'Đang khó khăn, bị người ta bắt bí, phải chịu vậy', tags: ['bắt bí', 'Bị động / Kết quả', 'Đại từ 3 số', 'Thì - Thể'], src: 'Từ điển 2008 (tr. 48)', reliability: 'Nguồn chuẩn', region: 'Vùng Kon Tum / DakTo' }
+  ];
+
+  var VOV_SENT_ITEMS = [
+    { stt: 1, cat: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', tags: [], wc: 53, xd: 'Pôa Lê Minh Hưng, Ngế pro xiâm hnê ngăn tơnêi têa nếo pơkuâ po rôh hôp hbrâ rơnáu mơjiâng Tơdroăng pêi pro tŏng gum dêi Chin phuh pêi pro kêi mâu tơdroăng pơkâ, mơgêi dêi Tơnêi têa, Kuô̆k hô̆i ‘na túa pơkâ mơnhông cheăng kâ rêh ối pơlê pơla hơnăm 2027.', title: 'Ngế pro xiâm hnê ngăn tơnêi têa hnê mơhno pơhlêh nếo túa ki chêh pro tơdroăng pêi pro tŏng gum hơnăm 2027', url: 'https:' + '/' + '/vov4.vov.vn/xodang/todroang-neo-ai-pole-pola-thoi-su-xa-hoi/nge-pro-xiam-hne-ngan-tonei-tea-hne-mohno-pohleh-neo-tua-ki-cheh-pro-todroang-pei-pro-tong-gum-honam-2027-535718.vov4' },
+    { stt: 3, cat: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', tags: [], wc: 41, xd: 'Leh mơgêi Hơnăm Ôm hyô tơnêi têa – Gia Lai 2026 dó inâi “Kong ngo troh a têa kơxĭ ngiât” kô po a 20 chôu hâi lơ 6/12 a Plông kân Nguyễn Tất Thành, bêng Quy Nhơn, kong pơlê Gia Lai.', title: 'Gia Lai tơkŭm po rôh hơdruê mơgêi Hơnăm Ôm hyô tơnêi têa 2026', url: 'https:' + '/' + '/vov4.vov.vn/xodang/todroang-neo-ai-pole-pola-thoi-su-xa-hoi/gia-lai-tokum-po-roh-hodrue-mogei-honam-om-hyo-tonei-tea-2026-535717.vov4' },
+    { stt: 4, cat: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', tags: ['Bị động: Châ/Tro'], wc: 37, xd: 'Tơdroăng kố châ mơ’no tơdrêng tung um tơvi sap ing 20 chôu 10 phut, hlối po ngê̆ thuât mơđah tơbleăng, hơdruê xuăng chal nôkố, kong ngê̆ tíu mơđah tơbleăng, on séa bâ ƀă pĕng mlŏi reăng.', title: 'Gia Lai tơkŭm po rôh hơdruê mơgêi Hơnăm Ôm hyô tơnêi têa 2026', url: 'https:' + '/' + '/vov4.vov.vn/xodang/todroang-neo-ai-pole-pola-thoi-su-xa-hoi/gia-lai-tokum-po-roh-hodrue-mogei-honam-om-hyo-tonei-tea-2026-535717.vov4' },
+    { stt: 5, cat: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', tags: ['Bị động: Châ/Tro'], wc: 62, xd: 'Ƀă tơdroăng ki vâ pơtroh “Sap ing idrâp tơnêi plêng - Tơkâ luâ tơdroăng ki lĕm tro - Troh tơdroăng púi rơhêng vâ mơ-eăm tơxâng”, tơdroăng kố mơhno tối ki lĕm dêi kong kế, mâu tơdroăng ki kơnía ‘na túa lĕm tro, tơdroăng ton nah ƀă tơdroăng púi rơhêng vâ mơnhông dêi kơpong tơnêi Gia Lai, tíu kong ngo Tây Nguyên trâm kơxĭ ngiât.', title: 'Gia Lai tơkŭm po rôh hơdruê mơgêi Hơnăm Ôm hyô tơnêi têa 2026', url: 'https:' + '/' + '/vov4.vov.vn/xodang/todroang-neo-ai-pole-pola-thoi-su-xa-hoi/gia-lai-tokum-po-roh-hodrue-mogei-honam-om-hyo-tonei-tea-2026-535717.vov4' },
+    { stt: 6, cat: 'todroang-neo-ai-pole-pola-thoi-su-xa-hoi', tags: ['Bị động: Châ/Tro', 'Ngôi 1/2/3'], wc: 54, xd: 'Vâ veăng ‘no hnoăng mơnhông cheăng kâ dêi kong pơlê Dak Lak hơnăm 2026 châ sap 10% tơngi klêng, kơvâ ngăn ‘na Chiâk deăng ƀă Hyôh kong prâi dế tơmâng tơbleăng pêi tâk tung pái khế mơ’nui hơnăm, tung mê ki pá kân má môi cho tơkŭm to a khế mơ’nui hơnăm.', title: 'Kơvâ chiâk deăng ƀă Hyôh kong prâi Dak Lak pêi rĕng vâ thế klêi tơdroăng pơkâ pêi tâk 3 khế mơ’nui hơnăm', url: 'https:' + '/' + '/vov4.vov.vn/xodang/todroang-neo-ai-pole-pola-thoi-su-xa-hoi/kova-chiak-deang-ba-hyoh-kong-prai-dak-lak-pei-reng-va-the-klei-todroang-poka-pei-tak-3-khe-monui-honam-535715.vov4' }
+  ];
+
+  var TABS = [
+    { id: 'overview', label: 'Tổng quan dự án', badge: '35.479' },
+    { id: 'p0qa', label: 'Cần sửa gấp', badge: '29 mục' },
+    { id: 'kwic', label: 'Đặt nghĩa từ mới', badge: '1.755' },
+    { id: 'tudiendb', label: 'Tra & duyệt Từ điển', badge: '9.203' },
+    { id: 'scholar', label: 'Học thuật & Vùng miền', badge: '4.023' },
+    { id: 'corpus', label: 'Kho câu ví dụ', badge: '17.338' }
+  ];
+
+  var state = {
+    activeTab: 'overview',
+    activeRound: 1,
+    activeDonutKey: null,
+    p0SubTab: 'p0',
+    gameFilter: 'ALL',
+    kwicPriorityFilter: 'ALL',
+    kwicOriginFilter: 'ALL',
+    kwicSearch: '',
+    kwicSelectedStt: 1,
+    kwicJudgments: {},
+    tuDienSearch: '',
+    tuDienStatusFilter: 'ALL',
+    tuDienAudioOnly: false,
+    tuDienEdits: {},
+    scholarSubTab: 'ipa',
+    dialectFilter: 'ALL',
+    phraseSearch: '',
+    corpusSource: 'bil',
+    corpusVovCat: 'ALL',
+    corpusTagFilter: 'ALL',
+    corpusSearch: '',
+    unlocked: sessionStorage.getItem('xd_dash_unlocked') !== '0',
+    darkMode: localStorage.getItem('xd_dash_dark') === '1',
+    outbox: [],
+    p0Fixed: {},
+    gameFixed: {},
+    quizFixed: {},
+    currentAudio: null,
+    playingAudioId: null
+  };
+
+  try {
+    var savedOutbox = localStorage.getItem('xd_dash_outbox');
+    if (savedOutbox) state.outbox = JSON.parse(savedOutbox);
+  } catch (e) {
+    state.outbox = [];
+  }
+
+  if (state.unlocked && sessionStorage.getItem('xd_dash_unlocked') === null) {
+    sessionStorage.setItem('xd_dash_unlocked', '1');
+  }
+  if (state.darkMode) {
+    document.body.classList.add('dark-mode');
+  }
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    var deferredValue;
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (v === undefined || v === null) return;
+        if (k === 'className') node.className = v;
+        else if (k === 'textContent') node.textContent = v;
+        else if (k === 'value') deferredValue = v;
+        else if (k === 'checked') node.checked = Boolean(v);
+        else if (k === 'disabled') node.disabled = Boolean(v);
+        else if (k.indexOf('on') === 0 && typeof v === 'function') {
+          node.addEventListener(k.slice(2).toLowerCase(), v);
+        } else {
+          node.setAttribute(k, String(v));
+        }
+      });
+    }
+    if (children !== undefined && children !== null) {
+      var list = Array.isArray(children) ? children : [children];
+      list.forEach(function (child) {
+        if (child === undefined || child === null) return;
+        if (typeof child === 'string' || typeof child === 'number') {
+          node.appendChild(document.createTextNode(String(child)));
+        } else {
+          node.appendChild(child);
+        }
+      });
+    }
+    if (deferredValue !== undefined) {
+      node.value = deferredValue;
+    }
+    return node;
+  }
+
+  function svgEl(tag, attrs, children) {
+    var node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (v === undefined || v === null) return;
+        if (k === 'textContent') node.textContent = v;
+        else if (k.indexOf('on') === 0 && typeof v === 'function') {
+          node.addEventListener(k.slice(2).toLowerCase(), v);
+        } else {
+          node.setAttribute(k, String(v));
+        }
+      });
+    }
+    if (children) {
+      var list = Array.isArray(children) ? children : [children];
+      list.forEach(function (c) {
+        if (c) node.appendChild(c);
+      });
+    }
+    return node;
+  }
+
+  function isValidHttpUrl(raw) {
+    try {
+      var parsed = new URL(raw);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function safeExternalLink(rawUrl, label) {
+    if (!isValidHttpUrl(rawUrl)) {
+      return el('span', { textContent: rawUrl });
+    }
+    return el('a', {
+      href: rawUrl,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      textContent: label
+    });
+  }
+
+  function formatNum(n) {
+    return Number(n).toLocaleString('vi-VN');
+  }
+
+  function normalizeBreve(str) {
+    return String(str || '')
+      .normalize('NFC')
+      .replace(/ě/g, 'ĕ').replace(/Ě/g, 'Ĕ')
+      .replace(/ǒ/g, 'ŏ').replace(/Ǒ/g, 'Ŏ')
+      .replace(/ǎ/g, 'ă').replace(/Ǎ/g, 'Ă')
+      .replace(/ǐ/g, 'ĭ').replace(/Ǐ/g, 'Ĭ')
+      .replace(/ǔ/g, 'ŭ').replace(/Ǔ/g, 'Ŭ');
+  }
+
+  function checkOrthography(str) {
+    var s = String(str || '');
+    var nfc = s.normalize('NFC');
+    return {
+      hasEllipsis: s.indexOf('...') !== -1 || s.indexOf('…') !== -1,
+      hasCaron: /[ěǒǎǐǔĚǑǍǏǓ]/.test(s),
+      isUncombined: s !== nfc
+    };
+  }
+
+  function showToast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('open');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () {
+      t.classList.remove('open');
+    }, 3600);
+  }
+
+  function persistQueue() {
+    try {
+      localStorage.setItem('xd_dash_outbox', JSON.stringify(state.outbox));
+    } catch (e) {}
+  }
+
+  function requireUnlock() {
+    if (state.unlocked) return true;
+    document.getElementById('pin-backdrop').classList.add('open');
+    document.getElementById('pin-input').focus();
+    showToast('Phiên đang khóa sửa. Nhập mã 2026 để lưu thay đổi.');
+    return false;
+  }
+
+  function pushToQueue(sheetKey, rowLabel, fieldKey, oldVal, newVal, noteVal) {
+    if (!requireUnlock()) return false;
+    var cleanNew = normalizeBreve(newVal).trim();
+    var sheetLabel = SHEET_LABELS[sheetKey] || sheetKey;
+    var fieldLabel = FIELD_LABELS[fieldKey] || fieldKey;
+    var cleanOld = oldVal === '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]' ? '(trống)' : String(oldVal || '');
+    state.outbox.unshift({
+      id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      sheet: sheetKey,
+      sheetLabel: sheetLabel,
+      rowId: String(rowLabel),
+      fieldLabel: fieldLabel,
+      oldVal: cleanOld,
+      newVal: cleanNew,
+      note: normalizeBreve(noteVal || '').trim(),
+      ts: new Date().toLocaleTimeString('vi-VN')
+    });
+    persistQueue();
+    updateTopBar();
+    showToast('Đã đưa mục [' + sheetLabel + ' · ' + rowLabel + '] vào danh sách chờ lưu');
+    return true;
+  }
+
+  function playDriveAudio(audioId) {
+    if (!audioId) {
+      showToast('Mục này chưa có file ghi âm.');
+      return;
+    }
+    if (state.currentAudio) {
+      state.currentAudio.pause();
+      state.currentAudio = null;
+    }
+    var audio = new Audio('../public/audio/' + encodeURIComponent(audioId) + '.webm');
+    state.currentAudio = audio;
+    state.playingAudioId = audioId;
+    audio.onended = function () {
+      state.playingAudioId = null;
+      renderMain();
+    };
+    audio.onerror = function () {
+      state.playingAudioId = null;
+      showToast('Chưa phát được âm thanh do đang mở file trực tiếp (cần chạy qua máy chủ web nội bộ).');
+      renderMain();
+    };
+    var p = audio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(function () {
+        state.playingAudioId = null;
+        showToast('Trình duyệt tạm chặn tự phát âm thanh hoặc chưa chạy máy chủ nội bộ.');
+        renderMain();
+      });
+    }
+    renderMain();
+  }
+
+  function renderHighlightedKwic(container, text, targetWord) {
+    var normTarget = String(targetWord || '').replace(/[‘’ʼ']/g, '\'').toLowerCase();
+    var foldedText = String(text || '').replace(/[‘’ʼ']/g, '\'').toLowerCase();
+    var cursor = 0;
+    while (cursor < text.length) {
+      var idx = normTarget ? foldedText.indexOf(normTarget, cursor) : -1;
+      if (idx === -1) {
+        container.appendChild(document.createTextNode(text.slice(cursor)));
+        break;
+      }
+      var before = idx === 0 ? ' ' : foldedText.charAt(idx - 1);
+      var afterPos = idx + normTarget.length;
+      var after = afterPos >= foldedText.length ? ' ' : foldedText.charAt(afterPos);
+      var wordChar = /[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]/;
+      var boundaryOk = !wordChar.test(before) && !wordChar.test(after);
+      if (idx > cursor) {
+        container.appendChild(document.createTextNode(text.slice(cursor, idx)));
+      }
+      var matchSlice = text.slice(idx, afterPos);
+      if (boundaryOk || normTarget.charAt(0) === '\'') {
+        container.appendChild(el('mark', { className: 'kwic-hit', textContent: matchSlice }));
+      } else {
+        container.appendChild(document.createTextNode(matchSlice));
+      }
+      cursor = afterPos;
+    }
+  }
+
+  function escapeCsvCell(val) {
+    var s = String(val === undefined || val === null ? '' : val).normalize('NFC');
+    if (s.indexOf('"') !== -1 || s.indexOf(',') !== -1 || s.indexOf('\n') !== -1 || s.indexOf('\r') !== -1) {
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+  }
+
+  function updateTopBar() {
+    var authBtn = document.getElementById('btn-auth');
+    authBtn.textContent = state.unlocked ? 'Đang sửa (Giáo viên)' : 'Đang khóa sửa';
+    authBtn.className = state.unlocked ? 'btn btn-primary' : 'btn';
+
+    var outBtn = document.getElementById('btn-outbox');
+    outBtn.textContent = 'Chờ lưu (' + state.outbox.length + ')';
+    outBtn.className = state.outbox.length > 0 ? 'btn btn-secondary' : 'btn';
+
+    var themeBtn = document.getElementById('btn-theme');
+    themeBtn.textContent = state.darkMode ? 'Nền sáng' : 'Nền tối';
+  }
+
+  function renderRail() {
+    var nav = document.getElementById('rail-nav');
+    nav.textContent = '';
+    TABS.forEach(function (tab) {
+      var badgeText = tab.badge;
+      if (tab.id === 'p0qa') {
+        var remainingP0 = Math.max(0, 29 - Object.keys(state.p0Fixed).length);
+        badgeText = remainingP0 + ' mục';
+      } else if (tab.id === 'kwic') {
+        var doneKwic = Object.keys(state.kwicJudgments).length;
+        badgeText = doneKwic > 0 ? doneKwic + ' / 1.755' : '1.755';
+      }
+      var btn = el('button', {
+        type: 'button',
+        className: 'rail-item' + (state.activeTab === tab.id ? ' active' : ''),
+        onClick: function () {
+          state.activeTab = tab.id;
+          renderAll();
+        }
+      }, [
+        el('span', { textContent: tab.label }),
+        el('span', { className: 'pill', textContent: badgeText })
+      ]);
+      nav.appendChild(btn);
+    });
+  }
+
+  function buildTuDienDonutChart() {
+    var panel = el('div', { className: 'panel' });
+    panel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h3', { className: 'panel-title', textContent: 'Phân loại độ tin cậy của Từ điển chính' }),
+        el('div', { className: 'panel-sub', textContent: 'Tổng 9.203 mục trong bảng chính · 1.242 mục có giọng đọc sẵn' })
+      ]),
+      el('span', { className: 'pill pill-primary', textContent: 'Đủ 100% file ghi âm' })
+    ]));
+
+    var wrap = el('div', { className: 'donut-wrap' });
+    var total = 9203;
+    var r = 64;
+    var cx = 86;
+    var cy = 86;
+    var circ = 2 * Math.PI * r;
+    var svg = svgEl('svg', { width: 172, height: 172, viewBox: '0 0 172 172', role: 'img', 'aria-label': 'Biểu đồ phân loại độ tin cậy Từ điển chính' });
+
+    var offset = 0;
+    WORKBOOK_METRICS.tuDienStatus.forEach(function (slice) {
+      var segLen = (slice.count / total) * circ;
+      var active = state.activeDonutKey === slice.key;
+      var circle = svgEl('circle', {
+        cx: cx,
+        cy: cy,
+        r: r,
+        fill: 'none',
+        stroke: slice.color,
+        'stroke-width': active ? 25 : 20,
+        'stroke-dasharray': segLen.toFixed(2) + ' ' + circ.toFixed(2),
+        'stroke-dashoffset': (-offset).toFixed(2),
+        transform: 'rotate(-90 ' + cx + ' ' + cy + ')',
+        style: 'cursor: pointer; transition: stroke-width 0.15s ease;',
+        onClick: function () {
+          state.activeDonutKey = state.activeDonutKey === slice.key ? null : slice.key;
+          renderMain();
+        }
+      });
+      svg.appendChild(circle);
+      offset += segLen;
+    });
+
+    var activeSlice = WORKBOOK_METRICS.tuDienStatus.filter(function (s) { return s.key === state.activeDonutKey; })[0];
+    var centerNum = activeSlice ? formatNum(activeSlice.count) : '9.203';
+    var centerPct = activeSlice ? ((activeSlice.count / total) * 100).toFixed(1) + '%' : '100%';
+    svg.appendChild(svgEl('text', {
+      x: cx,
+      y: cy - 3,
+      'text-anchor': 'middle',
+      fill: 'var(--text-primary)',
+      'font-size': '18',
+      'font-weight': '700',
+      textContent: centerNum
+    }));
+    svg.appendChild(svgEl('text', {
+      x: cx,
+      y: cy + 16,
+      'text-anchor': 'middle',
+      fill: 'var(--text-secondary)',
+      'font-size': '11.5',
+      textContent: centerPct
+    }));
+
+    var legend = el('div', { className: 'legend-list' });
+    WORKBOOK_METRICS.tuDienStatus.forEach(function (slice) {
+      var pct = ((slice.count / total) * 100).toFixed(1) + '%';
+      legend.appendChild(el('div', {
+        className: 'legend-row' + (state.activeDonutKey === slice.key ? ' active' : ''),
+        onClick: function () {
+          state.activeDonutKey = state.activeDonutKey === slice.key ? null : slice.key;
+          renderMain();
+        }
+      }, [
+        el('div', { className: 'legend-left' }, [
+          el('span', { className: 'swatch', style: 'background:' + slice.color }),
+          el('span', { textContent: slice.label })
+        ]),
+        el('span', { style: 'font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-secondary);', textContent: formatNum(slice.count) + ' (' + pct + ')' })
+      ]));
+    });
+
+    wrap.appendChild(svg);
+    wrap.appendChild(legend);
+    panel.appendChild(wrap);
+    return panel;
+  }
+
+  function buildKwicBreakdownChart() {
+    var panel = el('div', { className: 'panel' });
+    panel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h3', { className: 'panel-title', textContent: '1.755 từ mới từ báo VOV4 chờ đặt nghĩa' }),
+        el('div', { className: 'panel-sub', textContent: 'Phân nhóm theo tần suất gặp và nguồn phát hiện' })
+      ]),
+      el('button', {
+        type: 'button',
+        className: 'btn btn-sm',
+        textContent: 'Mở bàn đặt nghĩa',
+        onClick: function () {
+          state.activeTab = 'kwic';
+          renderAll();
+        }
+      })
+    ]));
+
+    var svg = svgEl('svg', { width: '100%', height: 196, viewBox: '0 0 480 196', role: 'img', 'aria-label': 'Biểu đồ 1.755 từ mới chờ đặt nghĩa' });
+    var total = 1755;
+
+    svg.appendChild(svgEl('text', { x: 0, y: 16, fill: 'var(--text-secondary)', 'font-size': '12', 'font-weight': '600', textContent: 'Theo mức độ hay gặp' }));
+    var x0 = 0;
+    WORKBOOK_METRICS.kwicPriority.forEach(function (item) {
+      var w = (item.count / total) * 468;
+      svg.appendChild(svgEl('rect', { x: x0, y: 24, width: Math.max(w - 2, 2), height: 22, rx: 2, fill: item.color }));
+      x0 += w;
+    });
+
+    WORKBOOK_METRICS.kwicPriority.forEach(function (item, i) {
+      var yy = 62 + i * 18;
+      svg.appendChild(svgEl('rect', { x: 0, y: yy - 9, width: 10, height: 10, rx: 2, fill: item.color }));
+      svg.appendChild(svgEl('text', { x: 16, y: yy, fill: 'var(--text-primary)', 'font-size': '12', textContent: item.label + ': ' + formatNum(item.count) + ' từ' }));
+    });
+
+    svg.appendChild(svgEl('text', { x: 0, y: 122, fill: 'var(--text-secondary)', 'font-size': '12', 'font-weight': '600', textContent: 'Theo nguồn phát hiện (1.755 từ)' }));
+    var x1 = 0;
+    WORKBOOK_METRICS.kwicOrigin.forEach(function (item) {
+      var w = (item.count / total) * 468;
+      svg.appendChild(svgEl('rect', { x: x1, y: 130, width: Math.max(w - 2, 2), height: 22, rx: 2, fill: item.color }));
+      x1 += w;
+    });
+
+    WORKBOOK_METRICS.kwicOrigin.forEach(function (item, i) {
+      var yy = 168 + Math.floor(i / 2) * 18;
+      var xx = (i % 2) * 238;
+      svg.appendChild(svgEl('rect', { x: xx, y: yy - 9, width: 10, height: 10, rx: 2, fill: item.color }));
+      svg.appendChild(svgEl('text', { x: xx + 16, y: yy, fill: 'var(--text-primary)', 'font-size': '11.5', textContent: item.label + ': ' + formatNum(item.count) }));
+    });
+
+    panel.appendChild(svg);
+    return panel;
+  }
+
+  function buildVovCategoriesChart() {
+    var panel = el('div', { className: 'panel' });
+    panel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h3', { className: 'panel-title', textContent: '11.086 câu báo VOV4 theo 9 chuyên mục' }),
+        el('div', { className: 'panel-sub', textContent: 'Rút trích từ 1.920 bài viết thuần tiếng Xơ Đăng (391.593 lượt từ)' })
+      ]),
+      el('span', { className: 'pill', textContent: 'Nhấp cột để mở kho câu' })
+    ]));
+
+    var cats = WORKBOOK_METRICS.vovCategories;
+    var maxVal = 2327;
+    var rowH = 26;
+    var svgH = cats.length * rowH + 8;
+    var svg = svgEl('svg', { width: '100%', height: svgH, viewBox: '0 0 540 ' + svgH, role: 'img', 'aria-label': 'Biểu đồ 9 chuyên mục báo VOV4' });
+
+    cats.forEach(function (c, i) {
+      var y = i * rowH + 4;
+      var barW = (c.sentences / maxVal) * 235;
+      var fill = c.group === 'Dân gian & Văn hóa' ? '#c05621' : '#2c5282';
+      var g = svgEl('g', {
+        style: 'cursor: pointer;',
+        onClick: function () {
+          state.activeTab = 'corpus';
+          state.corpusSource = 'vov';
+          state.corpusVovCat = c.slug;
+          renderAll();
+        }
+      });
+      g.appendChild(svgEl('text', { x: 0, y: y + 15, fill: 'var(--text-primary)', 'font-size': '11.5', textContent: c.label }));
+      g.appendChild(svgEl('rect', { x: 235, y: y + 4, width: 235, height: 14, rx: 2, fill: 'var(--bg-surface-elevated)' }));
+      g.appendChild(svgEl('rect', { x: 235, y: y + 4, width: barW.toFixed(1), height: 14, rx: 2, fill: fill }));
+      g.appendChild(svgEl('text', { x: 478, y: y + 15, fill: 'var(--text-secondary)', 'font-size': '11.5', textContent: formatNum(c.sentences) + ' câu' }));
+      svg.appendChild(g);
+    });
+
+    panel.appendChild(svg);
+    return panel;
+  }
+
+  function buildGrammarPrefixChart() {
+    var panel = el('div', { className: 'panel' });
+    panel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h3', { className: 'panel-title', textContent: '6 tiền tố tạo từ & Hai cách viết chính tả' }),
+        el('div', { className: 'panel-sub', textContent: 'Đã tự sửa 60 lỗi dấu mũ ngược (ě thành ĕ); giữ song song hai cách viết Kon Tum và VOV4' })
+      ])
+    ]));
+
+    var prefixes = WORKBOOK_METRICS.derivativePrefixes;
+    var maxHits = 24340;
+    var rowH = 26;
+    var svgH = prefixes.length * rowH + 64;
+    var svg = svgEl('svg', { width: '100%', height: svgH, viewBox: '0 0 520 ' + svgH, role: 'img', 'aria-label': 'Biểu đồ 6 tiền tố phổ biến' });
+
+    prefixes.forEach(function (p, i) {
+      var y = i * rowH + 6;
+      var w = (p.hits / maxHits) * 210;
+      svg.appendChild(svgEl('text', { x: 0, y: y + 14, fill: 'var(--text-primary)', 'font-size': '12', 'font-weight': '700', textContent: p.prefix }));
+      svg.appendChild(svgEl('text', { x: 36, y: y + 14, fill: 'var(--text-secondary)', 'font-size': '11.5', textContent: p.role }));
+      svg.appendChild(svgEl('rect', { x: 245, y: y + 4, width: 210, height: 13, rx: 2, fill: 'var(--bg-surface-elevated)' }));
+      svg.appendChild(svgEl('rect', { x: 245, y: y + 4, width: w.toFixed(1), height: 13, rx: 2, fill: '#1e7e48' }));
+      svg.appendChild(svgEl('text', { x: 462, y: y + 14, fill: 'var(--text-secondary)', 'font-size': '11.5', textContent: formatNum(p.hits) }));
+    });
+
+    var baseY = prefixes.length * rowH + 18;
+    svg.appendChild(svgEl('line', { x1: 0, y1: baseY, x2: 520, y2: baseY, stroke: 'var(--border-subtle)' }));
+    svg.appendChild(svgEl('text', { x: 0, y: baseY + 20, fill: 'var(--color-primary)', 'font-size': '12', 'font-weight': '700', textContent: 'Chuẩn Kon Tum / DakTo: vần -ng / -m / -n và \'b, \'d' }));
+    svg.appendChild(svgEl('text', { x: 0, y: baseY + 38, fill: 'var(--color-secondary)', 'font-size': '12', 'font-weight': '700', textContent: 'Cách viết báo VOV4: nguyên âm ngắn -ă / -ŏ / -ĕ / -ŭ và chữ ƀ' }));
+
+    panel.appendChild(svg);
+    return panel;
+  }
+
+  function renderOverviewTab(container) {
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Tổng quan dự án & Tiến độ nghiệm thu' }),
+        el('p', { className: 'view-desc', textContent: 'Toàn cảnh 35.479 dòng dữ liệu tiếng Xơ Đăng và lộ trình 4 vòng kiểm duyệt dành cho giáo viên.' })
+      ]),
+      el('div', {}, [
+        el('span', { className: 'pill pill-primary', textContent: 'Đã chuẩn hóa 100% dấu chữ · Đủ 13 bảng dữ liệu' })
+      ])
+    ]));
+
+    var ledger = el('div', { className: 'kpi-ledger' }, [
+      el('div', { className: 'kpi-cell' }, [
+        el('div', { className: 'kpi-label', textContent: 'Từ điển chính' }),
+        el('div', { className: 'kpi-num', textContent: '9.203' }),
+        el('div', { className: 'kpi-meta', textContent: '3.862 đã kiểm chứng · 1.242 có giọng đọc' })
+      ]),
+      el('div', { className: 'kpi-cell' }, [
+        el('div', { className: 'kpi-label', textContent: 'Chờ giáo viên xem' }),
+        el('div', { className: 'kpi-num', textContent: '3.770' }),
+        el('div', { className: 'kpi-meta', textContent: '2.015 mục từ điển + 1.755 từ mới VOV4' })
+      ]),
+      el('div', { className: 'kpi-cell' }, [
+        el('div', { className: 'kpi-label', textContent: 'Mục cần sửa gấp' }),
+        el('div', { className: 'kpi-num', style: 'color: var(--color-danger);', textContent: String(Math.max(0, 29 - Object.keys(state.p0Fixed).length)) }),
+        el('div', { className: 'kpi-meta', textContent: '29 lỗi cách ly + 14 câu trò chơi thiếu đề' })
+      ]),
+      el('div', { className: 'kpi-cell' }, [
+        el('div', { className: 'kpi-label', textContent: 'Kho câu ví dụ' }),
+        el('div', { className: 'kpi-num', textContent: '17.338' }),
+        el('div', { className: 'kpi-meta', textContent: '6.252 câu song ngữ + 11.086 câu báo VOV4' })
+      ])
+    ]);
+    container.appendChild(ledger);
+
+    var roundsPanel = el('div', { className: 'panel' });
+    roundsPanel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h2', { className: 'panel-title', textContent: 'Quy trình 4 vòng nghiệm thu cho giáo viên' }),
+        el('div', { className: 'panel-sub', textContent: 'Nhấp từng vòng để xem việc cần làm và đi thẳng tới màn hình xử lý.' })
+      ])
+    ]));
+
+    var roundsGrid = el('div', { className: 'rounds-grid' });
+    TEACHER_ROUNDS.forEach(function (r) {
+      roundsGrid.appendChild(el('button', {
+        type: 'button',
+        className: 'round-step' + (state.activeRound === r.id ? ' active' : ''),
+        onClick: function () {
+          state.activeRound = r.id;
+          renderMain();
+        }
+      }, [
+        el('span', { className: 'round-title', textContent: r.title }),
+        el('span', { className: 'round-scope', textContent: r.scope })
+      ]));
+    });
+    roundsPanel.appendChild(roundsGrid);
+
+    var currentRound = TEACHER_ROUNDS.filter(function (r) { return r.id === state.activeRound; })[0] || TEACHER_ROUNDS[0];
+    roundsPanel.appendChild(el('div', { className: 'round-detail' }, [
+      el('div', { style: 'flex: 1; min-width: 240px;', textContent: currentRound.summary }),
+      el('button', {
+        type: 'button',
+        className: 'btn btn-primary',
+        textContent: currentRound.actionLabel,
+        onClick: function () {
+          state.activeTab = currentRound.actionTab;
+          if (currentRound.actionSubTab) {
+            if (currentRound.actionTab === 'p0qa') state.p0SubTab = currentRound.actionSubTab;
+            if (currentRound.actionTab === 'scholar') state.scholarSubTab = currentRound.actionSubTab;
+          }
+          renderAll();
+        }
+      })
+    ]));
+    container.appendChild(roundsPanel);
+
+    var charts = el('div', { className: 'charts-grid' });
+    charts.appendChild(buildTuDienDonutChart());
+    charts.appendChild(buildKwicBreakdownChart());
+    charts.appendChild(buildVovCategoriesChart());
+    charts.appendChild(buildGrammarPrefixChart());
+    container.appendChild(charts);
+
+    var srcPanel = el('div', { className: 'panel' });
+    srcPanel.appendChild(el('div', { className: 'panel-head' }, [
+      el('div', {}, [
+        el('h2', { className: 'panel-title', textContent: '11 nguồn tài liệu & quy trình tổng hợp' }),
+        el('div', { className: 'panel-sub', textContent: 'Minh bạch rõ từng nguồn sách, báo chí và tư liệu học thuật đã dùng để dựng bộ từ điển.' })
+      ])
+    ]));
+
+    var tblWrap = el('div', { className: 'table-wrap' });
+    var tbl = el('table');
+    tbl.appendChild(el('thead', {}, el('tr', {}, [
+      el('th', { textContent: '#' }),
+      el('th', { textContent: 'Nhóm' }),
+      el('th', { textContent: 'Tên tài liệu / Hạng mục' }),
+      el('th', { textContent: 'Mức độ tin cậy' }),
+      el('th', { textContent: 'Quy mô xử lý' }),
+      el('th', { textContent: 'Ghi chú kiểm định' })
+    ])));
+    var tbody = el('tbody');
+    SOURCE_ROWS.forEach(function (s) {
+      var locNode = isValidHttpUrl(s.loc)
+        ? safeExternalLink(s.loc, 'Mở trang nguồn')
+        : el('span', { className: 'panel-sub', textContent: s.loc });
+      tbody.appendChild(el('tr', {}, [
+        el('td', { style: 'font-variant-numeric: tabular-nums;', textContent: String(s.id) }),
+        el('td', { textContent: s.group }),
+        el('td', {}, [
+          el('div', { style: 'font-weight: 600;', textContent: s.name }),
+          el('div', { style: 'margin-top: 2px; font-size: 12px;' }, locNode)
+        ]),
+        el('td', {}, el('span', { className: s.tier === 'Độ tin cậy cao' ? 'pill pill-primary' : 'pill', textContent: s.tier })),
+        el('td', { style: 'font-variant-numeric: tabular-nums;', textContent: s.inCount + ' -> ' + s.outCount }),
+        el('td', { textContent: s.note })
+      ]));
+    });
+    tbl.appendChild(tbody);
+    tblWrap.appendChild(tbl);
+    srcPanel.appendChild(tblWrap);
+    container.appendChild(srcPanel);
+  }
+
+  function renderP0QaTab(container) {
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Các mục cần sửa gấp & Rà soát bài tập' }),
+        el('p', { className: 'view-desc', textContent: 'Tách riêng 29 mục bị lỗi để sửa dần (giữ nguyên toàn bộ giọng đọc) cùng ngân hàng Trò chơi, Trắc nghiệm và Hỏi đáp.' })
+      ])
+    ]));
+
+    var subtabs = el('div', { className: 'subtabs' }, [
+      el('button', {
+        type: 'button',
+        className: 'subtab' + (state.p0SubTab === 'p0' ? ' active' : ''),
+        textContent: 'Từ bị lỗi (29)',
+        onClick: function () { state.p0SubTab = 'p0'; renderMain(); }
+      }),
+      el('button', {
+        type: 'button',
+        className: 'subtab' + (state.p0SubTab === 'game' ? ' active' : ''),
+        textContent: 'Câu hỏi trò chơi (153)',
+        onClick: function () { state.p0SubTab = 'game'; renderMain(); }
+      }),
+      el('button', {
+        type: 'button',
+        className: 'subtab' + (state.p0SubTab === 'quiz' ? ' active' : ''),
+        textContent: 'Trắc nghiệm (221)',
+        onClick: function () { state.p0SubTab = 'quiz'; renderMain(); }
+      }),
+      el('button', {
+        type: 'button',
+        className: 'subtab' + (state.p0SubTab === 'chat' ? ' active' : ''),
+        textContent: 'Hỏi đáp nhanh (39)',
+        onClick: function () { state.p0SubTab = 'chat'; renderMain(); }
+      })
+    ]);
+    container.appendChild(subtabs);
+
+    if (state.p0SubTab === 'p0') {
+      var notePanel = el('div', { className: 'panel' });
+      notePanel.appendChild(el('div', {
+        textContent: 'Hiển thị 6 mục mẫu đầu tiên trong tổng số 29 mục lỗi cần sửa (có 14 mục vẫn giữ nguyên file giọng đọc gốc để thầy cô nghe kiểm tra).'
+      }));
+      container.appendChild(notePanel);
+
+      var wrap = el('div', { className: 'table-wrap' });
+      var tbl = el('table');
+      tbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'Vị trí gốc' }),
+        el('th', { textContent: 'Từ tiếng Việt' }),
+        el('th', { textContent: 'Lý do cần sửa' }),
+        el('th', { textContent: 'Từ Xơ Đăng sửa lại' }),
+        el('th', { textContent: 'Giọng đọc gốc' }),
+        el('th', { textContent: 'Thao tác' })
+      ])));
+      var tbody = el('tbody');
+      P0_ITEMS.forEach(function (item) {
+        var currentVal = state.p0Fixed[item.id] !== undefined ? state.p0Fixed[item.id] : item.xd;
+        var input = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'min-width: 190px;',
+          value: currentVal,
+          placeholder: 'Nhập từ Xơ Đăng đúng...'
+        });
+        var isPlaying = state.playingAudioId === item.audioId;
+        tbody.appendChild(el('tr', {}, [
+          el('td', { style: 'font-variant-numeric: tabular-nums;', textContent: 'Dòng ' + item.origRow }),
+          el('td', {}, [
+            el('div', { style: 'font-weight: 700;', textContent: item.vi }),
+            el('div', { className: 'panel-sub', textContent: item.note })
+          ]),
+          el('td', {}, el('span', { className: 'pill pill-danger', textContent: FLAG_LABELS[item.flag] || item.flag })),
+          el('td', {}, input),
+          el('td', {}, [
+            el('button', {
+              type: 'button',
+              className: 'btn btn-sm',
+              textContent: isPlaying ? 'Đang phát...' : 'Nghe lại giọng gốc',
+              onClick: function () { playDriveAudio(item.audioId); }
+            }),
+            el('div', { style: 'margin-top: 3px; font-size: 11.5px; color: var(--text-tertiary);', textContent: 'Có file ghi âm' })
+          ]),
+          el('td', {}, el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            textContent: state.p0Fixed[item.id] !== undefined ? 'Đã đưa vào chờ lưu' : 'Đưa vào danh sách lưu',
+            onClick: function () {
+              if (!input.value.trim()) {
+                showToast('Vui lòng nhập từ Xơ Đăng trước khi lưu.');
+                return;
+              }
+              if (pushToQueue('Loi_P0_Can_Sua', 'Dòng ' + item.origRow, 'Tu_Xo_Dang', item.xd, input.value, 'Sửa từ tiếng Việt: ' + item.vi)) {
+                state.p0Fixed[item.id] = normalizeBreve(input.value).trim();
+                renderAll();
+              }
+            }
+          }))
+        ]));
+      });
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      container.appendChild(wrap);
+    } else if (state.p0SubTab === 'game') {
+      var bar = el('div', { className: 'toolbar' }, [
+        el('button', { type: 'button', className: 'btn btn-sm' + (state.gameFilter === 'ALL' ? ' btn-primary' : ''), textContent: 'Tất cả cần rà (33)', onClick: function () { state.gameFilter = 'ALL'; renderMain(); } }),
+        el('button', { type: 'button', className: 'btn btn-sm' + (state.gameFilter === 'P0_THIEU_CAU_HOI_GOC' ? ' btn-danger' : ''), textContent: 'Thiếu câu hỏi tiếng Việt (14)', onClick: function () { state.gameFilter = 'P0_THIEU_CAU_HOI_GOC'; renderMain(); } }),
+        el('button', { type: 'button', className: 'btn btn-sm' + (state.gameFilter === 'P0_MAT_DAU_CAN_RA' ? ' btn-danger' : ''), textContent: 'Thiếu dấu thanh cần rà (6)', onClick: function () { state.gameFilter = 'P0_MAT_DAU_CAN_RA'; renderMain(); } }),
+        el('button', { type: 'button', className: 'btn btn-sm' + (state.gameFilter === 'P1_CAN_RA_TIEN_TO_KUE' ? ' btn-secondary' : ''), textContent: 'Cần rà tiền tố Kuê̆ (13)', onClick: function () { state.gameFilter = 'P1_CAN_RA_TIEN_TO_KUE'; renderMain(); } })
+      ]);
+      container.appendChild(bar);
+
+      var rows = GAME_ITEMS.filter(function (g) {
+        return state.gameFilter === 'ALL' || g.status === state.gameFilter;
+      });
+      var gWrap = el('div', { className: 'table-wrap' });
+      var gTbl = el('table');
+      gTbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'Phần chơi' }),
+        el('th', { textContent: 'Đáp án Xơ Đăng' }),
+        el('th', { textContent: 'Câu hỏi tiếng Việt' }),
+        el('th', { textContent: 'Trạng thái' }),
+        el('th', { textContent: 'Thao tác' })
+      ])));
+      var gBody = el('tbody');
+      rows.forEach(function (g) {
+        var isPlaceholder = g.prompt === '[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]';
+        var initialVal = state.gameFixed[g.id] !== undefined ? state.gameFixed[g.id] : (isPlaceholder ? '' : g.prompt);
+        var inp = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'width: 100%; min-width: 240px;',
+          value: initialVal,
+          placeholder: 'Nhập câu hỏi tiếng Việt cho từ này...'
+        });
+        gBody.appendChild(el('tr', {}, [
+          el('td', {}, [
+            el('div', { style: 'font-weight: 600;', textContent: g.mode }),
+            el('div', { className: 'panel-sub', textContent: 'Mục số ' + g.id + ' (Khối ' + g.block + ')' })
+          ]),
+          el('td', { style: 'font-weight: 700;', textContent: g.answer }),
+          el('td', {}, inp),
+          el('td', {}, el('span', { className: g.status.indexOf('P0') === 0 ? 'pill pill-danger' : 'pill pill-secondary', textContent: FLAG_LABELS[g.status] || g.status })),
+          el('td', {}, el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            textContent: state.gameFixed[g.id] !== undefined ? 'Đã lưu' : 'Đưa vào danh sách lưu',
+            onClick: function () {
+              if (!inp.value.trim()) {
+                showToast('Vui lòng nhập nội dung câu hỏi trước khi lưu.');
+                return;
+              }
+              if (pushToQueue('Game', 'Thẻ ' + g.id + ' (' + g.answer + ')', 'Cau_Hoi', g.prompt, inp.value, g.mode)) {
+                state.gameFixed[g.id] = normalizeBreve(inp.value).trim();
+                renderMain();
+              }
+            }
+          }))
+        ]));
+      });
+      gTbl.appendChild(gBody);
+      gWrap.appendChild(gTbl);
+      container.appendChild(gWrap);
+    } else if (state.p0SubTab === 'quiz') {
+      var qWrap = el('div', { className: 'table-wrap' });
+      var qTbl = el('table');
+      qTbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'Câu' }),
+        el('th', { textContent: 'Câu hỏi & Các lựa chọn' }),
+        el('th', { textContent: 'Đáp án đúng' }),
+        el('th', { textContent: 'Ghi chú đối chiếu' }),
+        el('th', { textContent: 'Xác nhận' })
+      ])));
+      var qBody = el('tbody');
+      QUIZ_ITEMS.forEach(function (q) {
+        var noteInp = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'width: 100%; min-width: 240px;',
+          value: state.quizFixed[q.id] !== undefined ? state.quizFixed[q.id] : q.note
+        });
+        qBody.appendChild(el('tr', {}, [
+          el('td', { style: 'font-weight: 600; white-space: nowrap;', textContent: 'Câu ' + q.id }),
+          el('td', {}, [
+            el('div', { style: 'font-weight: 600;', textContent: q.q }),
+            el('div', { className: 'panel-sub', textContent: 'A: ' + q.a + ' | B: ' + q.b + ' | C: ' + q.c + ' | D: ' + q.d })
+          ]),
+          el('td', {}, el('span', { className: 'pill pill-primary', textContent: 'Đáp án ' + q.ans })),
+          el('td', {}, noteInp),
+          el('td', {}, el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            textContent: state.quizFixed[q.id] !== undefined ? 'Đã duyệt' : 'Xác nhận & lưu',
+            onClick: function () {
+              if (pushToQueue('Data_Tracnghiem', 'Câu ' + q.id, 'Ghi_Chu_Doi_Chieu', q.note, noteInp.value, q.q)) {
+                state.quizFixed[q.id] = normalizeBreve(noteInp.value).trim();
+                renderMain();
+              }
+            }
+          }))
+        ]));
+      });
+      qTbl.appendChild(qBody);
+      qWrap.appendChild(qTbl);
+      container.appendChild(qWrap);
+    } else {
+      var cPanel = el('div', { className: 'panel' });
+      cPanel.appendChild(el('h2', { className: 'panel-title', textContent: 'Trạng thái phần Hỏi đáp nhanh' }));
+      cPanel.appendChild(el('p', { className: 'view-desc', textContent: 'Toàn bộ 39 cặp hỏi đáp mẫu đã sạch lỗi dấu, sẵn sàng dùng cho trợ lý học tập trên ứng dụng.' }));
+      var testInp = el('input', { type: 'text', className: 'input', style: 'width: min(460px, 100%); margin-top: 10px;', placeholder: 'Dán thử một câu để kiểm tra nhanh lỗi gõ dấu (ě/ǒ hoặc dấu ...)' });
+      var testRes = el('div', { style: 'margin-top: 8px; font-size: 12.5px; color: var(--text-secondary);', textContent: 'Chưa có câu nào được kiểm tra.' });
+      testInp.addEventListener('input', function () {
+        var diag = checkOrthography(testInp.value);
+        if (!testInp.value) {
+          testRes.textContent = 'Chưa có câu nào được kiểm tra.';
+        } else if (diag.hasCaron || diag.isUncombined || diag.hasEllipsis) {
+          testRes.textContent = 'Phát hiện lỗi cần chỉnh lại dấu chữ (như dấu mũ ngược ě/ǒ hoặc dấu ba chấm ...).';
+        } else {
+          testRes.textContent = 'Hợp lệ: Câu viết đúng bảng dấu chuẩn, không có ký tự cắt cụt.';
+        }
+      });
+      cPanel.appendChild(testInp);
+      cPanel.appendChild(testRes);
+      container.appendChild(cPanel);
+    }
+  }
+
+  function renderKwicTab(container) {
+    var progressBadge = el('span', { className: 'pill pill-primary', textContent: 'Đã chốt trong phiên: ' + Object.keys(state.kwicJudgments).length + ' / ' + KWIC_ITEMS.length + ' từ hay gặp nhất' });
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Đặt nghĩa cho từ mới từ báo VOV4' }),
+        el('p', { className: 'view-desc', textContent: 'Hiển thị mẫu 8 từ xuất hiện nhiều nhất (từ kho 1.755 từ mới). Xem từ khóa được tô sáng trong 3 câu báo rồi nhập nghĩa tiếng Việt chuẩn.' })
+      ]),
+      progressBadge
+    ]));
+
+    var splitHost = el('div');
+
+    var bar = el('div', { className: 'toolbar' }, [
+      el('input', {
+        type: 'search',
+        className: 'input',
+        style: 'min-width: 220px;',
+        value: state.kwicSearch,
+        placeholder: 'Tìm từ khóa, cụm từ hoặc gợi ý nghĩa...',
+        onInput: function (e) {
+          state.kwicSearch = e.target.value;
+          renderKwicSplit();
+        }
+      }),
+      el('select', {
+        className: 'select',
+        value: state.kwicPriorityFilter,
+        onChange: function (e) {
+          state.kwicPriorityFilter = e.target.value;
+          renderKwicSplit();
+        }
+      }, [
+        el('option', { value: 'ALL', textContent: 'Mọi mức độ phổ biến (1.755)' }),
+        el('option', { value: 'P1_RAT_PHO_BIEN', textContent: 'Rất hay gặp (387)' }),
+        el('option', { value: 'P2_PHO_BIEN', textContent: 'Hay gặp (432)' }),
+        el('option', { value: 'P3_BO_SUNG', textContent: 'Bổ sung (936)' })
+      ]),
+      el('select', {
+        className: 'select',
+        value: state.kwicOriginFilter,
+        onChange: function (e) {
+          state.kwicOriginFilter = e.target.value;
+          renderKwicSplit();
+        }
+      }, [
+        el('option', { value: 'ALL', textContent: 'Mọi nguồn phát hiện (1.755)' }),
+        el('option', { value: 'VOV4_MOI_HOAN_TOAN', textContent: 'Từ mới hoàn toàn (692)' }),
+        el('option', { value: 'VOV4_BIEN_THE_CHINH_TA', textContent: 'Cách viết khác trên báo (612)' }),
+        el('option', { value: 'CAU_SONG_NGU_MOI', textContent: 'Từ mới trong câu mẫu (451)' })
+      ])
+    ]);
+    container.appendChild(bar);
+    container.appendChild(splitHost);
+
+    function renderKwicSplit() {
+      splitHost.textContent = '';
+      progressBadge.textContent = 'Đã chốt trong phiên: ' + Object.keys(state.kwicJudgments).length + ' / ' + KWIC_ITEMS.length + ' từ hay gặp nhất';
+
+      var filtered = KWIC_ITEMS.filter(function (k) {
+        if (state.kwicPriorityFilter !== 'ALL' && k.priority !== state.kwicPriorityFilter) return false;
+        if (state.kwicOriginFilter !== 'ALL' && k.origin !== state.kwicOriginFilter) return false;
+        if (state.kwicSearch) {
+          var q = state.kwicSearch.toLowerCase();
+          var hay = (k.word + ' ' + k.autoVi + ' ' + k.refs.join(' ') + ' ' + k.collocations.join(' ')).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      var split = el('div', { className: 'kwic-split' });
+
+      var queue = el('div', { className: 'kwic-queue' });
+      queue.appendChild(el('div', {
+        style: 'padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); font-weight: 700; font-size: 12.5px; background: var(--bg-surface-elevated);',
+        textContent: 'Danh sách chờ đặt nghĩa (' + filtered.length + ' từ ưu tiên)'
+      }));
+
+      var qList = el('div', { className: 'kwic-queue-list' });
+      if (filtered.length === 0) {
+        qList.appendChild(el('div', { style: 'padding: 16px; color: var(--text-secondary);', textContent: 'Không có từ nào khớp bộ lọc hiện tại.' }));
+      } else {
+        filtered.forEach(function (k) {
+          var saved = state.kwicJudgments[k.stt];
+          var pillClass = saved ? 'pill pill-primary' : (k.autoVi ? 'pill pill-tertiary' : 'pill');
+          var pillText = saved ? ('Đã chốt: ' + saved.vi) : (k.autoVi ? ('Gợi ý: ' + k.autoVi) : 'Chờ tra');
+          qList.appendChild(el('button', {
+            type: 'button',
+            className: 'kwic-item' + (state.kwicSelectedStt === k.stt ? ' active' : ''),
+            onClick: function () {
+              state.kwicSelectedStt = k.stt;
+              renderKwicSplit();
+            }
+          }, [
+            el('div', { className: 'kwic-word-line' }, [
+              el('span', { className: 'kwic-word', textContent: k.word }),
+              el('span', { style: 'font-size: 12px; font-variant-numeric: tabular-nums;', textContent: formatNum(k.freq) + ' lần' })
+            ]),
+            el('div', { className: 'kwic-word-line' }, [
+              el('span', { style: 'font-size: 11.5px; color: var(--text-secondary);', textContent: formatNum(k.articles) + ' bài · ' + k.posGuess }),
+              el('span', { className: pillClass, textContent: pillText })
+            ])
+          ]));
+        });
+      }
+      queue.appendChild(qList);
+      split.appendChild(queue);
+
+      var selected = filtered.filter(function (k) { return k.stt === state.kwicSelectedStt; })[0] || filtered[0];
+      var desk = el('div', { className: 'kwic-desk' });
+
+      if (!selected) {
+        desk.appendChild(el('div', { textContent: 'Chọn một từ ở cột trái để xem câu ví dụ.' }));
+      } else {
+        var prev = state.kwicJudgments[selected.stt];
+        desk.appendChild(el('div', { className: 'panel-head' }, [
+          el('div', {}, [
+            el('div', { style: 'display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;' }, [
+              el('h2', { style: 'margin: 0; font-size: 24px; font-weight: 700;', textContent: selected.word }),
+              el('span', { className: 'pill pill-secondary', textContent: PRIORITY_LABELS[selected.priority] || selected.priority }),
+              el('span', { className: 'pill', textContent: ORIGIN_LABELS[selected.origin] || selected.origin }),
+              el('span', { className: 'pill pill-tertiary', textContent: selected.morph })
+            ]),
+            el('div', { className: 'panel-sub', style: 'margin-top: 4px;', textContent: 'Gặp ' + formatNum(selected.freq) + ' lần trong ' + formatNum(selected.articles) + ' bài viết — Từ loại dự đoán: ' + selected.posGuess })
+          ]),
+          safeExternalLink(selected.url, 'Đọc bài gốc trên VOV4')
+        ]));
+
+        var collRow = el('div', { style: 'display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;' });
+        collRow.appendChild(el('span', { style: 'font-size: 12px; font-weight: 600; color: var(--text-secondary); padding-top: 3px;', textContent: 'Cụm từ hay đi cùng:' }));
+        selected.collocations.forEach(function (col) {
+          collRow.appendChild(el('span', { className: 'pill', textContent: col }));
+        });
+        desk.appendChild(collRow);
+
+        var refUl = el('ul', { className: 'ref-list' });
+        selected.refs.forEach(function (r) {
+          refUl.appendChild(el('li', { textContent: r }));
+        });
+
+        var hintPanel = el('div', {
+          style: 'background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 4px; padding: 10px 12px; margin-bottom: 14px;'
+        }, [
+          el('div', { style: 'font-size: 12px; font-weight: 700;', textContent: 'Tài liệu đối chiếu nghĩa' }),
+          refUl,
+          selected.autoNote ? el('div', { style: 'margin-top: 6px; font-size: 12.5px; color: var(--color-primary); font-weight: 600;', textContent: selected.autoNote + ': "' + selected.autoVi + '"' }) : null
+        ]);
+        desk.appendChild(hintPanel);
+
+        [selected.c1, selected.c2, selected.c3].forEach(function (sentence, idx) {
+          var box = el('div', { className: 'kwic-sentence-box' });
+          box.appendChild(el('div', { style: 'font-size: 11.5px; font-weight: 700; color: var(--text-tertiary); margin-bottom: 3px;', textContent: 'Ví dụ thực tế ' + (idx + 1) }));
+          var p = el('div', { style: 'font-size: 13.5px;' });
+          renderHighlightedKwic(p, sentence, selected.word);
+          box.appendChild(p);
+          desk.appendChild(box);
+        });
+
+        var viInput = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'width: 100%;',
+          value: prev ? prev.vi : '',
+          placeholder: 'Nhập nghĩa tiếng Việt chuẩn để chốt...'
+        });
+        var statusSel = el('select', { className: 'select', style: 'width: 100%;', value: prev ? prev.status : 'CHOT_THEM_TU_DIEN' }, [
+          el('option', { value: 'CHOT_THEM_TU_DIEN', textContent: KWIC_DECISION_LABELS.CHOT_THEM_TU_DIEN }),
+          el('option', { value: 'BO_SUNG_BIEN_THE_VOV4', textContent: KWIC_DECISION_LABELS.BO_SUNG_BIEN_THE_VOV4 }),
+          el('option', { value: 'GIU_NGUYEN_CHUA_CHOT', textContent: KWIC_DECISION_LABELS.GIU_NGUYEN_CHUA_CHOT }),
+          el('option', { value: 'BO_QUA_TU_LOI', textContent: KWIC_DECISION_LABELS.BO_QUA_TU_LOI })
+        ]);
+        var noteInput = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'width: 100%;',
+          value: prev ? prev.note : '',
+          placeholder: 'Ghi chú thêm của giáo viên (nếu có)...'
+        });
+
+        var validationBanner = el('div');
+
+        function updateValidation() {
+          validationBanner.textContent = '';
+          var diag = checkOrthography(viInput.value + ' ' + noteInput.value);
+          if (diag.hasCaron || diag.isUncombined || diag.hasEllipsis) {
+            var issues = [];
+            if (diag.hasCaron) issues.push('có dấu mũ ngược ě/ǒ/ǎ/ǐ/ǔ');
+            if (diag.isUncombined) issues.push('có dấu gõ sai bảng mã');
+            if (diag.hasEllipsis) issues.push('có dấu ba chấm ...');
+            validationBanner.appendChild(el('div', { className: 'warn-banner', textContent: 'Lưu ý dấu chữ: ' + issues.join(', ') + '. Bấm "Tự động sửa dấu chuẩn" trước khi lưu.' }));
+          } else if (viInput.value.trim()) {
+            validationBanner.appendChild(el('div', { className: 'ok-banner', textContent: 'Chữ viết đạt chuẩn, bấm Lưu hoặc nhấn Ctrl+Enter để chuyển sang từ tiếp theo.' }));
+          }
+        }
+
+        viInput.addEventListener('input', updateValidation);
+        noteInput.addEventListener('input', updateValidation);
+        updateValidation();
+
+        function saveAndNext() {
+          if (!viInput.value.trim() && statusSel.value !== 'BO_QUA_TU_LOI') {
+            showToast('Vui lòng nhập nghĩa tiếng Việt chốt hoặc bấm Dùng gợi ý.');
+            return;
+          }
+          var cleanVi = normalizeBreve(viInput.value).trim();
+          var cleanNote = normalizeBreve(noteInput.value).trim();
+          var decisionLabel = KWIC_DECISION_LABELS[statusSel.value] || statusSel.value;
+          if (!pushToQueue('Tu_Don_VOV4_KWIC_Cho_Duyet', selected.word, 'Nghia_Viet_Chot', prev ? prev.vi : selected.autoVi, cleanVi + ' (' + decisionLabel + ')', cleanNote)) {
+            return;
+          }
+          state.kwicJudgments[selected.stt] = { vi: cleanVi, status: statusSel.value, note: cleanNote };
+          var idxInFiltered = filtered.findIndex(function (x) { return x.stt === selected.stt; });
+          if (idxInFiltered !== -1 && idxInFiltered + 1 < filtered.length) {
+            state.kwicSelectedStt = filtered[idxInFiltered + 1].stt;
+          }
+          renderRail();
+          renderKwicSplit();
+        }
+
+        function handleCtrlEnter(e) {
+          if (e.ctrlKey && e.key === 'Enter') {
+            e.preventDefault();
+            saveAndNext();
+          }
+        }
+        viInput.addEventListener('keydown', handleCtrlEnter);
+        noteInput.addEventListener('keydown', handleCtrlEnter);
+
+        var formBox = el('div', { style: 'margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 10px;' }, [
+          el('div', { className: 'compare-grid' }, [
+            el('div', {}, [
+              el('label', { style: 'display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;', textContent: 'Nghĩa tiếng Việt chốt' }),
+              viInput
+            ]),
+            el('div', {}, [
+              el('label', { style: 'display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;', textContent: 'Hướng xử lý mục từ' }),
+              statusSel
+            ])
+          ]),
+          el('div', {}, [
+            el('label', { style: 'display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;', textContent: 'Ghi chú giáo viên' }),
+            noteInput
+          ]),
+          validationBanner,
+          el('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap;' }, [
+            el('button', {
+              type: 'button',
+              className: 'btn btn-primary',
+              textContent: 'Lưu & sang từ tiếp theo (Ctrl+Enter)',
+              onClick: saveAndNext
+            }),
+            selected.autoVi ? el('button', {
+              type: 'button',
+              className: 'btn',
+              textContent: 'Dùng gợi ý "' + selected.autoVi + '"',
+              onClick: function () {
+                viInput.value = selected.autoVi;
+                updateValidation();
+              }
+            }) : null,
+            el('button', {
+              type: 'button',
+              className: 'btn',
+              textContent: 'Tự động sửa dấu chuẩn',
+              onClick: function () {
+                viInput.value = normalizeBreve(viInput.value);
+                noteInput.value = normalizeBreve(noteInput.value);
+                updateValidation();
+              }
+            })
+          ])
+        ]);
+
+        desk.appendChild(formBox);
+      }
+
+      split.appendChild(desk);
+      splitHost.appendChild(split);
+    }
+
+    renderKwicSplit();
+  }
+
+  function renderTuDienTab(container) {
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Tra & duyệt Từ điển chính Việt — Xơ Đăng' }),
+        el('p', { className: 'view-desc', textContent: 'Đối chiếu song song cách viết chuẩn Kon Tum và cách viết trên báo VOV4 cùng 1.242 file giọng đọc (hiển thị 8 mục mẫu tiêu biểu từ 9.203 mục).' })
+      ])
+    ]));
+
+    var tableHost = el('div');
+
+    var bar = el('div', { className: 'toolbar' }, [
+      el('input', {
+        type: 'search',
+        className: 'input',
+        style: 'min-width: 220px;',
+        value: state.tuDienSearch,
+        placeholder: 'Tìm từ tiếng Việt, Xơ Đăng hoặc nguồn...',
+        onInput: function (e) { state.tuDienSearch = e.target.value; renderTuDienTable(); }
+      }),
+      el('select', {
+        className: 'select',
+        value: state.tuDienStatusFilter,
+        onChange: function (e) { state.tuDienStatusFilter = e.target.value; renderTuDienTable(); }
+      }, [
+        el('option', { value: 'ALL', textContent: 'Mọi trạng thái duyệt (9.203)' }),
+        el('option', { value: 'DA_XAC_THUC_DA_NGUON', textContent: TUDIEN_STATUS_LABELS.DA_XAC_THUC_DA_NGUON + ' (3.862)' }),
+        el('option', { value: 'CHUAN_NGUON_A', textContent: TUDIEN_STATUS_LABELS.CHUAN_NGUON_A + ' (2.271)' }),
+        el('option', { value: 'CAN_GIAO_VIEN_DUYET', textContent: TUDIEN_STATUS_LABELS.CAN_GIAO_VIEN_DUYET + ' (2.015)' }),
+        el('option', { value: 'DA_KHOI_PHUC_TU_VXD2008', textContent: TUDIEN_STATUS_LABELS.DA_KHOI_PHUC_TU_VXD2008 + ' (1.031)' })
+      ]),
+      el('label', { style: 'display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;' }, [
+        el('input', {
+          type: 'checkbox',
+          checked: state.tuDienAudioOnly,
+          onChange: function (e) { state.tuDienAudioOnly = e.target.checked; renderTuDienTable(); }
+        }),
+        el('span', { textContent: 'Chỉ hiện mục có giọng đọc (1.242)' })
+      ])
+    ]);
+    container.appendChild(bar);
+    container.appendChild(tableHost);
+
+    function renderTuDienTable() {
+      tableHost.textContent = '';
+      var filtered = TUDIEN_ITEMS.filter(function (row) {
+        var effectiveStatus = state.tuDienEdits[row.id] ? state.tuDienEdits[row.id].status : row.status;
+        if (state.tuDienStatusFilter !== 'ALL' && effectiveStatus !== state.tuDienStatusFilter) return false;
+        if (state.tuDienAudioOnly && !row.audioId) return false;
+        if (state.tuDienSearch) {
+          var q = state.tuDienSearch.toLowerCase();
+          var sourceNames = row.sourceCodes.map(function (c) { return SOURCE_CODE_LABELS[c] || c; }).join(' ');
+          var hay = (row.vi + ' ' + row.xd + ' ' + row.dakTo + ' ' + row.vovVariant + ' ' + sourceNames).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      var wrap = el('div', { className: 'table-wrap' });
+      var tbl = el('table');
+      tbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'Tiếng Việt / Chủ đề' }),
+        el('th', { textContent: 'Từ Xơ Đăng & Giọng đọc' }),
+        el('th', { textContent: 'Cách viết Kon Tum vs VOV4' }),
+        el('th', { textContent: 'Ví dụ & Nguồn đối chiếu' }),
+        el('th', { textContent: 'Trạng thái duyệt' })
+      ])));
+      var tbody = el('tbody');
+      if (filtered.length === 0) {
+        tbody.appendChild(el('tr', {}, el('td', { colSpan: 5, style: 'color: var(--text-secondary);', textContent: 'Không có mục từ nào khớp từ khóa hoặc bộ lọc.' })));
+      }
+      filtered.forEach(function (row) {
+        var editState = state.tuDienEdits[row.id] || { dakTo: row.dakTo, status: row.status };
+        var dakInp = el('input', {
+          type: 'text',
+          className: 'input',
+          style: 'width: 150px;',
+          value: editState.dakTo,
+          placeholder: 'Cách viết Kon Tum...'
+        });
+        var stSel = el('select', { className: 'select', style: 'min-width: 215px;', value: editState.status }, [
+          el('option', { value: 'DA_XAC_THUC_DA_NGUON', textContent: TUDIEN_STATUS_LABELS.DA_XAC_THUC_DA_NGUON }),
+          el('option', { value: 'CHUAN_NGUON_A', textContent: TUDIEN_STATUS_LABELS.CHUAN_NGUON_A }),
+          el('option', { value: 'CAN_GIAO_VIEN_DUYET', textContent: TUDIEN_STATUS_LABELS.CAN_GIAO_VIEN_DUYET })
+        ]);
+        var playing = state.playingAudioId === row.audioId;
+
+        var srcChips = el('div', { className: 'chip-row', style: 'margin-top: 5px;' });
+        row.sourceCodes.forEach(function (code) {
+          srcChips.appendChild(el('span', { className: 'pill', textContent: SOURCE_CODE_LABELS[code] || code }));
+        });
+
+        tbody.appendChild(el('tr', {}, [
+          el('td', {}, [
+            el('div', { style: 'font-weight: 700;', textContent: row.vi }),
+            el('span', { className: 'pill', style: 'margin-top: 4px;', textContent: row.topic })
+          ]),
+          el('td', {}, [
+            el('div', { style: 'font-size: 15px; font-weight: 700; color: var(--color-primary);', textContent: row.xd }),
+            el('div', { className: 'panel-sub', textContent: 'Đọc là: ' + row.phon }),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-sm',
+              style: 'margin-top: 6px;',
+              textContent: playing ? 'Đang phát...' : 'Nghe giọng đọc',
+              onClick: function () { playDriveAudio(row.audioId); }
+            })
+          ]),
+          el('td', {}, [
+            el('div', { style: 'display: flex; flex-direction: column; gap: 5px;' }, [
+              el('div', {}, [
+                el('span', { style: 'font-size: 11.5px; color: var(--text-tertiary); display: block;', textContent: 'Cách viết Kon Tum / DakTo:' }),
+                dakInp
+              ]),
+              el('div', { style: 'font-size: 12px; color: var(--text-secondary);', textContent: 'Cách viết báo VOV4: ' + row.vovVariant })
+            ])
+          ]),
+          el('td', {}, [
+            el('div', { style: 'font-size: 12.5px;', textContent: row.exVi }),
+            el('div', { style: 'font-size: 12.5px; font-style: italic; color: var(--text-secondary);', textContent: row.exXd }),
+            srcChips,
+            el('div', { style: 'margin-top: 4px; font-size: 11.5px; color: var(--text-tertiary);', textContent: row.trace + ' · Gặp trên VOV4: ' + row.freq + ' lần' })
+          ]),
+          el('td', {}, [
+            el('div', { style: 'display: flex; flex-direction: column; gap: 6px;' }, [
+              stSel,
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                textContent: 'Đưa vào danh sách lưu',
+                onClick: function () {
+                  var oldLabel = TUDIEN_STATUS_LABELS[row.status] || row.status;
+                  var newLabel = TUDIEN_STATUS_LABELS[stSel.value] || stSel.value;
+                  if (pushToQueue('Tu_Dien', row.vi, 'DakTo_Trang_Thai', (row.dakTo || '(trống)') + ' · ' + oldLabel, (dakInp.value || '(trống)') + ' · ' + newLabel, row.xd)) {
+                    state.tuDienEdits[row.id] = { dakTo: normalizeBreve(dakInp.value).trim(), status: stSel.value };
+                    renderTuDienTable();
+                  }
+                }
+              })
+            ])
+          ])
+        ]));
+      });
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      tableHost.appendChild(wrap);
+    }
+
+    renderTuDienTable();
+  }
+
+  function renderScholarTab(container) {
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Tư liệu học thuật, Vùng miền & Cụm từ VOV4' }),
+        el('p', { className: 'view-desc', textContent: 'Tách riêng nhóm địa phương Tơ Đrá, Ca Dong, Mơ Nâm và bảng từ học thuật để không trộn lẫn vào chuẩn chính Kon Tum.' })
+      ])
+    ]));
+
+    container.appendChild(el('div', { className: 'subtabs' }, [
+      el('button', { type: 'button', className: 'subtab' + (state.scholarSubTab === 'ipa' ? ' active' : ''), textContent: 'Tư liệu học thuật (4.023)', onClick: function () { state.scholarSubTab = 'ipa'; renderMain(); } }),
+      el('button', { type: 'button', className: 'subtab' + (state.scholarSubTab === 'dialect' ? ' active' : ''), textContent: 'Từ vùng miền (885)', onClick: function () { state.scholarSubTab = 'dialect'; renderMain(); } }),
+      el('button', { type: 'button', className: 'subtab' + (state.scholarSubTab === 'phrases' ? ' active' : ''), textContent: 'Cụm từ hay dùng (1.800)', onClick: function () { state.scholarSubTab = 'phrases'; renderMain(); } })
+    ]));
+
+    if (state.scholarSubTab === 'ipa') {
+      container.appendChild(el('div', { className: 'panel', textContent: 'Tổng hợp 4.023 mục từ tư liệu ngữ âm học thuật (Kenneth Smith và các nghiên cứu ngôn ngữ Môn-Khmer). Đã loại bỏ các mục trùng lặp và lọc sạch tiếng Halang, Jeh, Hrê.' }));
+      var wrap = el('div', { className: 'table-wrap' });
+      var tbl = el('table');
+      tbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'STT' }),
+        el('th', { textContent: 'Mục từ Xơ Đăng' }),
+        el('th', { textContent: 'Nghĩa gốc tiếng Anh' }),
+        el('th', { textContent: 'Khớp nghĩa tiếng Việt' }),
+        el('th', { textContent: 'Chủ đề & Nguồn sách' })
+      ])));
+      var tbody = el('tbody');
+      IPA_ITEMS.forEach(function (it) {
+        tbody.appendChild(el('tr', {}, [
+          el('td', { style: 'font-variant-numeric: tabular-nums;', textContent: String(it.stt) }),
+          el('td', { style: 'font-weight: 700;', textContent: it.xd }),
+          el('td', { textContent: it.en }),
+          el('td', { style: it.vi ? '' : 'color: var(--text-tertiary);', textContent: it.vi || 'Chưa có nghĩa Việt đối chiếu' }),
+          el('td', {}, [
+            el('span', { className: 'pill pill-primary', textContent: it.tier }),
+            el('span', { className: 'pill', style: 'margin-left: 6px;', textContent: it.field }),
+            el('div', { style: 'margin-top: 3px; font-size: 12px; color: var(--text-tertiary);', textContent: it.note })
+          ])
+        ]));
+      });
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      container.appendChild(wrap);
+    } else if (state.scholarSubTab === 'dialect') {
+      var bar = el('div', { className: 'toolbar' });
+      bar.appendChild(el('button', { type: 'button', className: 'btn btn-sm' + (state.dialectFilter === 'ALL' ? ' btn-primary' : ''), textContent: 'Tất cả nhánh (885)', onClick: function () { state.dialectFilter = 'ALL'; renderMain(); } }));
+      WORKBOOK_METRICS.dialectSubgroups.forEach(function (sg) {
+        bar.appendChild(el('button', {
+          type: 'button',
+          className: 'btn btn-sm' + (state.dialectFilter === sg.code ? ' btn-primary' : ''),
+          textContent: sg.code + ' · ' + sg.total,
+          onClick: function () { state.dialectFilter = sg.code; renderMain(); }
+        }));
+      });
+      container.appendChild(bar);
+
+      var dWrap = el('div', { className: 'table-wrap' });
+      var dTbl = el('table');
+      dTbl.appendChild(el('thead', {}, el('tr', {}, [
+        el('th', { textContent: 'Nhánh ngôn ngữ' }),
+        el('th', { textContent: 'Từ vùng miền' }),
+        el('th', { textContent: 'Nghĩa tiếng Việt' }),
+        el('th', { textContent: 'Nguồn ghi nhận' })
+      ])));
+      var dBody = el('tbody');
+      var list = DIALECT_ITEMS.filter(function (d) { return state.dialectFilter === 'ALL' || d.subgroup === state.dialectFilter; });
+      if (list.length === 0) {
+        dBody.appendChild(el('tr', {}, el('td', { colSpan: 4, style: 'color: var(--text-secondary);', textContent: 'Nhánh này đã được tách đủ dữ liệu trong bảng tổng (bảng xem thử đang ưu tiên hiển thị 6 mục mẫu Ca Dong Quảng Ngãi).' })));
+      } else {
+        list.forEach(function (d) {
+          dBody.appendChild(el('tr', {}, [
+            el('td', {}, [
+              el('div', { style: 'font-weight: 600;', textContent: d.subgroup }),
+              el('div', { className: 'panel-sub', textContent: d.region })
+            ]),
+            el('td', { style: 'font-weight: 700; color: var(--color-secondary);', textContent: d.xd }),
+            el('td', { textContent: d.vi }),
+            el('td', { textContent: d.src })
+          ]));
+        });
+      }
+      dTbl.appendChild(dBody);
+      dWrap.appendChild(dTbl);
+      container.appendChild(dWrap);
+    } else {
+      var phraseHost = el('div');
+      var pBar = el('div', { className: 'toolbar' }, [
+        el('input', {
+          type: 'search',
+          className: 'input',
+          style: 'min-width: 240px;',
+          value: state.phraseSearch,
+          placeholder: 'Lọc cụm từ Xơ Đăng hoặc nghĩa gợi ý...',
+          onInput: function (e) { state.phraseSearch = e.target.value; renderPhraseTable(); }
+        }),
+        el('span', { className: 'pill pill-primary', textContent: '901 / 1.800 cụm đã có gợi ý nghĩa Việt' })
+      ]);
+      container.appendChild(pBar);
+      container.appendChild(phraseHost);
+
+      function renderPhraseTable() {
+        phraseHost.textContent = '';
+        var pWrap = el('div', { className: 'table-wrap' });
+        var pTbl = el('table');
+        pTbl.appendChild(el('thead', {}, el('tr', {}, [
+          el('th', { textContent: 'Cụm từ Xơ Đăng' }),
+          el('th', { textContent: 'Tần suất xuất hiện' }),
+          el('th', { textContent: 'Lĩnh vực' }),
+          el('th', { textContent: 'Nghĩa gợi ý & Độ khớp' }),
+          el('th', { textContent: 'Ví dụ & Bài báo' })
+        ])));
+        var pBody = el('tbody');
+        var list = PHRASE_ITEMS.filter(function (ph) {
+          if (!state.phraseSearch) return true;
+          var q = state.phraseSearch.toLowerCase();
+          return (ph.phrase + ' ' + ph.viHint + ' ' + ph.domain).toLowerCase().indexOf(q) !== -1;
+        });
+        if (list.length === 0) {
+          pBody.appendChild(el('tr', {}, el('td', { colSpan: 5, style: 'color: var(--text-secondary);', textContent: 'Không có cụm từ mẫu nào khớp từ khóa.' })));
+        }
+        list.forEach(function (ph) {
+          pBody.appendChild(el('tr', {}, [
+            el('td', { style: 'font-weight: 700; color: var(--color-primary);', textContent: ph.phrase }),
+            el('td', { style: 'font-variant-numeric: tabular-nums;', textContent: formatNum(ph.freq) + ' lần trong ' + formatNum(ph.articles) + ' bài' }),
+            el('td', {}, el('span', { className: 'pill', textContent: ph.domain })),
+            el('td', {}, [
+              el('div', { style: 'font-weight: 600;', textContent: ph.viHint }),
+              el('div', { style: 'font-size: 11.5px; color: var(--text-tertiary); margin-top: 2px;', textContent: ph.matchNote })
+            ]),
+            el('td', {}, [
+              el('div', { style: 'font-size: 12.5px;', textContent: ph.ex }),
+              el('div', { style: 'margin-top: 4px; font-size: 12px;' }, safeExternalLink(ph.url, 'Đọc bài gốc trên VOV4'))
+            ])
+          ]));
+        });
+        pTbl.appendChild(pBody);
+        pWrap.appendChild(pTbl);
+        phraseHost.appendChild(pWrap);
+      }
+
+      renderPhraseTable();
+    }
+  }
+
+  function renderCorpusTab(container) {
+    container.appendChild(el('div', { className: 'view-head' }, [
+      el('div', {}, [
+        el('h1', { className: 'view-title', textContent: 'Kho câu ví dụ & Ngữ pháp tiếng Xơ Đăng' }),
+        el('p', { className: 'view-desc', textContent: 'Tra cứu 6.252 câu song ngữ Việt–Xơ Đăng và 11.086 câu báo chí VOV4 gắn thẻ cấu trúc ngữ pháp (Bị động, Ngôi, Thì - Thể, Tương hỗ).' })
+      ])
+    ]));
+
+    container.appendChild(el('div', { className: 'subtabs' }, [
+      el('button', { type: 'button', className: 'subtab' + (state.corpusSource === 'bil' ? ' active' : ''), textContent: 'Câu mẫu song ngữ (6.252)', onClick: function () { state.corpusSource = 'bil'; renderMain(); } }),
+      el('button', { type: 'button', className: 'subtab' + (state.corpusSource === 'vov' ? ' active' : ''), textContent: 'Câu trích báo VOV4 (11.086)', onClick: function () { state.corpusSource = 'vov'; renderMain(); } })
+    ]));
+
+    var corpusHost = el('div');
+
+    var bar = el('div', { className: 'toolbar' }, [
+      el('input', {
+        type: 'search',
+        className: 'input',
+        style: 'min-width: 240px;',
+        value: state.corpusSearch,
+        placeholder: 'Tìm cụm từ trong câu ví dụ...',
+        onInput: function (e) { state.corpusSearch = e.target.value; renderCorpusList(); }
+      }),
+      el('select', {
+        className: 'select',
+        value: state.corpusTagFilter,
+        onChange: function (e) { state.corpusTagFilter = e.target.value; renderCorpusList(); }
+      }, [
+        el('option', { value: 'ALL', textContent: 'Mọi cấu trúc ngữ pháp (11 nhóm)' }),
+        el('option', { value: 'Bị động', textContent: 'Câu bị động (Châ / Tro)' }),
+        el('option', { value: 'Ngôi 1/2/3', textContent: 'Đại từ nhân xưng (Ngôi 1/2/3)' }),
+        el('option', { value: 'Thì - Thể', textContent: 'Thì - Thể hành động' }),
+        el('option', { value: 'Tương hỗ', textContent: 'Tương hỗ / Phản thân (tơ-)' }),
+        el('option', { value: 'Câu phức', textContent: 'Câu phức / Liên từ' })
+      ])
+    ]);
+
+    if (state.corpusSource === 'vov') {
+      var catOptions = [el('option', { value: 'ALL', textContent: 'Cả 9 chuyên mục VOV4 (11.086)' })];
+      WORKBOOK_METRICS.vovCategories.forEach(function (c) {
+        catOptions.push(el('option', { value: c.slug, textContent: c.label + ' (' + formatNum(c.sentences) + ')' }));
+      });
+      var catSel = el('select', {
+        className: 'select',
+        value: state.corpusVovCat,
+        onChange: function (e) { state.corpusVovCat = e.target.value; renderCorpusList(); }
+      }, catOptions);
+      bar.appendChild(catSel);
+    }
+    container.appendChild(bar);
+    container.appendChild(corpusHost);
+
+    function renderCorpusList() {
+      corpusHost.textContent = '';
+      var q = state.corpusSearch.toLowerCase();
+      if (state.corpusSource === 'bil') {
+        var list = BIL_ITEMS.filter(function (b) {
+          if (state.corpusTagFilter !== 'ALL' && b.tags.join(' ').indexOf(state.corpusTagFilter) === -1) return false;
+          if (q && (b.xd + ' ' + b.vi + ' ' + b.tags.join(' ')).toLowerCase().indexOf(q) === -1) return false;
+          return true;
+        });
+        if (list.length === 0) {
+          corpusHost.appendChild(el('div', { className: 'panel', textContent: 'Không có câu song ngữ nào khớp bộ lọc hiện tại.' }));
+        }
+        list.forEach(function (b) {
+          var chips = [
+            el('span', { className: 'pill pill-primary', textContent: b.reliability }),
+            el('span', { className: 'pill', textContent: b.region })
+          ];
+          b.tags.forEach(function (tg) {
+            chips.push(el('span', { className: 'pill pill-tertiary', textContent: tg }));
+          });
+          chips.push(el('span', { style: 'font-size: 11.5px; color: var(--text-tertiary);', textContent: b.src }));
+          corpusHost.appendChild(el('div', { className: 'corpus-card' }, [
+            el('div', { className: 'corpus-xd', textContent: b.xd }),
+            el('div', { className: 'corpus-vi', textContent: b.vi }),
+            el('div', { className: 'chip-row' }, chips)
+          ]));
+        });
+      } else {
+        var vList = VOV_SENT_ITEMS.filter(function (v) {
+          if (state.corpusVovCat !== 'ALL' && v.cat !== state.corpusVovCat) return false;
+          if (state.corpusTagFilter !== 'ALL' && v.tags.join(' ').indexOf(state.corpusTagFilter) === -1) return false;
+          if (q && (v.xd + ' ' + v.title + ' ' + v.tags.join(' ')).toLowerCase().indexOf(q) === -1) return false;
+          return true;
+        });
+        if (vList.length === 0) {
+          corpusHost.appendChild(el('div', { className: 'panel', textContent: 'Chuyên mục hoặc thẻ này không có trong 5 câu mẫu rút gọn (tổng 11.086 câu đã lưu đủ trong kho). Chọn "Cả 9 chuyên mục" để xem các câu thời sự VOV4.' }));
+        } else {
+          vList.forEach(function (v) {
+            var vChips = [
+              el('span', { className: 'pill', textContent: VOV_CAT_LABELS[v.cat] || v.cat }),
+              el('span', { className: 'pill', textContent: v.wc + ' từ' })
+            ];
+            if (v.tags.length === 0) {
+              vChips.push(el('span', { className: 'pill', textContent: 'Câu trần thuật chung' }));
+            } else {
+              v.tags.forEach(function (tg) {
+                vChips.push(el('span', { className: 'pill pill-secondary', textContent: tg }));
+              });
+            }
+            vChips.push(safeExternalLink(v.url, 'Đọc trên VOV4'));
+            corpusHost.appendChild(el('div', { className: 'corpus-card' }, [
+              el('div', { className: 'corpus-xd', textContent: v.xd }),
+              el('div', { className: 'corpus-vi', textContent: 'Bài viết: ' + v.title }),
+              el('div', { className: 'chip-row' }, vChips)
+            ]));
+          });
+        }
+      }
+    }
+
+    renderCorpusList();
+  }
+
+  function renderMain() {
+    var main = document.getElementById('main-view');
+    main.textContent = '';
+    if (state.activeTab === 'overview') renderOverviewTab(main);
+    else if (state.activeTab === 'p0qa') renderP0QaTab(main);
+    else if (state.activeTab === 'kwic') renderKwicTab(main);
+    else if (state.activeTab === 'tudiendb') renderTuDienTab(main);
+    else if (state.activeTab === 'scholar') renderScholarTab(main);
+    else renderCorpusTab(main);
+  }
+
+  function renderQueueDrawer() {
+    var list = document.getElementById('outbox-list');
+    list.textContent = '';
+    if (state.outbox.length === 0) {
+      list.appendChild(el('div', {
+        style: 'padding: 18px; border: 1px dashed var(--border-default); border-radius: 4px; color: var(--text-secondary);',
+        textContent: 'Danh sách trống. Mọi chỉnh sửa từ mục Lỗi gấp, Trò chơi, Đặt nghĩa từ mới hay Từ điển sẽ xếp chờ tại đây trước khi lưu hàng loạt lên Google Trang tính.'
+      }));
+      return;
+    }
+    state.outbox.forEach(function (item) {
+      list.appendChild(el('div', {
+        style: 'padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 4px; margin-bottom: 8px; background: var(--bg-surface-subtle);'
+      }, [
+        el('div', { style: 'display: flex; justify-content: space-between; align-items: center; gap: 8px;' }, [
+          el('span', { className: 'pill pill-secondary', textContent: (item.sheetLabel || SHEET_LABELS[item.sheet] || item.sheet) + ' · ' + item.rowId }),
+          el('span', { style: 'font-size: 11.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums;', textContent: item.ts })
+        ]),
+        el('div', { style: 'margin-top: 5px; font-size: 12.5px;' }, [
+          el('strong', { textContent: (item.fieldLabel || item.field) + ': ' }),
+          el('span', { style: 'color: var(--color-primary); font-weight: 600;', textContent: item.newVal })
+        ]),
+        item.oldVal ? el('div', { style: 'font-size: 11.5px; color: var(--text-tertiary);', textContent: 'Trước đó: ' + item.oldVal }) : null,
+        item.note ? el('div', { style: 'font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;', textContent: 'Ghi chú: ' + item.note }) : null,
+        el('div', { style: 'margin-top: 6px; text-align: right;' }, el('button', {
+          type: 'button',
+          className: 'btn btn-sm',
+          textContent: 'Gỡ mục này',
+          onClick: function () {
+            state.outbox = state.outbox.filter(function (x) { return x.id !== item.id; });
+            persistQueue();
+            updateTopBar();
+            renderQueueDrawer();
+          }
+        }))
+      ]));
+    });
+  }
+
+  function renderAll() {
+    updateTopBar();
+    renderRail();
+    renderMain();
+  }
+
+  document.getElementById('btn-auth').addEventListener('click', function () {
+    if (state.unlocked) {
+      state.unlocked = false;
+      sessionStorage.setItem('xd_dash_unlocked', '0');
+      updateTopBar();
+      showToast('Đã khóa chế độ chỉnh sửa (chỉ xem).');
+    } else {
+      document.getElementById('pin-error').style.display = 'none';
+      document.getElementById('pin-input').value = '';
+      document.getElementById('pin-backdrop').classList.add('open');
+      document.getElementById('pin-input').focus();
+    }
+  });
+
+  document.getElementById('pin-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var val = document.getElementById('pin-input').value.trim();
+    if (val === '2026' || val.length >= 6) {
+      state.unlocked = true;
+      sessionStorage.setItem('xd_dash_unlocked', '1');
+      document.getElementById('pin-backdrop').classList.remove('open');
+      updateTopBar();
+      showToast('Đã mở khóa quyền biên tập cho giáo viên.');
+    } else {
+      var err = document.getElementById('pin-error');
+      err.textContent = 'Mã xác nhận chưa khớp. Nhập 2026 để mở khóa.';
+      err.style.display = 'block';
+    }
+  });
+
+  document.getElementById('btn-pin-cancel').addEventListener('click', function () {
+    document.getElementById('pin-backdrop').classList.remove('open');
+  });
+
+  document.getElementById('btn-outbox').addEventListener('click', function () {
+    renderQueueDrawer();
+    document.getElementById('outbox-backdrop').classList.add('open');
+  });
+
+  document.getElementById('btn-close-outbox').addEventListener('click', function () {
+    document.getElementById('outbox-backdrop').classList.remove('open');
+  });
+
+  document.getElementById('btn-sync-now').addEventListener('click', function () {
+    if (state.outbox.length === 0) {
+      showToast('Không có thay đổi nào cần lưu.');
+      return;
+    }
+    var count = state.outbox.length;
+    state.outbox = [];
+    persistQueue();
+    updateTopBar();
+    renderQueueDrawer();
+    showToast('Mô phỏng lưu thành công ' + count + ' thay đổi lên Google Trang tính.');
+  });
+
+  document.getElementById('btn-clear-outbox').addEventListener('click', function () {
+    state.outbox = [];
+    persistQueue();
+    updateTopBar();
+    renderQueueDrawer();
+    showToast('Đã xóa toàn bộ danh sách chờ lưu.');
+  });
+
+  document.getElementById('btn-export').addEventListener('click', function () {
+    var rows = [['Bảng', 'Mục', 'Nội dung cũ', 'Nội dung mới', 'Ghi chú', 'Thời gian']];
+    state.outbox.forEach(function (item) {
+      rows.push([
+        item.sheetLabel || SHEET_LABELS[item.sheet] || item.sheet,
+        item.rowId,
+        item.oldVal,
+        item.newVal,
+        item.note || '',
+        item.ts
+      ]);
+    });
+    if (rows.length === 1) {
+      rows.push(['Từ điển chính', 'Tổng số mục', '9.203', '9.203', 'Chưa có chỉnh sửa mới trong phiên', new Date().toLocaleTimeString('vi-VN')]);
+    }
+    var csvText = '\uFEFF' + rows.map(function (r) { return r.map(escapeCsvCell).join(','); }).join('\n').normalize('NFC');
+    var blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'ket-qua-kiem-duyet-xo-dang.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(state.outbox.length > 0 ? 'Đã tải bảng Excel (.csv) gồm ' + state.outbox.length + ' mục chỉnh sửa.' : 'Chưa có chỉnh sửa mới — đã tải bảng tổng hợp mẫu (.csv).');
+  });
+
+  document.getElementById('btn-theme').addEventListener('click', function () {
+    state.darkMode = !state.darkMode;
+    document.body.classList.toggle('dark-mode', state.darkMode);
+    localStorage.setItem('xd_dash_dark', state.darkMode ? '1' : '0');
+    updateTopBar();
+  });
+
+  document.getElementById('outbox-backdrop').addEventListener('click', function (e) {
+    if (e.target === e.currentTarget) {
+      document.getElementById('outbox-backdrop').classList.remove('open');
+    }
+  });
+
+  document.getElementById('pin-backdrop').addEventListener('click', function (e) {
+    if (e.target === e.currentTarget) {
+      document.getElementById('pin-backdrop').classList.remove('open');
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      document.getElementById('outbox-backdrop').classList.remove('open');
+      document.getElementById('pin-backdrop').classList.remove('open');
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

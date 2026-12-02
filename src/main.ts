@@ -16,7 +16,7 @@ import { initHome } from './features/home/home';
 import { router } from './router';
 import { flushContributionOutbox } from './services/contribution-outbox.service';
 
-const LAZY_ROUTES = new Set<string>(['contribute', 'quiz', 'game']);
+const LAZY_ROUTES = new Set<string>(['contribute', 'quiz', 'dashboard']);
 const loadedRoutes = new Set<string>(['home']);
 const routeLoaders = new Map<string, Promise<void>>();
 let chatLoaded = false;
@@ -24,8 +24,17 @@ let chatLoadPromise: Promise<void> | null = null;
 let pendingChatAutoOpen = false;
 let latestRequestedRoute = 'home';
 
+function buildStandaloneGamesUrl(): string {
+    const rawHash = window.location.hash.replace(/^#\/?/, '');
+    const queryPart = rawHash.split('?')[1] || '';
+    const params = new URLSearchParams(queryPart);
+    const play = params.get('play');
+    return play ? `./games.html?play=${encodeURIComponent(play)}` : './games.html';
+}
+
 function getNormalizedInitialRoute(): string {
-    const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+    const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+    const hash = raw === 'admin' ? 'dashboard' : raw;
     return LAZY_ROUTES.has(hash) ? hash : 'home';
 }
 
@@ -67,14 +76,14 @@ async function ensureRouteLoaded(route: string): Promise<void> {
             mountRouteSection('quiz', html);
             await initQuiz();
             loadedRoutes.add('quiz');
-        } else if (route === 'game') {
-            const [{ default: html }, { initGames }] = await Promise.all([
-                import('./features/games/games.html?raw'),
-                import('./features/games/games')
+        } else if (route === 'dashboard') {
+            const [{ default: html }, { initDashboard }] = await Promise.all([
+                import('./features/dashboard/dashboard.html?raw'),
+                import('./features/dashboard/dashboard')
             ]);
-            mountRouteSection('game', html);
-            initGames();
-            loadedRoutes.add('game');
+            mountRouteSection('dashboard', html);
+            await initDashboard();
+            loadedRoutes.add('dashboard');
         }
     })();
 
@@ -178,7 +187,7 @@ function mountMarkup(): void {
                 ${homeHtml}
                 <section id="contribute" class="container"></section>
                 <section id="quiz" class="container"></section>
-                <section id="game" class="container"></section>
+                <section id="dashboard" class="container dashboard-container"></section>
             </main>
             ${footerHtml}
         `;
@@ -186,6 +195,9 @@ function mountMarkup(): void {
         const initialRoute = getNormalizedInitialRoute();
         if (initialRoute !== 'home') {
             document.getElementById('home')?.classList.remove('active');
+            if (initialRoute === 'dashboard') {
+                document.body.classList.add('dashboard-mode');
+            }
             setActiveNavLink(initialRoute);
         }
     }
@@ -207,6 +219,10 @@ export async function bootstrap(): Promise<void> {
     initOfflineIndicator();
 
     router.init((route) => {
+        if (route === 'game') {
+            window.location.replace(buildStandaloneGamesUrl());
+            return;
+        }
         latestRequestedRoute = route;
         if (loadedRoutes.has(route)) {
             showSection(route);

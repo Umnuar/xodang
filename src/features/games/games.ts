@@ -68,6 +68,7 @@ let currentTargetDriveId: string | undefined;
 let sessionMistakes: GameWordPair[] = [];
 let activeWordAudio: HTMLAudioElement | null = null;
 let isTabListenerRegistered = false;
+let isGlobalListenersRegistered = false;
 
 export function initGames(): void {
     const section = document.getElementById('game');
@@ -141,6 +142,12 @@ export function initGames(): void {
         const pauseBtn = target.closest<HTMLButtonElement>('#btnPauseGame');
         if (pauseBtn) {
             togglePauseGame(pauseBtn);
+            return;
+        }
+
+        const fullscreenBtn = target.closest<HTMLButtonElement>('#btnFullscreenGame');
+        if (fullscreenBtn) {
+            void toggleFullscreenGame(fullscreenBtn);
             return;
         }
 
@@ -223,6 +230,29 @@ export function initGames(): void {
             }
         });
     }
+
+    if (!isGlobalListenersRegistered && typeof document !== 'undefined') {
+        isGlobalListenersRegistered = true;
+        document.addEventListener('fullscreenchange', () => {
+            const fullscreenBtn = document.getElementById('btnFullscreenGame') as HTMLButtonElement | null;
+            syncFullscreenButtonUI(fullscreenBtn);
+        });
+        document.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (!document.body.classList.contains('game-focus-mode') || !activeGame) return;
+            if (typeof activeGame.pause !== 'function' || typeof activeGame.resume !== 'function') return;
+            const previewPanel = document.getElementById('vocabPreviewPanel');
+            if (previewPanel && previewPanel.style.display !== 'none') return;
+            const hasOpenOverlay = Boolean(
+                document.querySelector('.game-modal[style*="flex"], .farm-modal[style*="flex"], .game-modal-overlay[style*="flex"]')
+            );
+            if (hasOpenOverlay) return;
+            const pauseBtn = document.getElementById('btnPauseGame') as HTMLButtonElement | null;
+            if (pauseBtn && !pauseBtn.hidden) {
+                togglePauseGame(pauseBtn);
+            }
+        });
+    }
 }
 
 function updateSfxButtonUI(btn: HTMLButtonElement): void {
@@ -257,6 +287,39 @@ function togglePauseGame(btn: HTMLButtonElement): void {
         isPaused = true;
     }
     updatePauseButtonUI(btn, isPaused);
+}
+
+function syncFullscreenButtonUI(btn: HTMLButtonElement | null): void {
+    if (!btn || typeof document === 'undefined') return;
+    const supported = Boolean(document.fullscreenEnabled);
+    btn.hidden = !supported;
+    if (!supported) return;
+    const isFullscreen = Boolean(document.fullscreenElement);
+    const icon = isFullscreen
+        ? getLucideIcon('minimize-2', 'lucide-icon', 16)
+        : getLucideIcon('maximize-2', 'lucide-icon', 16);
+    const label = isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình';
+    btn.innerHTML = `${icon}<span>${label}</span>`;
+    btn.setAttribute('aria-pressed', String(isFullscreen));
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+}
+
+async function toggleFullscreenGame(btn: HTMLButtonElement): Promise<void> {
+    if (typeof document === 'undefined' || !document.fullscreenEnabled) return;
+    try {
+        if (document.fullscreenElement) {
+            await document.exitFullscreen();
+        } else {
+            const activeView = document.getElementById('gameActiveView') || document.documentElement;
+            if (typeof activeView.requestFullscreen === 'function') {
+                await activeView.requestFullscreen();
+            }
+        }
+    } catch {
+    } finally {
+        syncFullscreenButtonUI(btn);
+    }
 }
 
 function stopWordAudio(): void {
@@ -408,7 +471,7 @@ function populateVocabPreview(level: number): void {
         listEl.appendChild(item);
     });
 
-    panel.style.display = 'block';
+    panel.style.display = 'flex';
     activeGame?.pause?.();
 }
 
@@ -496,6 +559,7 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
     const livesWrap = document.getElementById('activeGameLivesWrap');
     const livesEl = document.getElementById('activeGameLives');
     const pauseBtn = document.getElementById('btnPauseGame') as HTMLButtonElement | null;
+    const fullscreenBtn = document.getElementById('btnFullscreenGame') as HTMLButtonElement | null;
 
     if (!hubView || !activeView || !stage) return;
 
@@ -509,7 +573,7 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
 
     document.body.classList.add('game-focus-mode');
     hubView.style.display = 'none';
-    activeView.style.display = 'block';
+    activeView.style.display = 'flex';
 
     currentGameId = gameId;
     currentLevel = level;
@@ -571,6 +635,8 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
         pauseBtn.hidden = !supportsPause;
         updatePauseButtonUI(pauseBtn, false);
     }
+
+    syncFullscreenButtonUI(fullscreenBtn);
 
     if (gameId === 'game2' || gameId === 'game3') {
         populateVocabPreview(level);
@@ -672,6 +738,10 @@ export function exitToMenu(): void {
     closeGameOverModal();
     closeCertificateModal();
     closeAllLeaderboardModals();
+
+    if (typeof document !== 'undefined' && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {});
+    }
 
     document.body.classList.remove('game-focus-mode');
 

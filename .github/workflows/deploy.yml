@@ -42,6 +42,9 @@ jobs:
           VITE_CONTRIBUTE_API_URL: ${{ vars.VITE_CONTRIBUTE_API_URL }}
           VITE_DATA_BASE_URL: ${{ vars.VITE_DATA_BASE_URL }}
           VITE_AUDIO_BASE_URL: ${{ vars.VITE_AUDIO_BASE_URL }}
+          VITE_DASHBOARD_SYNC_URL: ${{ vars.VITE_DASHBOARD_SYNC_URL || secrets.VITE_DASHBOARD_SYNC_URL }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

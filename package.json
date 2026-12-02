@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "snapshot": "vite-node scripts/generate-snapshot.ts"
+    "snapshot": "vite-node scripts/generate-snapshot.ts",
+    "dashboard:data": "node scripts/build-dashboard-data.mjs",
+    "seed:supabase": "node scripts/seed-supabase.mjs"
   },
   "devDependencies": {
     "happy-dom": "^17.1.0",

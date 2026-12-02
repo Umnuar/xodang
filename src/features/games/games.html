@@ -1,4 +1,4 @@
-<section id="game" class="container" aria-label="Khu vực trò chơi giáo dục tiếng Xơ Đăng">
+<section id="game" class="game-page-root" aria-label="Khu vực trò chơi giáo dục tiếng Xơ Đăng">
     <div id="gameHubView" class="game-hub">
         <header class="game-hub-header">
             <h1>Trò Chơi Tiếng Xơ Đăng</h1>
@@ -190,23 +190,31 @@
                     </svg>
                     <span>Tạm dừng</span>
                 </button>
+                <button type="button" id="btnFullscreenGame" class="game-hud-icon-btn" aria-label="Toàn màn hình" aria-pressed="false" title="Toàn màn hình" hidden>
+                    <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>
+                    </svg>
+                    <span>Toàn màn hình</span>
+                </button>
             </div>
         </div>
 
         <div class="game-arena-shell">
             <div id="vocabPreviewPanel" class="vocab-preview-panel" role="region" aria-label="Xem nhanh từ vựng màn chơi" style="display: none;">
-                <div class="vocab-preview-header">
-                    <h3>Làm quen từ vựng Level <span id="vocabPreviewLevel">1</span></h3>
-                    <p>Nghe phát âm và ghi nhớ nhanh các từ vựng trước khi vào màn chơi tốc độ.</p>
-                </div>
-                <ul id="vocabPreviewList" class="vocab-preview-list"></ul>
-                <div class="vocab-preview-actions">
-                    <button type="button" id="btnStartFromPreview" class="game-modal-btn btn-primary">
-                        <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <polygon points="6 3 20 12 6 21 6 3"/>
-                        </svg>
-                        <span>Bắt đầu ngay</span>
-                    </button>
+                <div class="vocab-preview-card">
+                    <div class="vocab-preview-header">
+                        <h3>Làm quen từ vựng Level <span id="vocabPreviewLevel">1</span></h3>
+                        <p>Nghe phát âm và ghi nhớ nhanh các từ vựng trước khi vào màn chơi tốc độ.</p>
+                    </div>
+                    <ul id="vocabPreviewList" class="vocab-preview-list"></ul>
+                    <div class="vocab-preview-actions">
+                        <button type="button" id="btnStartFromPreview" class="game-modal-btn btn-primary">
+                            <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polygon points="6 3 20 12 6 21 6 3"/>
+                            </svg>
+                            <span>Bắt đầu ngay</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
