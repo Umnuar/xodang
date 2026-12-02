@@ -116,11 +116,16 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
     });
 
     it('uploads contribution audio to Storage, inserts pending record, and calls approve_contribution RPC', async () => {
-        const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+        const calls: Array<{ url: string; method: string; headers?: Record<string, string>; body?: unknown }> = [];
         vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
             const method = init?.method || 'GET';
-            calls.push({ url, method, body: init?.body });
+            calls.push({
+                url,
+                method,
+                headers: init?.headers as Record<string, string> | undefined,
+                body: init?.body
+            });
 
             if (url.includes('/auth/v1/token')) {
                 return {
@@ -144,12 +149,7 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
             if (url.includes('/rest/v1/contributions')) {
                 return {
                     ok: true,
-                    text: async () => JSON.stringify([
-                        {
-                            id: 'contrib-uuid-1',
-                            audio_url: 'https://demo-xodang.supabase.co/storage/v1/object/public/contributions-audio/uploads/clip.webm'
-                        }
-                    ])
+                    text: async () => ''
                 } as Response;
             }
             if (url.includes('/rest/v1/rpc/approve_contribution')) {
@@ -161,7 +161,7 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
             return { ok: true, text: async () => '' } as Response;
         }));
 
-        const blob = new Blob(['audio-data'], { type: 'audio/webm' });
+        const blob = new Blob(['audio-data'], { type: 'audio/webm;codecs=opus' });
         const submitted = await submitSupabaseContribution({
             type: 'vocab',
             entryKind: 'phrase',
@@ -171,13 +171,16 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
             blob
         });
 
-        expect(submitted.id).toBe('contrib-uuid-1');
         expect(submitted.audioUrl).toContain('contributions-audio');
-        expect(calls.some((c) => c.url.includes('/storage/v1/object/contributions-audio/'))).toBe(true);
+        const uploadCall = calls.find((c) => c.url.includes('/storage/v1/object/contributions-audio/'));
+        expect(uploadCall?.headers?.['Content-Type']).toBe('audio/webm');
+        const contribCall = calls.find((c) => c.url.includes('/rest/v1/contributions'));
+        expect(contribCall?.url.endsWith('/rest/v1/contributions')).toBe(true);
+        expect(contribCall?.headers?.Prefer).toBe('return=minimal');
 
         await signInAdmin('admin@xodang.edu.vn', 'pass');
         const createdEntryId = await approveSupabaseContribution({
-            contributionId: submitted.id,
+            contributionId: 'contrib-uuid-1',
             viet: 'Xin chào cả nhà',
             ethnic: 'Bơ rơ ha hngêi',
             entryKind: 'phrase',

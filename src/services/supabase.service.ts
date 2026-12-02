@@ -423,6 +423,7 @@ export async function uploadContributionAudio(
     const token = useAdminToken ? await getAdminBearerToken() : anonKey;
     const uploadUrl = `${url}/storage/v1/object/${STORAGE_BUCKET}/${objectPath}`;
 
+    const contentType = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
     const res = await fetchWithTimeout(
         uploadUrl,
         {
@@ -430,7 +431,7 @@ export async function uploadContributionAudio(
             headers: {
                 apikey: anonKey,
                 Authorization: `Bearer ${token}`,
-                'Content-Type': blob.type || 'audio/webm',
+                'Content-Type': contentType,
                 'x-upsert': 'false'
             },
             body: blob
@@ -482,20 +483,19 @@ export async function submitSupabaseContribution(data: {
         status: 'pending'
     };
 
-    const inserted = await restRequest<SupabaseContributionRow[]>(
-        'contributions?select=id,audio_url',
+    await restRequest<void>(
+        'contributions',
         {
             method: 'POST',
             body: payload,
-            headers: { Prefer: 'return=representation' },
+            headers: { Prefer: 'return=minimal' },
             timeoutMs: APP_CONFIG.UPLOAD_TIMEOUT_MS
         }
     );
 
-    const first = Array.isArray(inserted) ? inserted[0] : null;
     return {
-        id: first?.id || '',
-        audioUrl: first?.audio_url || audioUrl
+        id: '',
+        audioUrl
     };
 }
 

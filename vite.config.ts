@@ -1,12 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => {
+    const loadedEnv = loadEnv(mode, __dirname, '');
+    const getEnvValue = (key: string): string | undefined => process.env[key] || loadedEnv[key];
+
+    return {
     base: './',
     root: '.',
     publicDir: 'public',
@@ -38,12 +42,13 @@ export default defineConfig(({ command }) => ({
                         'https://cdn-lfs-eu-1.hf.co'
                     ];
                     const mediaSources = ["'self'", 'blob:', 'data:'];
-                    appendEnvOrigin(connectSources, process.env.VITE_CONTRIBUTE_API_URL);
-                    appendEnvOrigin(connectSources, process.env.VITE_DATA_BASE_URL);
-                    appendEnvOrigin(connectSources, process.env.VITE_AUDIO_BASE_URL);
-                    appendEnvOrigin(mediaSources, process.env.VITE_AUDIO_BASE_URL);
-                    appendEnvOrigin(connectSources, process.env.VITE_SUPABASE_URL);
-                    appendEnvOrigin(mediaSources, process.env.VITE_SUPABASE_URL);
+                    appendEnvOrigin(connectSources, getEnvValue('VITE_CONTRIBUTE_API_URL'));
+                    appendEnvOrigin(connectSources, getEnvValue('VITE_DATA_BASE_URL'));
+                    appendEnvOrigin(connectSources, getEnvValue('VITE_AUDIO_BASE_URL'));
+                    appendEnvOrigin(mediaSources, getEnvValue('VITE_AUDIO_BASE_URL'));
+                    appendEnvOrigin(connectSources, getEnvValue('VITE_DASHBOARD_SYNC_URL'));
+                    appendEnvOrigin(connectSources, getEnvValue('VITE_SUPABASE_URL'));
+                    appendEnvOrigin(mediaSources, getEnvValue('VITE_SUPABASE_URL'));
                     const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src ${mediaSources.join(' ')}; connect-src ${connectSources.join(' ')}; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data:;">`;
                     return html.replace(/<head(\s[^>]*)?>/i, (match) => `${match}\n    ${cspMeta}`);
                 }
@@ -85,4 +90,5 @@ export default defineConfig(({ command }) => ({
         port: 3000,
         open: false
     }
-}));
+    };
+});

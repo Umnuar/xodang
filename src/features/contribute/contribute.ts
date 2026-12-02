@@ -506,7 +506,8 @@ export function initContribute(): void {
                 await queueSingleContributionOffline(vietnamese, xodang, singleAudioBlob);
             } else {
                 console.error('Error submitting vocabulary:', err);
-                showToast('Lỗi khi gửi từ vựng. Vui lòng thử lại sau.', 'error');
+                const detail = err instanceof Error && err.message ? err.message : '';
+                showToast(detail ? `Lỗi khi gửi từ vựng: ${detail}` : 'Lỗi khi gửi từ vựng. Vui lòng thử lại sau.', 'error');
             }
         } finally {
             isSubmittingSingle = false;
