@@ -5,6 +5,11 @@ import { BatchQueueManager } from '@/features/contribute/batch-queue';
 import { AudioRecorder } from '@/features/contribute/recorder';
 import { eventBus } from '@/utils/event-bus';
 
+vi.mock(import('@/shared/constants/config'), async (importOriginal) => {
+    const config = await importOriginal();
+    return { ...config, APP_CONFIG: { ...config.APP_CONFIG, CONTRIBUTE_API_URL: 'https://contribute.example.com/api/contributions' } };
+});
+
 describe('Contribute Feature & Deletion Workflow Tests (Lô 4)', () => {
     afterEach(() => {
         eventBus.clear();
@@ -135,7 +140,7 @@ describe('Contribute Feature & Deletion Workflow Tests (Lô 4)', () => {
     });
 
     it('submits uploaded single audio via sendContribution and resets controls on success', async () => {
-        const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
         vi.stubGlobal('fetch', fetchMock);
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:single-test');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -181,11 +186,13 @@ describe('Contribute Feature & Deletion Workflow Tests (Lô 4)', () => {
         expect(xodangInputs.length).toBe(2);
 
         const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-            const payload = JSON.parse(String(init?.body || '{}')) as { vietnamese?: string };
-            if (payload.vietnamese === 'Nước') {
+            const vietnamese = init?.body instanceof FormData
+                ? String(init.body.get('vietnamese') || '')
+                : (JSON.parse(String(init?.body || '{}')) as { vietnamese?: string }).vietnamese;
+            if (vietnamese === 'Nước') {
                 throw new Error('Server rejected second file');
             }
-            return { ok: true };
+            return { ok: true, json: async () => ({ success: true }) };
         });
         vi.stubGlobal('fetch', fetchMock);
 

@@ -1,4 +1,4 @@
-import { APP_CONFIG } from '@/shared/constants/config';
+import { APP_CONFIG, isAllowedContributionUrl, isAllowedHttpsOrigin } from '@/shared/constants/config';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { getStorageItemByKey, setStorageItemByKey } from './storage.service';
 import { isSupabaseConfigured, submitSupabaseContribution } from './supabase.service';
@@ -19,15 +19,25 @@ export function getAudioUrl(driveId: string): string {
     if (!cleanId || cleanId === 'null' || cleanId === 'undefined') {
         return '';
     }
-    if (/^https?:\/\//i.test(cleanId)) {
+    if (/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(cleanId)) {
         try {
             const parsed = new URL(cleanId);
-            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-                return cleanId;
+            if (!isAllowedHttpsOrigin(cleanId) || /%2f|%5c/i.test(parsed.pathname)) return '';
+            for (const base of [
+                APP_CONFIG.AUDIO_BASE_URL,
+                APP_CONFIG.SUPABASE_URL && `${APP_CONFIG.SUPABASE_URL}/storage/v1/object/public/contributions-audio`
+            ]) {
+                if (!isAllowedHttpsOrigin(base)) continue;
+                const allowed = new URL(base);
+                const prefix = `${allowed.pathname.replace(/\/+$/, '')}/`;
+                if (parsed.origin === allowed.origin && parsed.pathname.startsWith(prefix)) {
+                    return parsed.href;
+                }
             }
         } catch {
             return '';
         }
+        return '';
     }
     return `${APP_CONFIG.AUDIO_BASE_URL}/${encodeURIComponent(cleanId)}.webm`;
 }
@@ -116,11 +126,13 @@ export async function sendContribution(data: {
     }
 
     const targetUrl = (data.endpointUrl || APP_CONFIG.CONTRIBUTE_API_URL || APP_CONFIG.CONTRIBUTE_URL).trim();
+    if (!isAllowedContributionUrl(targetUrl)) throw new Error('Chưa cấu hình địa chỉ nhận đóng góp hợp lệ.');
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.UPLOAD_TIMEOUT_MS);
 
     try {
+        let response: Response;
         if (!isAppsScriptEndpoint(targetUrl)) {
             const formData = new FormData();
             formData.append('type', data.type);
@@ -130,54 +142,39 @@ export async function sendContribution(data: {
             formData.append('filename', filename);
             formData.append('audio', data.blob, filename);
 
-            const response = await fetch(targetUrl, {
+            response = await fetch(targetUrl, {
                 method: 'POST',
                 body: formData,
                 signal: controller.signal
             });
 
-            let parsed: { success?: boolean; message?: string } | null = null;
-            try {
-                parsed = (await response.json()) as { success?: boolean; message?: string };
-            } catch {
-                parsed = null;
-            }
-
-            if (!response.ok || (parsed && parsed.success === false)) {
-                throw new Error(parsed?.message || `Upload failed (${response.status})`);
-            }
-
-            return {
-                success: true,
-                message: parsed?.message || 'Đã gửi đóng góp thành công'
+        } else {
+            const payload = {
+                type: data.type,
+                vietnamese: data.vietnamese || '',
+                xodang: data.xodang || '',
+                readingContent: data.readingContent || data.name || '',
+                audioData: await convertBlobToBase64(data.blob),
+                mimeType,
+                filename
             };
+            response = await fetch(targetUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload),
+                signal: controller.signal
+            });
         }
 
-        const base64Audio = await convertBlobToBase64(data.blob);
-        const payload = {
-            type: data.type,
-            vietnamese: data.vietnamese || '',
-            xodang: data.xodang || '',
-            readingContent: data.readingContent || data.name || '',
-            audioData: base64Audio,
-            mimeType,
-            filename
-        };
-
-        await fetch(targetUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: {
-                'Content-Type': 'text/plain;charset=utf-8'
-            },
-            body: JSON.stringify(payload),
-            signal: controller.signal
-        });
+        const ack = await response.json().catch(() => null) as { success?: boolean; ok?: boolean; message?: string } | null;
+        if (!response.ok || !ack || ack.success === false || ack.ok === false
+            || (ack.success !== true && ack.ok !== true)) {
+            throw new Error(ack?.message || 'Máy chủ chưa xác nhận đã nhận đóng góp.');
+        }
+        return { success: true, message: ack.message || 'Đã gửi đóng góp thành công' };
     } finally {
         clearTimeout(timeoutId);
     }
-
-    return { success: true, message: 'Đã gửi yêu cầu đóng góp tới máy chủ' };
 }
 
 async function getCachedAudioFilenameSet(cache: Cache): Promise<Set<string>> {

@@ -9,6 +9,11 @@ import {
 import type { ContributionItem } from '@/services/offline-sync.service';
 import { eventBus } from '@/utils/event-bus';
 
+vi.mock(import('@/shared/constants/config'), async (importOriginal) => {
+    const config = await importOriginal();
+    return { ...config, APP_CONFIG: { ...config.APP_CONFIG, CONTRIBUTE_API_URL: 'https://contribute.example.com/api/contributions' } };
+});
+
 interface FakeStore {
     keyPath: string;
     records: Map<string, unknown>;
@@ -215,12 +220,11 @@ describe('Contribution Outbox IndexedDB Service (UX-12)', () => {
 
         const sentNames: string[] = [];
         const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-            const payload = JSON.parse(String(init?.body || '{}')) as { vietnamese?: string };
-            sentNames.push(payload.vietnamese || '');
-            if (payload.vietnamese === 'Việt second') {
-                throw new Error('Temporary failure');
-            }
-            return { ok: true };
+            const vietnamese = init?.body instanceof FormData
+                ? String(init.body.get('vietnamese') || '')
+                : (JSON.parse(String(init?.body || '{}')) as { vietnamese?: string }).vietnamese;
+            sentNames.push(vietnamese || '');
+            return new Response(vietnamese === 'Việt second' ? '<html>Error</html>' : '{"success":true}');
         });
         vi.stubGlobal('fetch', fetchMock);
 
