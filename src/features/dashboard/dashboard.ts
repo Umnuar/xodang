@@ -1,15 +1,18 @@
 import '@/styles/features/dashboard.css';
 
 import { eventBus } from '@/utils/event-bus';
+import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import { router } from '@/router';
 import { getAudioUrl } from '@/services/offline-sync.service';
 import { clearSheetsCache, fetchDictionaryData } from '@/services/sheets.service';
 import { isDarkMode, setDarkMode } from '@/services/storage.service';
 import {
+    countSupabasePendingContributions,
+    fetchSupabaseKwicDecisions,
+    fetchSupabaseP0Reviews,
     getCurrentAdminEmail,
     isAdminAuthenticated,
     isSupabaseConfigured,
-    listSupabaseContributions,
     refreshAdminSessionIfNeeded,
     signInAdmin,
     signOutAdmin
@@ -21,6 +24,7 @@ import {
     SHEET_LABELS
 } from './dashboard-labels';
 import {
+    invalidateCloudDictionaryCache,
     loadOverviewData,
     normalizeOrthography
 } from './dashboard-data.service';
@@ -29,6 +33,7 @@ import {
     exportQueueAsCsv,
     isDashboardEditingAllowed,
     loadDashboardState,
+    reconcileSyncedQueue,
     saveDashboardState,
     setLocalPreviewUnlocked,
     syncQueueToGoogleSheet
@@ -39,7 +44,13 @@ import {
     formatNumber,
     iconNode
 } from './dashboard-dom';
+import {
+    openDashboardConfirmModal,
+    setElementInert,
+    syncAudioButtons
+} from './dashboard-shared';
 import type {
+    CloudSyncStatus,
     DashboardContext,
     DashboardEditItem,
     DashboardOverviewData,
@@ -53,11 +64,13 @@ import { renderTuDienTab } from './tabs/tudien-tab';
 import { renderContentTab } from './tabs/content-tab';
 
 function createInitialUiState(): DashboardUiState {
+    const cloudConfigured = isSupabaseConfigured();
     return {
         activeTab: 'overview',
         activeDonutKey: null,
         contribStatusFilter: 'pending',
         contribSearch: '',
+        contribPage: 1,
         dictSubTab: 'entries',
         contentSubTab: 'quiz',
         gameFilter: 'ALL',
@@ -82,8 +95,11 @@ function createInitialUiState(): DashboardUiState {
         playingAudioId: null,
         unlocked: isDashboardEditingAllowed(),
         adminEmail: getCurrentAdminEmail(),
-        isCloudMode: isSupabaseConfigured(),
-        pendingContributionsCount: null
+        isCloudMode: cloudConfigured,
+        cloudSyncStatus: cloudConfigured ? 'configured' : 'local',
+        cloudSyncDetail: '',
+        pendingContributionsCount: null,
+        p0TotalCount: null
     };
 }
 
@@ -127,19 +143,14 @@ export async function initDashboard(): Promise<void> {
         {
             type: 'button',
             className: 'dash-icon-btn dash-mobile-menu-btn',
-            'aria-label': 'Mở danh mục quản trị'
+            'aria-label': 'Mở danh mục quản trị',
+            'aria-expanded': 'false',
+            'aria-controls': 'dashSidebar'
         },
         [iconNode('menu', 18)]
     );
     const topbarCrumb = el('span', { className: 'dash-topbar-crumb', textContent: 'Tổng quan' });
-    const topbarModeBadge = el(
-        'span',
-        { className: state.isCloudMode ? 'dash-pill dash-pill-primary' : 'dash-pill dash-pill-secondary' },
-        [
-            el('span', { className: state.isCloudMode ? 'dash-status-dot online' : 'dash-status-dot' }),
-            el('span', { textContent: state.isCloudMode ? 'Trực tuyến' : 'Cục bộ' })
-        ]
-    );
+    const topbarModeBadge = el('span', { className: 'dash-pill dash-pill-secondary' });
 
     const themeToggleBtn = el('button', {
         type: 'button',
@@ -242,7 +253,11 @@ export async function initDashboard(): Promise<void> {
         backBtn
     ]);
 
-    const sidebar = el('aside', { className: 'dash-sidebar', 'aria-label': 'Thanh điều hướng quản trị' }, [
+    const sidebar = el('aside', {
+        id: 'dashSidebar',
+        className: 'dash-sidebar',
+        'aria-label': 'Thanh điều hướng quản trị'
+    }, [
         sidebarHead,
         railNav,
         sidebarFoot
@@ -250,7 +265,22 @@ export async function initDashboard(): Promise<void> {
 
     const sidebarBackdrop = el('div', { className: 'dash-sidebar-backdrop' });
 
-    const mainView = el('div', { className: 'dash-main', id: 'dashMainView' });
+    const mainView = el('main', {
+        className: 'dash-main',
+        id: 'dashMain',
+        tabIndex: -1
+    });
+
+    const skipLink = el('a', {
+        href: '#dashMain',
+        className: 'dash-skip-link',
+        textContent: 'Bỏ qua đến nội dung chính',
+        onClick: (e: MouseEvent) => {
+            e.preventDefault();
+            mainView.focus();
+        }
+    });
+
     const workspace = el('div', { className: 'dash-workspace' }, [
         topbar,
         el('div', { className: 'dash-main-wrap' }, [mainView])
@@ -287,18 +317,20 @@ export async function initDashboard(): Promise<void> {
     }, [drawerPanel]);
 
     const emailInput = el('input', {
+        id: 'dashAuthEmail',
         type: 'email',
         className: 'dash-input',
         placeholder: 'admin@xodang.vn',
         autocomplete: 'email'
     });
     const passwordInput = el('input', {
+        id: 'dashAuthPassword',
         type: 'password',
         className: 'dash-input',
         placeholder: 'Nhập mật khẩu quản trị...',
         autocomplete: 'current-password'
     });
-    const authErrorBox = el('div', { className: 'dash-warn-banner', style: { display: 'none' } });
+    const authErrorBox = el('div', { className: 'dash-warn-banner', role: 'alert', style: { display: 'none' } });
     const authCloseIconBtn = el('button', { type: 'button', className: 'dash-icon-btn', 'aria-label': 'Đóng' }, [
         iconNode('x', 16)
     ]);
@@ -307,7 +339,7 @@ export async function initDashboard(): Promise<void> {
 
     const authForm = el('form', { className: 'dash-modal' }, [
         el('div', { className: 'dash-modal-head' }, [
-            el('h2', { className: 'dash-panel-title', textContent: 'Đăng nhập Quản trị viên' }),
+            el('h2', { id: 'dashAuthTitle', className: 'dash-panel-title', textContent: 'Đăng nhập Quản trị viên' }),
             authCloseIconBtn
         ]),
         el('div', { className: 'dash-modal-body' }, [
@@ -316,11 +348,11 @@ export async function initDashboard(): Promise<void> {
                 textContent: 'Đăng nhập bằng tài khoản quản trị để duyệt đóng góp và đồng bộ kho dữ liệu trực tuyến.'
             }),
             el('div', { className: 'dash-field' }, [
-                el('label', { className: 'dash-field-label', textContent: 'Email tài khoản' }),
+                el('label', { className: 'dash-field-label', htmlFor: 'dashAuthEmail', textContent: 'Email tài khoản' }),
                 emailInput
             ]),
             el('div', { className: 'dash-field' }, [
-                el('label', { className: 'dash-field-label', textContent: 'Mật khẩu' }),
+                el('label', { className: 'dash-field-label', htmlFor: 'dashAuthPassword', textContent: 'Mật khẩu' }),
                 passwordInput
             ]),
             authErrorBox
@@ -332,10 +364,11 @@ export async function initDashboard(): Promise<void> {
         className: 'dash-modal-backdrop',
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Đăng nhập Quản trị viên'
+        'aria-labelledby': 'dashAuthTitle'
     }, [authForm]);
 
     const shell = el('div', { className: 'dashboard-shell' }, [
+        skipLink,
         sidebar,
         sidebarBackdrop,
         workspace,
@@ -343,17 +376,63 @@ export async function initDashboard(): Promise<void> {
         authBackdrop
     ]);
 
+    setElementInert(drawerBackdrop, true);
+    setElementInert(authBackdrop, true);
+
+    const isMobileViewport = (): boolean => {
+        if (typeof window.matchMedia === 'function') {
+            if (window.matchMedia('(max-width: 900px)').matches) {
+                return true;
+            }
+        }
+        return typeof window.innerWidth === 'number' && window.innerWidth <= 900;
+    };
+
+    const syncSidebarInert = (): void => {
+        if (sidebar.classList.contains('open')) {
+            setElementInert(sidebar, false);
+            return;
+        }
+        setElementInert(sidebar, isMobileViewport());
+    };
+
+    syncSidebarInert();
     root.replaceChildren(shell);
 
     const openSidebar = (): void => {
+        if (sidebar.classList.contains('open')) return;
+        setElementInert(sidebar, false);
         sidebar.classList.add('open');
         sidebarBackdrop.classList.add('open');
+        topbarMenuBtn.setAttribute('aria-expanded', 'true');
+        openAccessibleModal(sidebar, {
+            onClose: closeSidebar,
+            initialFocus: sidebarCloseBtn
+        });
     };
 
     const closeSidebar = (): void => {
+        if (!sidebar.classList.contains('open')) return;
         sidebar.classList.remove('open');
         sidebarBackdrop.classList.remove('open');
+        topbarMenuBtn.setAttribute('aria-expanded', 'false');
+        closeAccessibleModal(sidebar);
+        sidebar.removeAttribute('aria-modal');
+        sidebar.removeAttribute('role');
+        syncSidebarInert();
+        if (document.activeElement === document.body && topbarMenuBtn.isConnected) {
+            topbarMenuBtn.focus();
+        }
     };
+
+    const handleResize = (): void => {
+        if (!isMobileViewport() && sidebar.classList.contains('open')) {
+            closeSidebar();
+            return;
+        }
+        syncSidebarInert();
+    };
+    window.addEventListener('resize', handleResize);
 
     topbarMenuBtn.addEventListener('click', openSidebar);
     sidebarCloseBtn.addEventListener('click', closeSidebar);
@@ -368,37 +447,138 @@ export async function initDashboard(): Promise<void> {
             setLocalPreviewUnlocked(true);
             state.unlocked = true;
             renderChrome();
-            notify('Đã mở khóa chỉnh sửa ở chế độ cục bộ.', 'success');
+            notify('Đã mở khóa chỉnh sửa trên máy cá nhân.', 'success');
             return;
         }
         authErrorBox.style.display = 'none';
         authErrorBox.replaceChildren();
         passwordInput.value = '';
+        setElementInert(authBackdrop, false);
         authBackdrop.classList.add('open');
-        emailInput.focus();
+        openAccessibleModal(authBackdrop, {
+            onClose: closeAuthModal,
+            initialFocus: emailInput,
+            labelledById: 'dashAuthTitle'
+        });
     };
 
     const closeAuthModal = (): void => {
+        if (!authBackdrop.classList.contains('open')) return;
         authBackdrop.classList.remove('open');
+        closeAccessibleModal(authBackdrop);
+        setElementInert(authBackdrop, true);
+        if (document.activeElement === document.body && topbarAuthBtn.isConnected) {
+            topbarAuthBtn.focus();
+        }
+    };
+
+    const setCloudSyncStatus = (status: CloudSyncStatus, detail = ''): void => {
+        const nextStatus: CloudSyncStatus = state.isCloudMode ? status : 'local';
+        if (state.cloudSyncStatus === nextStatus && state.cloudSyncDetail === detail) {
+            return;
+        }
+        state.cloudSyncStatus = nextStatus;
+        state.cloudSyncDetail = detail;
+        renderChrome();
+    };
+
+    const rerenderOverviewIfActive = (): void => {
+        if (state.activeTab === 'overview' && overview && mainView.isConnected) {
+            renderOverviewTab(mainView, overview, ctx);
+        }
     };
 
     const loadPendingContributionsCount = async (): Promise<void> => {
         if (!isSupabaseConfigured() || !isAdminAuthenticated()) {
             state.pendingContributionsCount = null;
+            renderChrome();
+            rerenderOverviewIfActive();
             return;
         }
         try {
-            const pendingRows = await listSupabaseContributions('pending');
-            state.pendingContributionsCount = pendingRows.length;
+            const count = await countSupabasePendingContributions();
+            state.pendingContributionsCount = count;
+            if (state.cloudSyncStatus === 'configured') {
+                state.cloudSyncStatus = 'synced';
+                state.cloudSyncDetail = '';
+            }
             renderChrome();
-        } catch {
-            void 0;
+            rerenderOverviewIfActive();
+        } catch (err: unknown) {
+            const detail = err instanceof Error ? err.message : 'Không thể đồng bộ số đóng góp chờ duyệt.';
+            setCloudSyncStatus('fallback', detail);
         }
     };
 
-    const refreshAppData = (scope: 'dictionary' | 'quiz' | 'chat' | 'all'): void => {
+    const syncCloudReviewStates = async (): Promise<void> => {
+        if (!isSupabaseConfigured() || !isAdminAuthenticated()) {
+            return;
+        }
+        const [p0Res, kwicRes] = await Promise.allSettled([
+            fetchSupabaseP0Reviews(),
+            fetchSupabaseKwicDecisions()
+        ]);
+        let mutated = false;
+        let failedCount = 0;
+
+        if (p0Res.status === 'fulfilled') {
+            for (const row of p0Res.value) {
+                if (row.resolved && row.ethnic_fixed) {
+                    const key = String(row.id);
+                    if (persisted.p0Fixed[key] !== row.ethnic_fixed) {
+                        persisted.p0Fixed[key] = row.ethnic_fixed;
+                        mutated = true;
+                    }
+                }
+            }
+        } else {
+            failedCount += 1;
+        }
+
+        if (kwicRes.status === 'fulfilled') {
+            for (const dec of kwicRes.value) {
+                const next = {
+                    vi: dec.viet_meaning || '',
+                    status: dec.decision || 'GIU_NGUYEN_CHUA_CHOT',
+                    note: dec.note || '',
+                    word: dec.word || '',
+                    priority: dec.priority || ''
+                };
+                const prev = persisted.kwicJudgments[dec.stt];
+                if (
+                    !prev ||
+                    prev.vi !== next.vi ||
+                    prev.status !== next.status ||
+                    prev.note !== next.note ||
+                    prev.priority !== next.priority
+                ) {
+                    persisted.kwicJudgments[dec.stt] = next;
+                    mutated = true;
+                }
+            }
+        } else {
+            failedCount += 1;
+        }
+
+        if (mutated) {
+            await savePersisted();
+            renderChrome();
+            rerenderOverviewIfActive();
+        }
+        if (failedCount > 0) {
+            setCloudSyncStatus('fallback', 'Một phần tiến độ rà soát chưa thể đồng bộ từ máy chủ.');
+        } else if (state.cloudSyncStatus === 'configured') {
+            setCloudSyncStatus('synced');
+        }
+    };
+
+    const refreshAppData = (
+        scope: 'dictionary' | 'quiz' | 'chat' | 'all',
+        options?: { skipPendingCount?: boolean }
+    ): void => {
         clearSheetsCache(false);
         if (scope === 'dictionary' || scope === 'all') {
+            invalidateCloudDictionaryCache();
             void fetchDictionaryData()
                 .then((entries) => {
                     if (Array.isArray(entries) && entries.length > 0) {
@@ -407,7 +587,9 @@ export async function initDashboard(): Promise<void> {
                 })
                 .catch(() => {});
         }
-        void loadPendingContributionsCount();
+        if (!options?.skipPendingCount) {
+            void loadPendingContributionsCount();
+        }
     };
 
     const renderQueueDrawer = (): void => {
@@ -464,7 +646,7 @@ export async function initDashboard(): Promise<void> {
             if (state.pendingContributionsCount !== null) {
                 return `${formatNumber(state.pendingContributionsCount)} chờ`;
             }
-            return state.isCloudMode ? 'Hàng chờ' : 'Cục bộ';
+            return state.isCloudMode ? '—' : 'Trên máy';
         }
         if (tabId === 'dictionary') {
             return formatNumber((counts?.Tu_Dien ?? 9203) + persisted.addedEntries.length);
@@ -475,26 +657,66 @@ export async function initDashboard(): Promise<void> {
         return formatNumber(q + g + c);
     };
 
+    const renderModeBadge = (): void => {
+        let pillClass = 'dash-pill dash-pill-secondary';
+        let dotClass = 'dash-status-dot';
+        let label = 'Lưu trên máy';
+        let title = 'Dữ liệu chỉnh sửa đang lưu tạm trên trình duyệt này.';
+
+        if (state.cloudSyncStatus === 'synced') {
+            pillClass = 'dash-pill dash-pill-primary';
+            dotClass = 'dash-status-dot online';
+            label = 'Đã đồng bộ';
+            title = 'Đang hiển thị dữ liệu trực tuyến mới nhất từ máy chủ.';
+        } else if (state.cloudSyncStatus === 'configured') {
+            pillClass = 'dash-pill dash-pill-primary';
+            dotClass = 'dash-status-dot online';
+            label = 'Trực tuyến';
+            title = 'Đã kết nối cấu hình máy chủ trực tuyến.';
+        } else if (state.cloudSyncStatus === 'fallback') {
+            pillClass = 'dash-pill dash-pill-warning';
+            dotClass = 'dash-status-dot warning';
+            label = 'Bản dự phòng';
+            title = state.cloudSyncDetail || 'Không thể tải dữ liệu mới nhất từ máy chủ; đang hiển thị bản dự phòng.';
+        }
+
+        topbarModeBadge.className = pillClass;
+        topbarModeBadge.title = title;
+        topbarModeBadge.replaceChildren(
+            el('span', { className: dotClass }),
+            el('span', { className: 'dash-mode-badge-text', textContent: label })
+        );
+    };
+
     const renderChrome = (): void => {
         const activeNav = DASHBOARD_NAV_ITEMS.find((n) => n.id === state.activeTab) || DASHBOARD_NAV_ITEMS[0];
         topbarCrumb.textContent = activeNav.label;
+        renderModeBadge();
 
         if (state.isCloudMode) {
+            const authText = state.unlocked
+                ? state.adminEmail || 'Đăng xuất'
+                : 'Đăng nhập';
             topbarAuthBtn.replaceChildren(
                 iconNode(state.unlocked ? 'log-out' : 'lock', 14),
-                el('span', {
-                    textContent: state.unlocked
-                        ? state.adminEmail || 'Đăng xuất'
-                        : 'Đăng nhập'
-                })
+                el('span', { className: 'dash-auth-label', textContent: authText })
             );
-            topbarAuthBtn.className = state.unlocked ? 'dash-btn dash-btn-sm dash-btn-secondary' : 'dash-btn dash-btn-sm dash-btn-primary';
+            topbarAuthBtn.title = state.unlocked
+                ? `Đang đăng nhập: ${state.adminEmail || 'Quản trị viên'} (nhấn để đăng xuất)`
+                : 'Đăng nhập tài khoản quản trị';
+            topbarAuthBtn.setAttribute(
+                'aria-label',
+                state.unlocked ? `Đăng xuất tài khoản ${state.adminEmail || 'quản trị'}` : 'Đăng nhập quản trị'
+            );
+            topbarAuthBtn.className = state.unlocked ? 'dash-btn dash-btn-sm dash-btn-secondary dash-auth-btn' : 'dash-btn dash-btn-sm dash-btn-primary dash-auth-btn';
         } else {
             topbarAuthBtn.replaceChildren(
                 iconNode(state.unlocked ? 'unlock' : 'lock', 14),
-                el('span', { textContent: state.unlocked ? 'Đang sửa' : 'Mở khóa' })
+                el('span', { className: 'dash-auth-label', textContent: state.unlocked ? 'Đang sửa' : 'Mở khóa' })
             );
-            topbarAuthBtn.className = state.unlocked ? 'dash-btn dash-btn-sm dash-btn-primary' : 'dash-btn dash-btn-sm';
+            topbarAuthBtn.title = state.unlocked ? 'Đang bật chỉnh sửa trên máy' : 'Mở khóa chỉnh sửa trên máy';
+            topbarAuthBtn.setAttribute('aria-label', state.unlocked ? 'Khóa chỉnh sửa' : 'Mở khóa chỉnh sửa');
+            topbarAuthBtn.className = state.unlocked ? 'dash-btn dash-btn-sm dash-btn-primary dash-auth-btn' : 'dash-btn dash-btn-sm dash-auth-btn';
         }
 
         topbarQueueBtn.replaceChildren(
@@ -596,7 +818,7 @@ export async function initDashboard(): Promise<void> {
         if (state.playingAudioId === audioId && activeAudio) {
             stopActiveAudio();
             state.playingAudioId = null;
-            renderMain();
+            syncAudioButtons(null);
             return;
         }
 
@@ -609,7 +831,7 @@ export async function initDashboard(): Promise<void> {
             if (activeAudio === audio) {
                 activeAudio = null;
                 state.playingAudioId = null;
-                renderMain();
+                syncAudioButtons(null);
             }
         });
         audio.addEventListener('error', () => {
@@ -617,7 +839,7 @@ export async function initDashboard(): Promise<void> {
                 activeAudio = null;
                 state.playingAudioId = null;
                 notify('Không phát được file ghi âm lúc này.', 'warning');
-                renderMain();
+                syncAudioButtons(null);
             }
         });
 
@@ -628,11 +850,11 @@ export async function initDashboard(): Promise<void> {
                     activeAudio = null;
                     state.playingAudioId = null;
                     notify('Trình duyệt không thể tự phát âm thanh.', 'warning');
-                    renderMain();
+                    syncAudioButtons(null);
                 }
             });
         }
-        renderMain();
+        syncAudioButtons(state.playingAudioId);
     };
 
     const ctx: DashboardContext = {
@@ -655,12 +877,20 @@ export async function initDashboard(): Promise<void> {
         stageEdit,
         savePersisted,
         playAudio,
+        syncAudioButtons: (playingId = state.playingAudioId) => syncAudioButtons(playingId),
         notify,
         openAuthModal,
         refreshAppData,
         setPendingCount: (count) => {
             state.pendingContributionsCount = count;
             renderChrome();
+            rerenderOverviewIfActive();
+        },
+        setCloudSyncStatus,
+        setP0TotalCount: (count) => {
+            if (state.p0TotalCount === count) return;
+            state.p0TotalCount = count;
+            rerenderOverviewIfActive();
         }
     };
 
@@ -765,9 +995,12 @@ export async function initDashboard(): Promise<void> {
                 const session = await signInAdmin(email, pwd);
                 state.unlocked = true;
                 state.adminEmail = session.email;
+                state.cloudSyncStatus = 'configured';
+                state.cloudSyncDetail = '';
                 closeAuthModal();
                 renderAll();
                 void loadPendingContributionsCount();
+                void syncCloudReviewStates();
                 notify('Đăng nhập quản trị thành công.', 'success');
             } catch (err: unknown) {
                 const msg = err instanceof Error ? err.message : 'Đăng nhập thất bại.';
@@ -786,11 +1019,23 @@ export async function initDashboard(): Promise<void> {
     });
 
     const openQueueDrawer = (): void => {
+        if (drawerBackdrop.classList.contains('open')) return;
         renderQueueDrawer();
+        setElementInert(drawerBackdrop, false);
         drawerBackdrop.classList.add('open');
+        openAccessibleModal(drawerBackdrop, {
+            onClose: closeQueueDrawer,
+            initialFocus: drawerCloseBtn
+        });
     };
     const closeQueueDrawer = (): void => {
+        if (!drawerBackdrop.classList.contains('open')) return;
         drawerBackdrop.classList.remove('open');
+        closeAccessibleModal(drawerBackdrop);
+        setElementInert(drawerBackdrop, true);
+        if (document.activeElement === document.body && topbarQueueBtn.isConnected) {
+            topbarQueueBtn.focus();
+        }
     };
 
     topbarQueueBtn.addEventListener('click', openQueueDrawer);
@@ -814,11 +1059,17 @@ export async function initDashboard(): Promise<void> {
 
     drawerSyncBtn.addEventListener('click', () => {
         void (async () => {
+            const batch = [...persisted.queue];
+            if (batch.length === 0) {
+                notify('Không có thay đổi nào cần gửi.', 'warning');
+                return;
+            }
+            const sentIds = new Set(batch.map((item) => item.id));
             drawerSyncBtn.disabled = true;
             try {
-                const res = await syncQueueToGoogleSheet(persisted.queue);
+                const res = await syncQueueToGoogleSheet(batch);
                 if (res.mode === 'remote' && res.syncedCount > 0) {
-                    persisted.queue = [];
+                    persisted.queue = reconcileSyncedQueue(persisted.queue, sentIds);
                     await savePersisted();
                     renderChrome();
                     renderQueueDrawer();
@@ -836,38 +1087,44 @@ export async function initDashboard(): Promise<void> {
 
     drawerClearBtn.addEventListener('click', () => {
         if (persisted.queue.length === 0) return;
-        persisted.queue = [];
-        void savePersisted();
-        renderChrome();
-        renderQueueDrawer();
-        notify('Đã xóa nhật ký chỉnh sửa.', 'info');
+        void (async () => {
+            const ok = await openDashboardConfirmModal({
+                title: 'Xóa toàn bộ nhật ký thay đổi?',
+                message: `Xóa vĩnh viễn ${formatNumber(persisted.queue.length)} mục chỉnh sửa đang chờ trong nhật ký? Bạn nên tải tệp Excel (.csv) trước khi xóa.`,
+                confirmLabel: 'Xóa danh sách',
+                danger: true
+            });
+            if (!ok) return;
+            persisted.queue = [];
+            await savePersisted();
+            renderChrome();
+            renderQueueDrawer();
+            notify('Đã xóa nhật ký chỉnh sửa.', 'info');
+        })();
     });
-
-    const handleKeydown = (e: KeyboardEvent): void => {
-        if (e.key === 'Escape') {
-            closeSidebar();
-            closeQueueDrawer();
-            closeAuthModal();
-        }
-    };
-    document.addEventListener('keydown', handleKeydown);
 
     const handleTabChange = (sectionId: unknown): void => {
         const route = typeof sectionId === 'string' ? sectionId : '';
         document.body.classList.toggle('dashboard-mode', route === 'dashboard');
         if (route !== 'dashboard') {
             closeSidebar();
+            closeQueueDrawer();
+            closeAuthModal();
             stopActiveAudio();
             if (state.playingAudioId) {
                 state.playingAudioId = null;
+                syncAudioButtons(null);
             }
         }
     };
     const unsubscribeTabChange = eventBus.on('tab:change', handleTabChange);
 
     teardownListeners = () => {
-        document.removeEventListener('keydown', handleKeydown);
+        window.removeEventListener('resize', handleResize);
         unsubscribeTabChange();
+        closeSidebar();
+        closeQueueDrawer();
+        closeAuthModal();
         stopActiveAudio();
     };
 
@@ -883,7 +1140,11 @@ export async function initDashboard(): Promise<void> {
     ctx.persisted = loadedPersisted;
     overview = loadedOverview;
     ctx.overview = loadedOverview;
+    if (loadedOverview?.sheetCounts?.Loi_P0_Can_Sua !== undefined) {
+        state.p0TotalCount = loadedOverview.sheetCounts.Loi_P0_Can_Sua;
+    }
 
     renderAll();
     void loadPendingContributionsCount();
+    void syncCloudReviewStates();
 }

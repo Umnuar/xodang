@@ -71,6 +71,7 @@ export function renderP0Section(
         const input = el('input', {
             className: 'dash-input dash-input-full',
             type: 'text',
+            'aria-label': `Từ Xơ Đăng sửa lại cho dòng ${item.origRow} (${item.vi || 'chưa có nghĩa Việt'})`,
             placeholder: 'Nhập từ Xơ Đăng chuẩn...'
         });
         input.value = currentVal;
@@ -119,7 +120,9 @@ export function renderP0Section(
             iconNode('save', 14),
             el('span', { textContent: 'Lưu' })
         ]);
+        let isSavingRow = false;
         saveBtn.addEventListener('click', () => {
+            if (isSavingRow) return;
             void (async () => {
                 const val = normalizeOrthography(input.value).trim();
                 if (!val) {
@@ -127,12 +130,20 @@ export function renderP0Section(
                     input.focus();
                     return;
                 }
-                if (!ctx.stageEdit('Loi_P0_Can_Sua', 'Dòng ' + item.origRow, 'Tu_Xo_Dang', item.xd, val, item.vi)) {
+                if (!ctx.state.unlocked) {
+                    ctx.openAuthModal();
+                    ctx.notify(
+                        isSupabaseConfigured()
+                            ? 'Vui lòng đăng nhập tài khoản quản trị trước khi lưu.'
+                            : 'Vui lòng mở khóa chế độ chỉnh sửa trước khi lưu.',
+                        'warning'
+                    );
                     return;
                 }
-                if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                    saveBtn.disabled = true;
-                    try {
+                isSavingRow = true;
+                saveBtn.disabled = true;
+                try {
+                    if (isSupabaseConfigured() && isAdminAuthenticated()) {
                         await upsertSupabaseP0Review({
                             id: item.id,
                             sheet: item.sheet,
@@ -145,33 +156,43 @@ export function renderP0Section(
                             note: item.note,
                             resolved: true
                         });
-                    } catch (err: unknown) {
-                        ctx.notify(
-                            err instanceof Error ? err.message : 'Lỗi đồng bộ mục sửa gấp lên máy chủ.',
-                            'error'
-                        );
-                        saveBtn.disabled = false;
-                        return;
+                        ctx.setCloudSyncStatus('synced');
+                    } else {
+                        if (!ctx.stageEdit('Loi_P0_Can_Sua', 'Dòng ' + item.origRow, 'Tu_Xo_Dang', item.xd, val, item.vi)) {
+                            return;
+                        }
                     }
+                    ctx.persisted.p0Fixed[key] = val;
+                    await ctx.savePersisted();
+                    ctx.notify(`Đã lưu dòng ${item.origRow}.`, 'success');
+                    onSaved();
+                } catch (err: unknown) {
+                    ctx.notify(
+                        err instanceof Error ? err.message : 'Lỗi đồng bộ mục sửa gấp lên máy chủ.',
+                        'error'
+                    );
+                } finally {
+                    isSavingRow = false;
                     saveBtn.disabled = false;
                 }
-                ctx.persisted.p0Fixed[key] = val;
-                await ctx.savePersisted();
-                onSaved();
             })();
         });
 
+        const isPlaying = Boolean(item.audioId && ctx.state.playingAudioId === item.audioId);
         const audioBtn = item.audioId
             ? el('button', {
-                  className: ctx.state.playingAudioId === item.audioId
-                      ? 'dash-icon-btn dash-icon-btn-sm dash-audio-icon-playing'
+                  className: isPlaying
+                      ? 'dash-icon-btn dash-icon-btn-sm dash-audio-icon-playing is-playing'
                       : 'dash-icon-btn dash-icon-btn-sm',
                   type: 'button',
-                  title: ctx.state.playingAudioId === item.audioId ? 'Dừng phát âm' : 'Nghe file ghi âm gốc',
-                  'aria-label': ctx.state.playingAudioId === item.audioId ? 'Dừng phát âm' : 'Nghe file ghi âm gốc',
+                  'data-audio-id': item.audioId,
+                  'data-audio-variant': 'icon',
+                  'aria-pressed': String(isPlaying),
+                  title: isPlaying ? 'Dừng phát âm' : 'Nghe file ghi âm gốc',
+                  'aria-label': isPlaying ? 'Dừng phát âm' : 'Nghe file ghi âm gốc',
                   onClick: () => ctx.playAudio(item.audioId)
               }, [
-                  iconNode(ctx.state.playingAudioId === item.audioId ? 'pause' : 'volume-2', 14)
+                  iconNode(isPlaying ? 'pause' : 'volume-2', 14)
               ])
             : null;
 
@@ -218,11 +239,13 @@ export function renderP0Section(
         tbody
     ]);
 
+    const resolvedCount = items.filter((item) => ctx.persisted.p0Fixed[String(item.id)] !== undefined).length;
+
     host.replaceChildren(
         el('div', { className: 'dash-panel dash-panel-flush' }, [
             el('div', { className: 'dash-panel-head' }, [
                 el('div', null, [
-                    el('h3', { className: 'dash-panel-title', textContent: '29 mục lỗi cần sửa gấp' }),
+                    el('h3', { className: 'dash-panel-title', textContent: `${formatNumber(items.length)} mục lỗi cần sửa gấp` }),
                     el('p', {
                         className: 'dash-panel-sub',
                         textContent: 'Chọn ô nhập bên dưới rồi bấm thanh ký tự ở đầu bảng để chèn nhanh chữ Xơ Đăng.'
@@ -230,7 +253,7 @@ export function renderP0Section(
                 ]),
                 el('span', {
                     className: 'dash-pill dash-pill-primary',
-                    textContent: `Đã xử lý ${formatNumber(Object.keys(ctx.persisted.p0Fixed).length)}/${formatNumber(items.length)}`
+                    textContent: `Đã xử lý ${formatNumber(resolvedCount)}/${formatNumber(items.length)}`
                 })
             ]),
             sharedKeypadBar,

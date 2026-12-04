@@ -31,7 +31,20 @@ export function initChat(autoOpen: boolean = false): void {
 
     let faqs: BotFAQ[] = getInitialFaqItems();
     let isChatOpen = false;
+    let isLoadingFaqs = false;
     const usedQuestions = new Set<string>();
+
+    function syncChatWindowInert(open: boolean): void {
+        if (!chatWindow) return;
+        chatWindow.setAttribute('aria-hidden', String(!open));
+        if (open) {
+            chatWindow.removeAttribute('inert');
+            (chatWindow as HTMLElement & { inert?: boolean }).inert = false;
+        } else {
+            chatWindow.setAttribute('inert', '');
+            (chatWindow as HTMLElement & { inert?: boolean }).inert = true;
+        }
+    }
 
     if (chatMessages) {
         chatMessages.setAttribute('role', 'log');
@@ -43,18 +56,72 @@ export function initChat(autoOpen: boolean = false): void {
         chatToggleBtn.setAttribute('aria-expanded', 'false');
     }
 
+    syncChatWindowInert(false);
+
+    function renderInitialSuggestions(): void {
+        const suggestionsList = document.getElementById('chatSuggestionsList');
+        if (!suggestionsList) return;
+        suggestionsList.replaceChildren();
+        const randomSuggestions = pickRandomFaqSuggestions(faqs, 3, usedQuestions);
+        randomSuggestions.forEach((q: BotFAQ) => {
+            const btn = createSuggestionButton(q.question, (selectedQuestion: string) => {
+                handleUserMessage(selectedQuestion);
+            });
+            suggestionsList.appendChild(btn);
+        });
+    }
+
+    function setFaqStatus(message: string | null): void {
+        const statusEl = document.getElementById('chatFaqStatus');
+        if (!statusEl) return;
+        if (!message) {
+            statusEl.hidden = true;
+            statusEl.replaceChildren();
+            return;
+        }
+        statusEl.replaceChildren();
+        const msgSpan = document.createElement('span');
+        msgSpan.textContent = message;
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'chat-retry-faq-btn';
+        retryBtn.innerHTML = `${getLucideIcon('rotate-ccw', 'lucide-icon', 14)}<span>Thử tải lại</span>`;
+        retryBtn.addEventListener('click', () => {
+            void loadFaqs();
+        });
+
+        statusEl.appendChild(msgSpan);
+        statusEl.appendChild(retryBtn);
+        statusEl.hidden = false;
+    }
+
     async function loadFaqs(): Promise<void> {
+        if (isLoadingFaqs) return;
+        isLoadingFaqs = true;
         try {
             const rawRows = await fetchChatData();
             const loadedFaqs = parseFaqRows(rawRows);
             if (loadedFaqs.length > 0) {
                 faqs = loadedFaqs;
+                setFaqStatus(null);
+                renderInitialSuggestions();
+            } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                setFaqStatus('Bạn đang ngoại tuyến. Đang dùng bộ câu hỏi gợi ý cơ bản.');
             }
         } catch (err: unknown) {
             console.error('Failed to load chat FAQs:', err);
             if (faqs.length === 0) {
                 faqs = getInitialFaqItems();
             }
+            const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+            setFaqStatus(
+                isOffline
+                    ? 'Bạn đang ngoại tuyến. Đang dùng bộ câu hỏi gợi ý cơ bản.'
+                    : 'Không thể tải đầy đủ câu hỏi gợi ý. Đang dùng bộ gợi ý mặc định.'
+            );
+        } finally {
+            isLoadingFaqs = false;
         }
         if (chatMessages && chatMessages.children.length === 0) {
             displayWelcome();
@@ -63,6 +130,7 @@ export function initChat(autoOpen: boolean = false): void {
 
     function toggleChat(forceOpen?: boolean, returnFocus: boolean = false): void {
         if (!chatWindow) return;
+        const wasFocusInside = chatWindow.contains(document.activeElement);
         isChatOpen = forceOpen !== undefined ? forceOpen : !isChatOpen;
 
         if (chatToggleBtn) {
@@ -70,13 +138,15 @@ export function initChat(autoOpen: boolean = false): void {
         }
 
         if (isChatOpen) {
+            syncChatWindowInert(true);
             chatWindow.classList.add('active');
             setHasOpenedChat(true);
             if (chatNotification) chatNotification.style.display = 'none';
             if (chatInput) chatInput.focus();
         } else {
             chatWindow.classList.remove('active');
-            if (returnFocus && chatToggleBtn) {
+            syncChatWindowInert(false);
+            if ((returnFocus || wasFocusInside) && chatToggleBtn) {
                 chatToggleBtn.focus();
             }
         }
@@ -161,22 +231,20 @@ export function initChat(autoOpen: boolean = false): void {
         suggestionsBox.appendChild(header);
 
         const buttonsContainer = document.createElement('div');
-        buttonsContainer.style.display = 'flex';
-        buttonsContainer.style.flexWrap = 'wrap';
-        buttonsContainer.style.gap = '8px';
-        buttonsContainer.style.marginTop = '10px';
-        buttonsContainer.style.justifyContent = 'center';
+        buttonsContainer.id = 'chatSuggestionsList';
+        buttonsContainer.className = 'chat-suggestions-list';
 
-        const randomSuggestions = pickRandomFaqSuggestions(faqs, 3, usedQuestions);
-        randomSuggestions.forEach((q: BotFAQ) => {
-            const btn = createSuggestionButton(q.question, (selectedQuestion: string) => {
-                handleUserMessage(selectedQuestion);
-            });
-            buttonsContainer.appendChild(btn);
-        });
+        const statusContainer = document.createElement('div');
+        statusContainer.id = 'chatFaqStatus';
+        statusContainer.className = 'chat-faq-status';
+        statusContainer.setAttribute('role', 'status');
+        statusContainer.setAttribute('aria-live', 'polite');
+        statusContainer.hidden = true;
 
         suggestionsBox.appendChild(buttonsContainer);
+        suggestionsBox.appendChild(statusContainer);
         chatMessages.appendChild(suggestionsBox);
+        renderInitialSuggestions();
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
 
@@ -197,8 +265,7 @@ export function initChat(autoOpen: boolean = false): void {
         const newSuggestions = pickRandomFaqSuggestions(faqs, 1, usedQuestions);
         if (newSuggestions.length > 0) {
             const followUpBox = document.createElement('div');
-            followUpBox.style.marginTop = '8px';
-            followUpBox.style.textAlign = 'center';
+            followUpBox.className = 'chat-followup-box';
 
             const btn = createSuggestionButton(newSuggestions[0].question, (q: string) => {
                 handleUserMessage(q);

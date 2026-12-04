@@ -83,7 +83,15 @@ export function initContribute(): void {
 
     const vietnameseWordInput = document.getElementById('vietnameseWord') as HTMLInputElement | null;
     const xodangWordInput = document.getElementById('xodangWord') as HTMLInputElement | null;
-    const diacriticButtons = document.querySelectorAll('.contribute-diacritic-btn');
+    const vietnameseWordError = document.getElementById('vietnameseWordError') as HTMLElement | null;
+    const xodangWordError = document.getElementById('xodangWordError') as HTMLElement | null;
+    const singleAudioError = document.getElementById('singleAudioError') as HTMLElement | null;
+    const singleUploadProgress = document.getElementById('singleUploadProgress') as HTMLElement | null;
+    const singleUploadProgressText = document.getElementById('singleUploadProgressText') as HTMLElement | null;
+    const singleUploadProgressFill = document.getElementById('singleUploadProgressFill') as HTMLElement | null;
+    const diacriticButtons = document.querySelectorAll('#singleTab .contribute-diacritic-btn');
+    const batchDiacriticsBar = document.getElementById('batchDiacriticsBar') as HTMLElement | null;
+    const batchDiacriticButtons = document.querySelectorAll('.batch-diacritic-btn');
     const recordAudioBtn = document.getElementById('recordAudioBtn') as HTMLButtonElement | null;
     const uploadAudioBtn = document.getElementById('uploadAudioBtn') as HTMLButtonElement | null;
     const audioFileInput = document.getElementById('audioFileInput') as HTMLInputElement | null;
@@ -104,6 +112,10 @@ export function initContribute(): void {
     const batchWave = document.getElementById('batchWave');
     const batchStatus = document.getElementById('batchStatus');
     const batchQueueList = document.getElementById('batchQueueList');
+    const batchQueueError = document.getElementById('batchQueueError') as HTMLElement | null;
+    const batchUploadProgress = document.getElementById('batchUploadProgress') as HTMLElement | null;
+    const batchUploadProgressText = document.getElementById('batchUploadProgressText') as HTMLElement | null;
+    const batchUploadProgressFill = document.getElementById('batchUploadProgressFill') as HTMLElement | null;
     const submitBatchBtn = document.getElementById('submitBatchBtn') as HTMLButtonElement | null;
 
     const deleteAudioModal = document.getElementById('deleteAudioConfirmModal') as HTMLElement | null;
@@ -120,8 +132,71 @@ export function initContribute(): void {
     let pendingDeleteType: 'single' | 'batch' | null = null;
     let pendingDeleteIndex = -1;
     let activeWordInput: HTMLInputElement | null = xodangWordInput;
+    let activeBatchInput: HTMLInputElement | null = null;
     let isSubmittingSingle = false;
     let isSubmittingBatch = false;
+
+    function setFieldError(input: HTMLElement | null, errorEl: HTMLElement | null, message: string): void {
+        if (errorEl) {
+            errorEl.textContent = message;
+            errorEl.hidden = false;
+        }
+        if (input) {
+            input.setAttribute('aria-invalid', 'true');
+            if (errorEl?.id) {
+                input.setAttribute('aria-describedby', errorEl.id);
+            }
+        }
+    }
+
+    function clearFieldError(input: HTMLElement | null, errorEl: HTMLElement | null): void {
+        if (errorEl) {
+            errorEl.textContent = '';
+            errorEl.hidden = true;
+        }
+        if (input) {
+            input.removeAttribute('aria-invalid');
+            if (errorEl?.id && input.getAttribute('aria-describedby') === errorEl.id) {
+                input.removeAttribute('aria-describedby');
+            }
+        }
+    }
+
+    function setInlineProgress(
+        container: HTMLElement | null,
+        textEl: HTMLElement | null,
+        fillEl: HTMLElement | null,
+        visible: boolean,
+        percent: number = 0,
+        label: string = ''
+    ): void {
+        if (!container) return;
+        container.hidden = !visible;
+        const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+        container.setAttribute('aria-valuenow', String(clamped));
+        if (fillEl) {
+            fillEl.style.width = `${clamped}%`;
+        }
+        if (textEl && label) {
+            textEl.textContent = label;
+        }
+    }
+
+    function insertCharIntoInput(targetInput: HTMLInputElement, char: string, emitInputEvent: boolean): void {
+        const start = targetInput.selectionStart ?? targetInput.value.length;
+        const end = targetInput.selectionEnd ?? targetInput.value.length;
+        const currentValue = targetInput.value;
+        const maxLen = targetInput.maxLength > 0 ? targetInput.maxLength : 120;
+        const nextValue = currentValue.substring(0, start) + char + currentValue.substring(end);
+        if (nextValue.length > maxLen) return;
+        targetInput.value = nextValue;
+        targetInput.focus();
+        const cursorPos = start + char.length;
+        targetInput.setSelectionRange(cursorPos, cursorPos);
+        if (emitInputEvent) {
+            targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
 
     const batchQueue = new BatchQueueManager(() => {
         updateBatchUI();
@@ -287,6 +362,7 @@ export function initContribute(): void {
         if (singlePlaybackControls) singlePlaybackControls.style.display = 'flex';
         if (singleAudioFileName) singleAudioFileName.textContent = `Thu_am_${new Date().toLocaleTimeString('vi-VN')}${ext}`;
         if (audioStatus) audioStatus.textContent = 'Đã thu âm xong. Nhấn nghe thử hoặc gửi từ vựng.';
+        clearFieldError(recordAudioBtn, singleAudioError);
     }
 
     function handleBatchRecordedBlob(blob: Blob): void {
@@ -316,11 +392,15 @@ export function initContribute(): void {
         if (items.length === 0) {
             batchQueueList.style.display = 'none';
             batchQueueList.replaceChildren();
+            if (batchDiacriticsBar) batchDiacriticsBar.hidden = true;
+            activeBatchInput = null;
+            clearFieldError(null, batchQueueError);
             submitBatchBtn.innerHTML = `${getLucideIcon('send', 'lucide-icon', 18)}<span>Gửi tất cả</span>`;
             return;
         }
 
         batchQueueList.style.display = 'block';
+        if (batchDiacriticsBar) batchDiacriticsBar.hidden = false;
         submitBatchBtn.innerHTML = `${getLucideIcon('send', 'lucide-icon', 18)}<span>Gửi tất cả (${items.length})</span>`;
 
         const fragment = document.createDocumentFragment();
@@ -401,12 +481,20 @@ export function initContribute(): void {
             fieldsDiv.appendChild(vietInput);
             fieldsDiv.appendChild(xodangInput);
 
+            const rowErrorDiv = document.createElement('div');
+            rowErrorDiv.id = `batchQueueRowError_${index}`;
+            rowErrorDiv.className = 'queue-item-error';
+            rowErrorDiv.setAttribute('role', 'alert');
+            rowErrorDiv.hidden = true;
+
             itemDiv.appendChild(headerDiv);
             itemDiv.appendChild(fieldsDiv);
+            itemDiv.appendChild(rowErrorDiv);
             fragment.appendChild(itemDiv);
         });
 
         batchQueueList.replaceChildren(fragment);
+        activeBatchInput = batchQueueList.querySelector<HTMLInputElement>('.queue-xodang-input');
     }
 
     function openDeleteConfirmation(type: 'single' | 'batch', index = -1): void {
@@ -458,52 +546,66 @@ export function initContribute(): void {
         const vietnamese = vietnameseWordInput.value.trim();
         const xodang = xodangWordInput.value.trim();
 
+        clearFieldError(vietnameseWordInput, vietnameseWordError);
+        clearFieldError(xodangWordInput, xodangWordError);
+        clearFieldError(recordAudioBtn, singleAudioError);
+
+        let firstInvalid: HTMLElement | null = null;
         if (!vietnamese) {
-            showToast('Vui lòng nhập đầy đủ từ tiếng Việt và tiếng Xơ Đăng', 'error');
-            vietnameseWordInput.focus();
-            return;
+            setFieldError(vietnameseWordInput, vietnameseWordError, 'Vui lòng nhập từ tiếng Việt.');
+            firstInvalid = firstInvalid ?? vietnameseWordInput;
         }
-
         if (!xodang) {
-            showToast('Vui lòng nhập đầy đủ từ tiếng Việt và tiếng Xơ Đăng', 'error');
-            xodangWordInput.focus();
+            setFieldError(xodangWordInput, xodangWordError, 'Vui lòng nhập nghĩa tiếng Xơ Đăng.');
+            firstInvalid = firstInvalid ?? xodangWordInput;
+        }
+        if (!singleAudioBlob) {
+            setFieldError(recordAudioBtn, singleAudioError, 'Vui lòng thu âm hoặc tải file âm thanh lên.');
+            firstInvalid = firstInvalid ?? recordAudioBtn;
+        }
+
+        if (firstInvalid) {
+            const toastMessage = (!vietnamese || !xodang)
+                ? 'Vui lòng nhập đầy đủ từ tiếng Việt và tiếng Xơ Đăng'
+                : 'Vui lòng thu âm hoặc tải file âm thanh lên';
+            showToast(toastMessage, 'error');
+            firstInvalid.focus();
             return;
         }
 
-        if (!singleAudioBlob) {
-            showToast('Vui lòng thu âm hoặc tải file âm thanh lên', 'error');
-            recordAudioBtn?.focus();
-            return;
-        }
+        const audioBlob = singleAudioBlob;
+        if (!audioBlob) return;
 
         stopAllAudio(true);
 
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            await queueSingleContributionOffline(vietnamese, xodang, singleAudioBlob);
-            return;
-        }
-
         isSubmittingSingle = true;
         if (submitSingleBtn) submitSingleBtn.disabled = true;
-        showLoading('Đang gửi từ vựng...');
 
         try {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                setInlineProgress(singleUploadProgress, singleUploadProgressText, singleUploadProgressFill, true, 60, 'Đang lưu vào hàng đợi ngoại tuyến...');
+                await queueSingleContributionOffline(vietnamese, xodang, audioBlob);
+                return;
+            }
+
+            setInlineProgress(singleUploadProgress, singleUploadProgressText, singleUploadProgressFill, true, 50, 'Đang gửi từ vựng...');
             await sendContribution({
                 type: 'vocab',
                 vietnamese,
                 xodang,
-                blob: singleAudioBlob,
+                blob: audioBlob,
                 name: vietnamese,
                 filename: vietnamese
             });
 
+            setInlineProgress(singleUploadProgress, singleUploadProgressText, singleUploadProgressFill, true, 100, 'Đã gửi từ vựng thành công.');
             showToast(getContributionSuccessMessage(1), 'success');
             vietnameseWordInput.value = '';
             xodangWordInput.value = '';
             clearSingleAudio();
         } catch (err: unknown) {
             if (isNetworkOrTimeoutError(err)) {
-                await queueSingleContributionOffline(vietnamese, xodang, singleAudioBlob);
+                await queueSingleContributionOffline(vietnamese, xodang, audioBlob);
             } else {
                 console.error('Error submitting vocabulary:', err);
                 const detail = err instanceof Error && err.message ? err.message : '';
@@ -512,7 +614,7 @@ export function initContribute(): void {
         } finally {
             isSubmittingSingle = false;
             if (submitSingleBtn) submitSingleBtn.disabled = false;
-            hideLoading();
+            setInlineProgress(singleUploadProgress, singleUploadProgressText, singleUploadProgressFill, false, 0);
         }
     }
 
@@ -520,8 +622,20 @@ export function initContribute(): void {
         activeWordInput = vietnameseWordInput;
     });
 
+    vietnameseWordInput?.addEventListener('input', () => {
+        if (vietnameseWordInput.value.trim().length > 0) {
+            clearFieldError(vietnameseWordInput, vietnameseWordError);
+        }
+    });
+
     xodangWordInput?.addEventListener('focus', () => {
         activeWordInput = xodangWordInput;
+    });
+
+    xodangWordInput?.addEventListener('input', () => {
+        if (xodangWordInput.value.trim().length > 0) {
+            clearFieldError(xodangWordInput, xodangWordError);
+        }
     });
 
     diacriticButtons.forEach((btn) => {
@@ -529,35 +643,62 @@ export function initContribute(): void {
             const char = (btn as HTMLElement).dataset.char || btn.textContent || '';
             const targetInput = activeWordInput || xodangWordInput || vietnameseWordInput;
             if (!targetInput || !char) return;
-            const start = targetInput.selectionStart ?? targetInput.value.length;
-            const end = targetInput.selectionEnd ?? targetInput.value.length;
-            const currentValue = targetInput.value;
-            const maxLen = targetInput.maxLength > 0 ? targetInput.maxLength : 120;
-            const nextValue = currentValue.substring(0, start) + char + currentValue.substring(end);
-            if (nextValue.length > maxLen) return;
-            targetInput.value = nextValue;
-            targetInput.focus();
-            const cursorPos = start + char.length;
-            targetInput.setSelectionRange(cursorPos, cursorPos);
+            insertCharIntoInput(targetInput, char, true);
         });
     });
 
-    tabButtons.forEach(tab => {
+    batchDiacriticButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const char = (btn as HTMLElement).dataset.char || btn.textContent || '';
+            if (!char) return;
+            const fallbackInput = batchQueueList?.querySelector<HTMLInputElement>('.queue-xodang-input') ?? null;
+            const targetInput = activeBatchInput && activeBatchInput.isConnected ? activeBatchInput : fallbackInput;
+            if (!targetInput) return;
+            insertCharIntoInput(targetInput, char, true);
+        });
+    });
+
+    const tabButtonList = Array.from(tabButtons) as HTMLElement[];
+
+    function activateContributeTab(target: HTMLElement, moveFocus: boolean = false): void {
+        tabButtonList.forEach(t => {
+            const isSelected = t === target;
+            t.classList.toggle('active', isSelected);
+            t.setAttribute('aria-selected', String(isSelected));
+            t.tabIndex = isSelected ? 0 : -1;
+        });
+
+        const tabId = target.dataset.tab;
+        if (singleTab) singleTab.style.display = tabId === 'single' ? 'block' : 'none';
+        if (batchTab) batchTab.style.display = tabId === 'batch' ? 'block' : 'none';
+
+        stopAllAudio(true);
+        closeDeleteConfirmation();
+        if (moveFocus) {
+            target.focus();
+        }
+    }
+
+    tabButtonList.forEach((tab, idx) => {
         tab.addEventListener('click', () => {
-            const target = tab as HTMLElement;
-            tabButtons.forEach(t => {
-                t.classList.remove('active');
-                t.setAttribute('aria-selected', 'false');
-            });
-            target.classList.add('active');
-            target.setAttribute('aria-selected', 'true');
-
-            const tabId = target.dataset.tab;
-            if (singleTab) singleTab.style.display = tabId === 'single' ? 'block' : 'none';
-            if (batchTab) batchTab.style.display = tabId === 'batch' ? 'block' : 'none';
-
-            stopAllAudio(true);
-            closeDeleteConfirmation();
+            activateContributeTab(tab, false);
+        });
+        tab.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (tabButtonList.length === 0) return;
+            let nextIdx: number | null = null;
+            if (e.key === 'ArrowRight') {
+                nextIdx = (idx + 1) % tabButtonList.length;
+            } else if (e.key === 'ArrowLeft') {
+                nextIdx = (idx - 1 + tabButtonList.length) % tabButtonList.length;
+            } else if (e.key === 'Home') {
+                nextIdx = 0;
+            } else if (e.key === 'End') {
+                nextIdx = tabButtonList.length - 1;
+            }
+            if (nextIdx !== null) {
+                e.preventDefault();
+                activateContributeTab(tabButtonList[nextIdx], true);
+            }
         });
     });
 
@@ -593,6 +734,7 @@ export function initContribute(): void {
             if (singlePlaybackControls) singlePlaybackControls.style.display = 'flex';
             if (singleAudioFileName) singleAudioFileName.textContent = file.name;
             if (audioStatus) audioStatus.textContent = `Đã chọn file: ${file.name}`;
+            clearFieldError(recordAudioBtn, singleAudioError);
         });
     }
 
@@ -687,15 +829,21 @@ export function initContribute(): void {
             const files = (e.target as HTMLInputElement).files;
             if (!files || files.length === 0) return;
 
-            let addedCount = 0;
-            Array.from(files).forEach(file => {
+            const validItems = Array.from(files).reduce<Array<{
+                name: string;
+                vietnamese: string;
+                xodang: string;
+                blob: File;
+                size: string;
+                type: 'upload';
+                audioUrl: string;
+            }>>((acc, file) => {
                 const check = isValidAudioFile(file);
                 if (!check.valid) {
                     showToast(check.reason || 'File không hợp lệ', 'error');
-                    return;
+                    return acc;
                 }
-
-                batchQueue.add({
+                acc.push({
                     name: file.name,
                     vietnamese: '',
                     xodang: '',
@@ -704,17 +852,25 @@ export function initContribute(): void {
                     type: 'upload',
                     audioUrl: URL.createObjectURL(file)
                 });
-                addedCount++;
-            });
+                return acc;
+            }, []);
 
+            batchQueue.addMany(validItems);
             batchAudioInput.value = '';
-            if (addedCount > 0 && batchStatus) {
-                batchStatus.textContent = `Đã thêm ${addedCount} file vào hàng đợi.`;
+            if (validItems.length > 0 && batchStatus) {
+                batchStatus.textContent = `Đã thêm ${validItems.length} file vào hàng đợi.`;
             }
         });
     }
 
     if (batchQueueList) {
+        batchQueueList.addEventListener('focusin', (e: Event) => {
+            const target = e.target as HTMLElement | null;
+            if (target instanceof HTMLInputElement && target.classList.contains('queue-item-input')) {
+                activeBatchInput = target;
+            }
+        });
+
         batchQueueList.addEventListener('input', (e: Event) => {
             const input = e.target as HTMLInputElement | null;
             if (!input || !input.classList.contains('queue-item-input')) return;
@@ -725,6 +881,20 @@ export function initContribute(): void {
                 batchQueue.updateLabels(index, { vietnamese: input.value });
             } else if (field === 'xodang') {
                 batchQueue.updateLabels(index, { xodang: input.value });
+            }
+            const item = batchQueue.getItems()[index];
+            if (item && ((item.vietnamese || '').trim() || (item.xodang || '').trim())) {
+                const rowError = document.getElementById(`batchQueueRowError_${index}`);
+                const vietEl = batchQueueList.querySelector<HTMLInputElement>(`.queue-viet-input[data-index="${index}"]`);
+                const xodangEl = batchQueueList.querySelector<HTMLInputElement>(`.queue-xodang-input[data-index="${index}"]`);
+                clearFieldError(vietEl, rowError);
+                clearFieldError(xodangEl, rowError);
+                const stillInvalid = batchQueue.getItems().some(
+                    (entry) => !(entry.vietnamese || '').trim() && !(entry.xodang || '').trim()
+                );
+                if (!stillInvalid) {
+                    clearFieldError(null, batchQueueError);
+                }
             }
         });
 
@@ -767,24 +937,50 @@ export function initContribute(): void {
                 return;
             }
 
-            const invalidIndex = items.findIndex((item) => !(item.vietnamese || '').trim() && !(item.xodang || '').trim());
-            if (invalidIndex !== -1) {
+            const invalidIndices: number[] = [];
+            items.forEach((item, idx) => {
+                const rowError = document.getElementById(`batchQueueRowError_${idx}`);
+                const vietEl = batchQueueList?.querySelector<HTMLInputElement>(`.queue-viet-input[data-index="${idx}"]`) ?? null;
+                const xodangEl = batchQueueList?.querySelector<HTMLInputElement>(`.queue-xodang-input[data-index="${idx}"]`) ?? null;
+                if (!(item.vietnamese || '').trim() && !(item.xodang || '').trim()) {
+                    invalidIndices.push(idx);
+                    setFieldError(vietEl, rowError, 'Vui lòng nhập từ tiếng Việt hoặc tiếng Xơ Đăng cho mục này.');
+                    setFieldError(xodangEl, rowError, 'Vui lòng nhập từ tiếng Việt hoặc tiếng Xơ Đăng cho mục này.');
+                } else {
+                    clearFieldError(vietEl, rowError);
+                    clearFieldError(xodangEl, rowError);
+                }
+            });
+
+            if (invalidIndices.length > 0) {
+                setFieldError(null, batchQueueError, `Còn ${invalidIndices.length} mục chưa nhập từ tiếng Việt hoặc tiếng Xơ Đăng.`);
                 showToast('Vui lòng nhập từ tiếng Việt hoặc tiếng Xơ Đăng cho tất cả các mục trong hàng đợi', 'error');
                 const firstInvalidInput = batchQueueList?.querySelector<HTMLInputElement>(
-                    `.queue-viet-input[data-index="${invalidIndex}"]`
+                    `.queue-viet-input[data-index="${invalidIndices[0]}"]`
                 );
                 firstInvalidInput?.focus();
                 return;
             }
+            clearFieldError(null, batchQueueError);
 
             stopAllAudio(true);
             isSubmittingBatch = true;
             submitBatchBtn.disabled = true;
-            showLoading(`Đang gửi ${items.length} file âm thanh...`);
+            batchQueueList?.setAttribute('inert', '');
+            setInlineProgress(
+                batchUploadProgress,
+                batchUploadProgressText,
+                batchUploadProgressFill,
+                true,
+                0,
+                `Đang gửi 0/${items.length} file âm thanh...`
+            );
 
             let successCount = 0;
             let queuedOfflineCount = 0;
             let failedCount = 0;
+            let processedCount = 0;
+            const completedItems = new Set<(typeof items)[number]>();
 
             try {
                 for (const item of items) {
@@ -804,57 +1000,74 @@ export function initContribute(): void {
                                 blob: item.blob,
                                 timestamp: Date.now()
                             });
-                            const idx = batchQueue.getItems().indexOf(item);
-                            if (idx >= 0) batchQueue.removeAt(idx);
+                            completedItems.add(item);
                             queuedOfflineCount++;
                         } catch {
                             failedCount++;
                         }
-                        continue;
-                    }
-
-                    try {
-                        await sendContribution({
-                            type: 'voice',
-                            vietnamese: viet,
-                            xodang,
-                            readingContent: label,
-                            blob: item.blob,
-                            name: label || item.name,
-                            filename: xodang || viet || item.name
-                        });
-                        const idx = batchQueue.getItems().indexOf(item);
-                        if (idx >= 0) batchQueue.removeAt(idx);
-                        successCount++;
-                    } catch (err: unknown) {
-                        if (isNetworkOrTimeoutError(err)) {
-                            try {
-                                await enqueueContribution({
-                                    id: `contrib_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-                                    type: 'voice',
-                                    vietnamese: viet,
-                                    xodang,
-                                    readingContent: label,
-                                    name: label || item.name,
-                                    blob: item.blob,
-                                    timestamp: Date.now()
-                                });
-                                const idx = batchQueue.getItems().indexOf(item);
-                                if (idx >= 0) batchQueue.removeAt(idx);
-                                queuedOfflineCount++;
-                            } catch {
+                    } else {
+                        try {
+                            await sendContribution({
+                                type: 'voice',
+                                vietnamese: viet,
+                                xodang,
+                                readingContent: label,
+                                blob: item.blob,
+                                name: label || item.name,
+                                filename: xodang || viet || item.name
+                            });
+                            completedItems.add(item);
+                            successCount++;
+                        } catch (err: unknown) {
+                            if (isNetworkOrTimeoutError(err)) {
+                                try {
+                                    await enqueueContribution({
+                                        id: `contrib_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                                        type: 'voice',
+                                        vietnamese: viet,
+                                        xodang,
+                                        readingContent: label,
+                                        name: label || item.name,
+                                        blob: item.blob,
+                                        timestamp: Date.now()
+                                    });
+                                    completedItems.add(item);
+                                    queuedOfflineCount++;
+                                } catch {
+                                    failedCount++;
+                                }
+                            } else {
+                                console.error(`Error uploading item ${item.name}:`, err);
                                 failedCount++;
                             }
-                        } else {
-                            console.error(`Error uploading item ${item.name}:`, err);
-                            failedCount++;
                         }
                     }
+
+                    processedCount++;
+                    setInlineProgress(
+                        batchUploadProgress,
+                        batchUploadProgressText,
+                        batchUploadProgressFill,
+                        true,
+                        (processedCount / items.length) * 100,
+                        `Đang xử lý ${processedCount}/${items.length} file âm thanh...`
+                    );
                 }
             } finally {
+                if (completedItems.size > 0) {
+                    const currentItems = batchQueue.getItems();
+                    const indicesToRemove: number[] = [];
+                    currentItems.forEach((entry, idx) => {
+                        if (completedItems.has(entry)) {
+                            indicesToRemove.push(idx);
+                        }
+                    });
+                    batchQueue.removeMany(indicesToRemove);
+                }
                 isSubmittingBatch = false;
                 submitBatchBtn.disabled = false;
-                hideLoading();
+                batchQueueList?.removeAttribute('inert');
+                setInlineProgress(batchUploadProgress, batchUploadProgressText, batchUploadProgressFill, false, 0);
             }
 
             if (batchQueue.length === 0 && batchStatus) {

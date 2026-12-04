@@ -233,6 +233,36 @@ export class Game3Shooter {
         return [...this.mistakes];
     }
 
+    getQuestions(): readonly GameQuestion[] {
+        return this.questions;
+    }
+
+    private announce(message: string): void {
+        const region = this.container.querySelector('#shooterLiveRegion');
+        if (!region) return;
+        region.textContent = '';
+        region.textContent = message;
+    }
+
+    private syncAccessibleTargets(): void {
+        const group = this.container.querySelector('#shooterSrOptions');
+        if (!group) return;
+        const restoreFocus = group.contains(document.activeElement);
+        group.replaceChildren();
+
+        this.targets.forEach((target, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = `Bắn mục tiêu ${target.keyIndex ?? idx + 1}: ${target.text}`;
+            btn.addEventListener('click', () => {
+                this.focusedTargetIndex = idx;
+                this.fireAtTargetIndex(idx);
+            });
+            group.appendChild(btn);
+        });
+        if (restoreFocus) group.querySelector('button')?.focus();
+    }
+
     private renderEmptyState(): void {
         this.container.replaceChildren();
         const emptyBox = document.createElement('div');
@@ -274,10 +304,26 @@ export class Game3Shooter {
     private syncCanvasSize(): void {
         if (!this.canvas) return;
         const wrap = this.container.querySelector<HTMLElement>('.shooter-canvas-wrap');
+        const promptEl = this.container.querySelector<HTMLElement>('.shooter-prompt');
+        const hintEl = this.container.querySelector<HTMLElement>('.shooter-hint');
         const measuredW = wrap?.clientWidth || this.container.clientWidth || 0;
-        const nextW = measuredW > 0 ? Math.max(320, Math.min(1040, Math.floor(measuredW))) : 600;
-        const viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
-        const nextH = measuredW > 0 ? Math.max(360, Math.min(680, Math.floor(viewportH - 185))) : 420;
+        const nextW = measuredW > 0 ? Math.min(1040, measuredW) : 600;
+
+        const wrapH = wrap?.clientHeight || 0;
+        const containerH = this.container.clientHeight || 0;
+        let availableH = 0;
+        if (wrapH > 0) {
+            availableH = wrapH - 8;
+        } else if (containerH > 0) {
+            const usedH = (promptEl?.offsetHeight || 0) + (hintEl?.offsetHeight || 0) + 40;
+            availableH = containerH - usedH;
+        } else if (measuredW > 0) {
+            const viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
+            const topbarH = document.querySelector<HTMLElement>('.game-active-topbar')?.offsetHeight || 56;
+            const usedH = topbarH + (promptEl?.offsetHeight || 40) + (hintEl?.offsetHeight || 28) + 48;
+            availableH = viewportH - usedH;
+        }
+        const nextH = measuredW > 0 ? Math.max(1, Math.min(680, Math.floor(availableH))) : 420;
         const nextDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
         this.logicalWidth = nextW;
@@ -306,7 +352,7 @@ export class Game3Shooter {
         }
     }
 
-    private nextQuestion(): void {
+    private nextQuestion(feedback = ''): void {
         if (this.questions.length === 0) return;
         if (this.currentQuestionIndex >= this.questions.length) {
             this.currentQuestionIndex = 0;
@@ -325,10 +371,10 @@ export class Game3Shooter {
         } else {
             this.callbacks.onTargetChange?.(null);
         }
-        this.spawnTargets();
+        this.spawnTargets(feedback);
     }
 
-    private spawnTargets(): void {
+    private spawnTargets(feedback = ''): void {
         if (!this.currentQuestion || !this.canvas) return;
         this.targets = [];
         this.focusedTargetIndex = 0;
@@ -372,6 +418,12 @@ export class Game3Shooter {
                 color: laneColors[idx % laneColors.length]
             });
         });
+
+        this.syncAccessibleTargets();
+        const choiceSummary = this.targets
+            .map((t, i) => `Phím ${t.keyIndex ?? i + 1}: ${t.text}`)
+            .join(', ');
+        this.announce(`${feedback}Mục tiêu cần bắn: ${this.currentQuestion.question}. ${choiceSummary}.`);
     }
 
     private isEditableElement(el: EventTarget | null): boolean {
@@ -392,7 +444,9 @@ export class Game3Shooter {
                 <strong id="shooterTargetWord" class="shooter-target-word"></strong>
             </div>
             <div class="shooter-canvas-wrap">
-                <canvas id="shooterCanvas"></canvas>
+                <canvas id="shooterCanvas" tabindex="0" aria-label="Khu vực chơi Bảo Vệ Làng"></canvas>
+                <div id="shooterLiveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+                <div id="shooterSrOptions" class="sr-only" role="group" aria-label="Các mục tiêu từ vựng cần bắn"></div>
             </div>
             <div class="shooter-hint">Chạm vào thẻ từ đúng hoặc nhấn phím 1, 2, 3 để bảo vệ buôn làng</div>
         `;
@@ -519,8 +573,10 @@ export class Game3Shooter {
             this.kills++;
             this.callbacks.onScoreChange(this.score);
             this.callbacks.onProgressChange?.(this.kills, this.killsNeeded);
+            const feedback = `Trúng đích! ${this.currentQuestion?.question ?? ''} là ${t.text}. Điểm hiện tại: ${this.score}.`;
 
             if (this.kills >= this.killsNeeded) {
+                this.announce(feedback);
                 soundEffects.levelUp();
                 this.stopLoop();
                 this.callbacks.onTargetChange?.(null);
@@ -528,7 +584,7 @@ export class Game3Shooter {
                 return;
             }
             soundEffects.success();
-            this.nextQuestion();
+            this.nextQuestion(`${feedback} `);
         } else {
             this.handleMistakeEvent();
         }
@@ -568,6 +624,7 @@ export class Game3Shooter {
                 text: `${pair.ethnic} = ${pair.viet}`,
                 remainingMs: 1200
             };
+            this.announce(`Chưa đúng! Đáp án đúng là ${pair.ethnic} bằng ${pair.viet}. Còn ${Math.max(0, this.lives)} lượt.`);
         }
 
         if (this.lives <= 0) {

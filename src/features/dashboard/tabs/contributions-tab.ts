@@ -9,10 +9,11 @@ import {
     type EntryKindOption,
     type SupabaseContributionRow
 } from '@/services/supabase.service';
-import { normalizeOrthography } from '../dashboard-data.service';
+import { normalizeOrthography, paginateList } from '../dashboard-data.service';
 import {
     createEmptyBox,
     createLoadingBox,
+    createPaginationBar,
     debounce,
     el,
     formatNumber,
@@ -25,10 +26,14 @@ import {
 } from '../dashboard-labels';
 import {
     createDiacriticKeypad,
+    nextFieldId,
     openDashboardConfirmModal,
     renderOrthoBanner
 } from '../dashboard-shared';
 import type { ContributionFilterStatus, DashboardContext } from '../dashboard-types';
+
+const PAGE_SIZE = 20;
+let contributionsRequestSeq = 0;
 
 function formatDateTime(raw: string): string {
     if (!raw) return 'Vừa gửi';
@@ -50,9 +55,14 @@ export async function renderContributionsTab(
     container: HTMLElement,
     ctx: DashboardContext
 ): Promise<void> {
+    const headerTitle = el('h2', {
+        className: 'dash-view-title',
+        tabIndex: -1,
+        textContent: 'Kiểm duyệt đóng góp từ cộng đồng'
+    });
     const header = el('div', { className: 'dash-view-head' }, [
         el('div', null, [
-            el('h2', { className: 'dash-view-title', textContent: 'Kiểm duyệt đóng góp từ cộng đồng' }),
+            headerTitle,
             el('p', {
                 className: 'dash-view-desc',
                 textContent: 'Nghe kiểm tra bản thu âm, chỉnh sửa chính tả và duyệt đưa từ mới trực tiếp vào Từ điển.'
@@ -64,7 +74,7 @@ export async function renderContributionsTab(
         const guideCard = el('div', { className: 'dash-panel dash-split-callout' }, [
             el('div', { className: 'dash-callout-copy' }, [
                 el('div', { className: 'dash-chip-row' }, [
-                    el('span', { className: 'dash-pill dash-pill-secondary', textContent: 'Chế độ cục bộ' }),
+                    el('span', { className: 'dash-pill dash-pill-secondary', textContent: 'Lưu trên máy' }),
                     el('span', { className: 'dash-pill', textContent: 'Lưu trên trình duyệt' })
                 ]),
                 el('h3', { className: 'dash-panel-title', textContent: 'Hàng chờ trực tuyến đang tắt' }),
@@ -116,19 +126,91 @@ export async function renderContributionsTab(
         return;
     }
 
-    container.replaceChildren(header, createLoadingBox('Đang tải danh sách đóng góp từ máy chủ...'));
+    const requestSeq = ++contributionsRequestSeq;
+    const requestedFilter = ctx.state.contribStatusFilter;
+
+    const statusFilters: Array<{ key: ContributionFilterStatus; label: string }> = [
+        { key: 'pending', label: CONTRIBUTION_STATUS_LABELS.pending },
+        { key: 'approved', label: CONTRIBUTION_STATUS_LABELS.approved },
+        { key: 'rejected', label: CONTRIBUTION_STATUS_LABELS.rejected },
+        { key: 'all', label: CONTRIBUTION_STATUS_LABELS.all }
+    ];
+
+    const filterRow = el('div', { className: 'dash-subtabs', role: 'group', 'aria-label': 'Lọc trạng thái đóng góp' });
+    for (const def of statusFilters) {
+        const active = requestedFilter === def.key;
+        filterRow.appendChild(
+            el('button', {
+                type: 'button',
+                className: active ? 'dash-subtab active' : 'dash-subtab',
+                'aria-pressed': String(active),
+                textContent: def.label,
+                onClick: () => {
+                    ctx.state.contribStatusFilter = def.key;
+                    ctx.state.contribPage = 1;
+                    void renderContributionsTab(container, ctx);
+                }
+            })
+        );
+    }
+
+    const searchInput = el('input', {
+        className: 'dash-input',
+        type: 'search',
+        'aria-label': 'Tìm kiếm đóng góp cộng đồng',
+        placeholder: 'Tìm theo tiếng Việt, tiếng Xơ Đăng hoặc tên người gửi...'
+    });
+    searchInput.value = ctx.state.contribSearch;
+
+    const countLabel = el('span', { className: 'dash-panel-sub', textContent: '...' });
+    const refreshBtn = el('button', {
+        type: 'button',
+        className: 'dash-btn dash-btn-sm',
+        onClick: () => {
+            void renderContributionsTab(container, ctx);
+        }
+    }, [iconNode('refresh-cw', 14), el('span', { textContent: 'Làm mới' })]);
+
+    const filterBar = el('div', { className: 'dash-filter-bar' }, [
+        filterRow,
+        el('div', { className: 'dash-search-wrap' }, [
+            iconNode('search', 15, 'lucide-icon dash-search-icon'),
+            searchInput
+        ]),
+        el('div', { className: 'dash-chip-row' }, [
+            countLabel,
+            refreshBtn
+        ])
+    ]);
+
+    const listHost = el('div', { className: 'dash-contrib-list' });
+    const paginationHost = el('div');
+
+    container.replaceChildren(
+        header,
+        filterBar,
+        listHost,
+        paginationHost
+    );
+    listHost.replaceChildren(createLoadingBox('Đang tải danh sách đóng góp từ máy chủ...'));
 
     let rows: SupabaseContributionRow[];
     try {
-        rows = await listSupabaseContributions(ctx.state.contribStatusFilter);
-        if (ctx.state.contribStatusFilter === 'pending') {
+        rows = await listSupabaseContributions(requestedFilter);
+        if (requestSeq !== contributionsRequestSeq || ctx.state.activeTab !== 'contributions' || !container.isConnected) {
+            return;
+        }
+        ctx.setCloudSyncStatus('synced');
+        if (requestedFilter === 'pending') {
             ctx.setPendingCount(rows.length);
         }
     } catch (err: unknown) {
-        if (ctx.state.activeTab !== 'contributions' || !container.isConnected) return;
+        if (requestSeq !== contributionsRequestSeq || ctx.state.activeTab !== 'contributions' || !container.isConnected) {
+            return;
+        }
         const msg = err instanceof Error ? err.message : 'Không thể tải danh sách đóng góp.';
-        container.replaceChildren(
-            header,
+        ctx.setCloudSyncStatus('fallback', msg);
+        listHost.replaceChildren(
             el('div', { className: 'dash-panel' }, [
                 el('div', { className: 'dash-warn-banner' }, [
                     iconNode('alert-triangle', 16),
@@ -143,52 +225,20 @@ export async function renderContributionsTab(
                 }, [iconNode('refresh-cw', 15), el('span', { textContent: 'Thử tải lại' })])
             ])
         );
+        paginationHost.replaceChildren();
         return;
     }
 
-    if (ctx.state.activeTab !== 'contributions' || !container.isConnected) return;
-
-    const statusFilters: Array<{ key: ContributionFilterStatus; label: string }> = [
-        { key: 'pending', label: CONTRIBUTION_STATUS_LABELS.pending },
-        { key: 'approved', label: CONTRIBUTION_STATUS_LABELS.approved },
-        { key: 'rejected', label: CONTRIBUTION_STATUS_LABELS.rejected },
-        { key: 'all', label: CONTRIBUTION_STATUS_LABELS.all }
-    ];
-
-    const filterRow = el('div', { className: 'dash-subtabs' });
-    for (const def of statusFilters) {
-        const active = ctx.state.contribStatusFilter === def.key;
-        filterRow.appendChild(
-            el('button', {
-                type: 'button',
-                className: active ? 'dash-subtab active' : 'dash-subtab',
-                textContent: def.label,
-                onClick: () => {
-                    ctx.state.contribStatusFilter = def.key;
-                    void renderContributionsTab(container, ctx);
-                }
-            })
-        );
-    }
-
-    const searchInput = el('input', {
-        className: 'dash-input',
-        type: 'search',
-        placeholder: 'Tìm theo tiếng Việt, tiếng Xơ Đăng hoặc tên người gửi...'
-    });
-    searchInput.value = ctx.state.contribSearch;
-
-    const refreshBtn = el('button', {
-        type: 'button',
-        className: 'dash-btn dash-btn-sm',
-        onClick: () => {
-            void renderContributionsTab(container, ctx);
+    const decrementPendingIfNeeded = (wasPending: boolean): void => {
+        if (!wasPending) return;
+        if (ctx.state.pendingContributionsCount !== null) {
+            ctx.setPendingCount(Math.max(0, ctx.state.pendingContributionsCount - 1));
         }
-    }, [iconNode('refresh-cw', 14), el('span', { textContent: 'Làm mới' })]);
+    };
 
-    const listHost = el('div', { className: 'dash-contrib-list' });
-
-    const renderCards = (): void => {
+    const renderCards = (focusCardIndex?: number, changedId?: string): void => {
+        if (!listHost.isConnected) return;
+        countLabel.textContent = `${formatNumber(rows.length)} mục`;
         const query = normalizeOrthography(ctx.state.contribSearch.trim().toLowerCase());
         const filtered = query
             ? rows.filter((r) => {
@@ -203,17 +253,42 @@ export async function renderContributionsTab(
             listHost.replaceChildren(
                 createEmptyBox(
                     'Không có mục đóng góp nào',
-                    ctx.state.contribStatusFilter === 'pending'
+                    requestedFilter === 'pending'
                         ? 'Hiện chưa có đóng góp mới nào đang chờ duyệt.'
                         : 'Không tìm thấy mục nào khớp điều kiện lọc.'
                 )
             );
+            paginationHost.replaceChildren();
+            if (focusCardIndex !== undefined) {
+                headerTitle.focus();
+            }
             return;
         }
 
-        const fragment = document.createDocumentFragment();
-        for (const item of filtered) {
-            const kindSelect = el('select', { className: 'dash-select' });
+        const paged = paginateList(filtered, ctx.state.contribPage, PAGE_SIZE);
+        ctx.state.contribPage = paged.page;
+
+        const existingCards = new Map(
+            Array.from(listHost.querySelectorAll<HTMLElement>('[data-contrib-id]'))
+                .filter((card) => card.dataset.contribId !== changedId)
+                .map((card) => [card.dataset.contribId, card] as const)
+        );
+        const renderedCards: HTMLElement[] = [];
+
+        paged.items.forEach((item, cardIdx) => {
+            const existing = existingCards.get(item.id);
+            if (existing) {
+                renderedCards.push(existing);
+                return;
+            }
+            const kindId = nextFieldId('contribKind');
+            const vietId = nextFieldId('contribViet');
+            const xdId = nextFieldId('contribXd');
+            const pronId = nextFieldId('contribPron');
+            const topicId = nextFieldId('contribTopic');
+            const noteId = nextFieldId('contribNote');
+
+            const kindSelect = el('select', { id: kindId, className: 'dash-select' });
             for (const [kVal, kLabel] of Object.entries(ENTRY_KIND_LABELS)) {
                 const opt = el('option', { textContent: kLabel });
                 opt.value = kVal;
@@ -222,6 +297,7 @@ export async function renderContributionsTab(
             }
 
             const vietInput = el('input', {
+                id: vietId,
                 className: 'dash-input',
                 type: 'text',
                 placeholder: 'Nghĩa tiếng Việt...'
@@ -229,6 +305,7 @@ export async function renderContributionsTab(
             vietInput.value = item.vietnamese || '';
 
             const xdInput = el('input', {
+                id: xdId,
                 className: 'dash-input',
                 type: 'text',
                 placeholder: 'Từ / cụm từ / câu tiếng Xơ Đăng...'
@@ -236,6 +313,7 @@ export async function renderContributionsTab(
             xdInput.value = item.xodang || item.reading_content || '';
 
             const pronInput = el('input', {
+                id: pronId,
                 className: 'dash-input',
                 type: 'text',
                 placeholder: 'Phiên âm đọc (nếu có)...'
@@ -243,12 +321,14 @@ export async function renderContributionsTab(
             pronInput.value = item.pronunciation || '';
 
             const topicInput = el('input', {
+                id: topicId,
                 className: 'dash-input',
                 type: 'text',
                 placeholder: 'Chủ đề (vd: Đời sống, Thiên nhiên...)'
             });
 
             const noteInput = el('input', {
+                id: noteId,
                 className: 'dash-input',
                 type: 'text',
                 placeholder: 'Ghi chú kiểm duyệt...'
@@ -262,19 +342,26 @@ export async function renderContributionsTab(
             refreshOrtho();
             xdInput.addEventListener('input', refreshOrtho);
 
-            const keypadWrap = el('div', { style: { display: 'none' } }, [
-                createDiacriticKeypad(xdInput, refreshOrtho)
-            ]);
+            let keypadMounted = false;
+            const keypadWrap = el('div', { style: { display: 'none' } });
+            const ensureKeypadMounted = (): void => {
+                if (keypadMounted) return;
+                keypadMounted = true;
+                keypadWrap.appendChild(createDiacriticKeypad(xdInput, refreshOrtho));
+            };
             const keypadToggleBtn = el('button', {
                 type: 'button',
                 className: 'dash-btn dash-btn-sm',
+                'aria-expanded': 'false',
                 onClick: () => {
                     const isShown = keypadWrap.style.display !== 'none';
+                    if (!isShown) {
+                        ensureKeypadMounted();
+                    }
                     keypadWrap.style.display = isShown ? 'none' : 'block';
                     keypadToggleBtn.setAttribute('aria-expanded', String(!isShown));
                 }
             }, [iconNode('keyboard', 14), el('span', { textContent: 'Ký tự Xơ Đăng' })]);
-            keypadToggleBtn.setAttribute('aria-expanded', 'false');
 
             const normalizeBtn = el('button', {
                 type: 'button',
@@ -292,7 +379,14 @@ export async function renderContributionsTab(
                 audioControls.push(
                     el('button', {
                         type: 'button',
-                        className: 'dash-btn dash-btn-secondary dash-btn-sm',
+                        className: isPlaying
+                            ? 'dash-btn dash-btn-secondary dash-btn-sm is-playing'
+                            : 'dash-btn dash-btn-secondary dash-btn-sm',
+                        'data-audio-id': item.audio_url,
+                        'data-audio-variant': 'button',
+                        'data-audio-idle-label': 'Nghe bản thu âm',
+                        'data-audio-playing-label': 'Đang phát...',
+                        'aria-pressed': String(isPlaying),
                         onClick: () => ctx.playAudio(item.audio_url)
                     }, [
                         iconNode(isPlaying ? 'pause' : 'volume-2', 14),
@@ -310,58 +404,10 @@ export async function renderContributionsTab(
                 className: 'dash-btn dash-btn-primary dash-btn-sm'
             }, [iconNode('check', 14), el('span', { textContent: 'Duyệt & Nhập Từ điển' })]);
 
-            approveBtn.addEventListener('click', () => {
-                void (async () => {
-                    const vietVal = normalizeOrthography(vietInput.value).trim();
-                    const xdVal = normalizeOrthography(xdInput.value).trim();
-                    if (!vietVal || !xdVal) {
-                        ctx.notify('Vui lòng nhập đầy đủ nghĩa tiếng Việt và tiếng Xơ Đăng trước khi duyệt.', 'warning');
-                        return;
-                    }
-                    approveBtn.disabled = true;
-                    try {
-                        await approveSupabaseContribution({
-                            contributionId: item.id,
-                            viet: vietVal,
-                            ethnic: xdVal,
-                            entryKind: kindSelect.value as EntryKindOption,
-                            pronunciation: pronInput.value.trim(),
-                            topic: topicInput.value.trim(),
-                            reviewNote: noteInput.value.trim()
-                        });
-                        ctx.notify(`Đã duyệt "${vietVal} — ${xdVal}" vào Từ điển chính.`, 'success');
-                        ctx.refreshAppData('dictionary');
-                        await renderContributionsTab(container, ctx);
-                    } catch (err: unknown) {
-                        ctx.notify(err instanceof Error ? err.message : 'Lỗi khi duyệt mục đóng góp.', 'error');
-                    } finally {
-                        approveBtn.disabled = false;
-                    }
-                })();
-            });
-
             const rejectBtn = el('button', {
                 type: 'button',
                 className: 'dash-btn dash-btn-secondary dash-btn-sm'
             }, [iconNode('x', 14), el('span', { textContent: 'Từ chối' })]);
-
-            rejectBtn.addEventListener('click', () => {
-                void (async () => {
-                    rejectBtn.disabled = true;
-                    try {
-                        await rejectSupabaseContribution(
-                            item.id,
-                            noteInput.value.trim() || 'Chưa đạt yêu cầu kiểm duyệt.'
-                        );
-                        ctx.notify('Đã chuyển mục đóng góp sang trạng thái Từ chối.', 'info');
-                        await renderContributionsTab(container, ctx);
-                    } catch (err: unknown) {
-                        ctx.notify(err instanceof Error ? err.message : 'Không thể từ chối mục này.', 'error');
-                    } finally {
-                        rejectBtn.disabled = false;
-                    }
-                })();
-            });
 
             const deleteBtn = el('button', {
                 type: 'button',
@@ -370,24 +416,120 @@ export async function renderContributionsTab(
                 'aria-label': 'Xóa bản đóng góp'
             }, [iconNode('trash-2', 15)]);
 
-            deleteBtn.addEventListener('click', () => {
+            let cardBusy = false;
+            const setCardBusy = (busy: boolean): void => {
+                cardBusy = busy;
+                approveBtn.disabled = busy;
+                rejectBtn.disabled = busy;
+                deleteBtn.disabled = busy;
+            };
+
+            approveBtn.addEventListener('click', () => {
+                if (cardBusy) return;
                 void (async () => {
-                    const ok = await openDashboardConfirmModal({
-                        title: 'Xóa bản đóng góp?',
-                        message: `Xóa vĩnh viễn đóng góp của "${item.contributor_name || 'Người học'}" khỏi hàng chờ?`,
-                        confirmLabel: 'Xóa bản ghi',
-                        danger: true
-                    });
-                    if (!ok) return;
-                    deleteBtn.disabled = true;
+                    const vietVal = normalizeOrthography(vietInput.value).trim();
+                    const xdVal = normalizeOrthography(xdInput.value).trim();
+                    if (!vietVal || !xdVal) {
+                        ctx.notify('Vui lòng nhập đầy đủ nghĩa tiếng Việt và tiếng Xơ Đăng trước khi duyệt.', 'warning');
+                        return;
+                    }
+                    setCardBusy(true);
                     try {
+                        const wasPending = item.status === 'pending';
+                        const nextNote = noteInput.value.trim();
+                        const nextKind = kindSelect.value as EntryKindOption;
+                        await approveSupabaseContribution({
+                            contributionId: item.id,
+                            viet: vietVal,
+                            ethnic: xdVal,
+                            entryKind: nextKind,
+                            pronunciation: pronInput.value.trim(),
+                            topic: topicInput.value.trim(),
+                            reviewNote: nextNote
+                        });
+                        if (requestedFilter === 'pending') {
+                            rows = rows.filter((r) => r.id !== item.id);
+                        } else {
+                            rows = rows.map((r) =>
+                                r.id === item.id
+                                    ? {
+                                        ...r,
+                                        status: 'approved',
+                                        vietnamese: vietVal,
+                                        xodang: xdVal,
+                                        entry_kind: nextKind,
+                                        pronunciation: pronInput.value.trim(),
+                                        review_note: nextNote
+                                    }
+                                    : r
+                            );
+                        }
+                        decrementPendingIfNeeded(wasPending);
+                        ctx.notify(`Đã duyệt "${vietVal} — ${xdVal}" vào Từ điển chính.`, 'success');
+                        ctx.refreshAppData('dictionary', { skipPendingCount: true });
+                        renderCards(cardIdx, item.id);
+                    } catch (err: unknown) {
+                        ctx.notify(err instanceof Error ? err.message : 'Lỗi khi duyệt mục đóng góp.', 'error');
+                    } finally {
+                        setCardBusy(false);
+                    }
+                })();
+            });
+
+            rejectBtn.addEventListener('click', () => {
+                if (cardBusy) return;
+                void (async () => {
+                    setCardBusy(true);
+                    try {
+                        const wasPending = item.status === 'pending';
+                        const nextNote = noteInput.value.trim() || 'Chưa đạt yêu cầu kiểm duyệt.';
+                        await rejectSupabaseContribution(item.id, nextNote);
+                        if (requestedFilter === 'pending') {
+                            rows = rows.filter((r) => r.id !== item.id);
+                        } else {
+                            rows = rows.map((r) =>
+                                r.id === item.id
+                                    ? { ...r, status: 'rejected', review_note: nextNote }
+                                    : r
+                            );
+                        }
+                        decrementPendingIfNeeded(wasPending);
+                        ctx.notify('Đã chuyển mục đóng góp sang trạng thái Từ chối.', 'info');
+                        renderCards(cardIdx, item.id);
+                    } catch (err: unknown) {
+                        ctx.notify(err instanceof Error ? err.message : 'Không thể từ chối mục này.', 'error');
+                    } finally {
+                        setCardBusy(false);
+                    }
+                })();
+            });
+
+            deleteBtn.addEventListener('click', () => {
+                if (cardBusy) return;
+                void (async () => {
+                    setCardBusy(true);
+                    try {
+                        const ok = await openDashboardConfirmModal({
+                            title: 'Xóa bản đóng góp?',
+                            message: `Xóa vĩnh viễn đóng góp của "${item.contributor_name || 'Người học'}" khỏi hàng chờ?`,
+                            confirmLabel: 'Xóa bản ghi',
+                            danger: true
+                        });
+                        if (!ok) {
+                            setCardBusy(false);
+                            deleteBtn.focus();
+                            return;
+                        }
+                        const wasPending = item.status === 'pending';
                         await deleteSupabaseContribution(item.id);
+                        rows = rows.filter((r) => r.id !== item.id);
+                        decrementPendingIfNeeded(wasPending);
                         ctx.notify('Đã xóa bản đóng góp.', 'info');
-                        await renderContributionsTab(container, ctx);
+                        renderCards(cardIdx, item.id);
                     } catch (err: unknown) {
                         ctx.notify(err instanceof Error ? err.message : 'Không thể xóa mục này.', 'error');
                     } finally {
-                        deleteBtn.disabled = false;
+                        setCardBusy(false);
                     }
                 })();
             });
@@ -398,7 +540,11 @@ export async function renderContributionsTab(
             }
             actionBtns.push(deleteBtn);
 
-            const card = el('article', { className: 'dash-panel' }, [
+            const card = el('article', {
+                className: 'dash-panel',
+                tabIndex: -1,
+                'data-contrib-id': item.id
+            }, [
                 el('div', { className: 'dash-panel-head' }, [
                     el('div', { className: 'dash-chip-row' }, [
                         el('span', {
@@ -421,29 +567,29 @@ export async function renderContributionsTab(
                     : null,
                 el('div', { className: 'dash-form-grid' }, [
                     el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Phân loại' }),
+                        el('label', { className: 'dash-field-label', htmlFor: kindId, textContent: 'Phân loại' }),
                         kindSelect
                     ]),
                     el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Tiếng Việt' }),
+                        el('label', { className: 'dash-field-label', htmlFor: vietId, textContent: 'Tiếng Việt' }),
                         vietInput
                     ]),
                     el('div', { className: 'dash-field dash-field-full' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Tiếng Xơ Đăng' }),
+                        el('label', { className: 'dash-field-label', htmlFor: xdId, textContent: 'Tiếng Xơ Đăng' }),
                         xdInput,
                         keypadWrap,
                         orthoHost
                     ]),
                     el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Phiên âm' }),
+                        el('label', { className: 'dash-field-label', htmlFor: pronId, textContent: 'Phiên âm' }),
                         pronInput
                     ]),
                     el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Chủ đề' }),
+                        el('label', { className: 'dash-field-label', htmlFor: topicId, textContent: 'Chủ đề' }),
                         topicInput
                     ]),
                     el('div', { className: 'dash-field dash-field-full' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Ghi chú kiểm duyệt' }),
+                        el('label', { className: 'dash-field-label', htmlFor: noteId, textContent: 'Ghi chú kiểm duyệt' }),
                         noteInput
                     ])
                 ]),
@@ -453,30 +599,42 @@ export async function renderContributionsTab(
                 ])
             ]);
 
-            fragment.appendChild(card);
-        }
+            renderedCards.push(card);
+        });
 
-        listHost.replaceChildren(fragment);
+        const retained = new Set(renderedCards);
+        for (const child of Array.from(listHost.children)) {
+            if (!retained.has(child as HTMLElement)) child.remove();
+        }
+        renderedCards.forEach((card, index) => {
+            const current = listHost.children.item(index);
+            if (current !== card) listHost.insertBefore(card, current);
+        });
+        paginationHost.replaceChildren(
+            paged.totalPages > 1
+                ? createPaginationBar(paged.page, paged.totalPages, paged.totalItems, paged.pageSize, (nextPage) => {
+                    ctx.state.contribPage = nextPage;
+                    renderCards(0);
+                })
+                : document.createDocumentFragment()
+        );
+
+        if (focusCardIndex !== undefined) {
+            const targetCard = renderedCards[Math.min(focusCardIndex, renderedCards.length - 1)];
+            if (targetCard) {
+                targetCard.focus();
+            } else {
+                headerTitle.focus();
+            }
+        }
     };
 
     const debouncedSearch = debounce(() => {
         ctx.state.contribSearch = searchInput.value;
+        ctx.state.contribPage = 1;
         renderCards();
     }, 150);
     searchInput.addEventListener('input', debouncedSearch);
 
-    const filterBar = el('div', { className: 'dash-filter-bar' }, [
-        filterRow,
-        el('div', { className: 'dash-search-wrap' }, [
-            iconNode('search', 15, 'lucide-icon dash-search-icon'),
-            searchInput
-        ]),
-        el('div', { className: 'dash-chip-row' }, [
-            el('span', { className: 'dash-panel-sub', textContent: `${formatNumber(rows.length)} mục` }),
-            refreshBtn
-        ])
-    ]);
-
-    container.replaceChildren(header, filterBar, listHost);
     renderCards();
 }

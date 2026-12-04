@@ -35,6 +35,12 @@ export class BatchQueueManager {
         this.onStateChange?.();
     }
 
+    addMany(items: readonly BatchQueueItem[]): void {
+        if (items.length === 0) return;
+        this.items.push(...items);
+        this.onStateChange?.();
+    }
+
     updateLabels(index: number, labels: { vietnamese?: string; xodang?: string }): boolean {
         const item = this.items[index];
         if (!item) return false;
@@ -60,6 +66,40 @@ export class BatchQueueManager {
         }
         this.onStateChange?.();
         return removed || null;
+    }
+
+    removeMany(indices: readonly number[]): BatchQueueItem[] {
+        const uniqueValid = Array.from(
+            new Set(indices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < this.items.length))
+        ).sort((a, b) => b - a);
+        if (uniqueValid.length === 0) return [];
+
+        const removedSet = new Set(uniqueValid);
+        if (this.playingIndex !== -1) {
+            if (removedSet.has(this.playingIndex)) {
+                this.stopPlayback(false);
+            } else {
+                let shiftCount = 0;
+                for (const idx of uniqueValid) {
+                    if (idx < this.playingIndex) shiftCount++;
+                }
+                this.playingIndex -= shiftCount;
+            }
+        }
+
+        const removedItems: BatchQueueItem[] = [];
+        for (const idx of uniqueValid) {
+            const [removed] = this.items.splice(idx, 1);
+            if (removed) {
+                if (removed.audioUrl) {
+                    URL.revokeObjectURL(removed.audioUrl);
+                }
+                removedItems.push(removed);
+            }
+        }
+
+        this.onStateChange?.();
+        return removedItems.reverse();
     }
 
     clear(): void {

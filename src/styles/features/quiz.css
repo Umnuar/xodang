@@ -39,7 +39,7 @@
 .quiz-timer {
     font-size: 0.9rem;
     font-weight: 600;
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
     background: var(--color-secondary-light);
     padding: 0.35rem 0.75rem;
     border-radius: var(--radius-sm);
@@ -385,4 +385,48 @@
         flex-direction: column;
         text-align: center;
     }
+}
+
+.quiz-modal {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    background: var(--bg-overlay);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    box-sizing: border-box;
+}
+
+.quiz-modal-card {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    width: 100%;
+    max-width: 420px;
+    padding: 1.5rem;
+    box-shadow: var(--shadow-xl);
+    box-sizing: border-box;
+}
+
+.quiz-modal-card h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.15rem;
+    color: var(--text-primary);
+}
+
+.quiz-modal-card p {
+    margin: 0 0 1.25rem;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.quiz-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.625rem;
+    flex-wrap: wrap;
 }

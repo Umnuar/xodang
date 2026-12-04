@@ -154,6 +154,18 @@
                 <span class="game-level-tag">Level <span id="activeGameLevel">1</span></span>
             </div>
             <div class="game-active-stats">
+                <div id="gameOfflineBadge" class="stat-pill offline-pill" role="status" aria-live="polite" hidden>
+                    <svg class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="2" x2="22" y1="2" y2="22"/>
+                        <path d="M12 20h.01"/>
+                        <path d="M8.5 16.429a5 5 0 0 1 7 0"/>
+                        <path d="M5 12.859a10 10 0 0 1 5.17-2.69"/>
+                        <path d="M19 12.859a10 10 0 0 0-2.007-1.523"/>
+                        <path d="M2 8.82a15 15 0 0 1 4.177-2.643"/>
+                        <path d="M22 8.82a15 15 0 0 0-11.288-3.764"/>
+                    </svg>
+                    <span>Ngoại tuyến</span>
+                </div>
                 <div id="gameProgressWrap" class="stat-pill progress-pill" hidden>
                     <svg class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
@@ -200,10 +212,10 @@
         </div>
 
         <div class="game-arena-shell">
-            <div id="vocabPreviewPanel" class="vocab-preview-panel" role="region" aria-label="Xem nhanh từ vựng màn chơi" style="display: none;">
+            <div id="vocabPreviewPanel" class="vocab-preview-panel" role="dialog" aria-modal="true" aria-labelledby="vocabPreviewTitle" style="display: none;">
                 <div class="vocab-preview-card">
                     <div class="vocab-preview-header">
-                        <h3>Làm quen từ vựng Level <span id="vocabPreviewLevel">1</span></h3>
+                        <h3 id="vocabPreviewTitle">Làm quen từ vựng Level <span id="vocabPreviewLevel">1</span></h3>
                         <p>Nghe phát âm và ghi nhớ nhanh các từ vựng trước khi vào màn chơi tốc độ.</p>
                     </div>
                     <ul id="vocabPreviewList" class="vocab-preview-list"></ul>

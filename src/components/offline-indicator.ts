@@ -1,5 +1,11 @@
-import { showToast } from './toast';
 import { getLucideIcon } from '@/utils/icons';
+
+function syncGameOfflineBadge(isOnline: boolean): void {
+    const hudBadge = document.getElementById('gameOfflineBadge');
+    if (hudBadge) {
+        hudBadge.hidden = isOnline;
+    }
+}
 
 export function initOfflineIndicator(): void {
     const indicator = document.getElementById('offlineIndicator');
@@ -15,6 +21,7 @@ export function initOfflineIndicator(): void {
     }
 
     function updateStatus(isOnline: boolean): void {
+        syncGameOfflineBadge(isOnline);
         if (!indicator) return;
         clearHideTimeout();
 
@@ -22,7 +29,6 @@ export function initOfflineIndicator(): void {
             indicator.classList.add('online', 'show');
             indicator.setAttribute('aria-hidden', 'false');
             indicator.innerHTML = `${getLucideIcon('wifi', 'lucide-icon', 16)} <span>Đã kết nối lại</span>`;
-            showToast('Đã kết nối lại mạng Internet', 'success');
 
             hideTimeoutId = setTimeout(() => {
                 hideTimeoutId = null;
@@ -34,14 +40,15 @@ export function initOfflineIndicator(): void {
             indicator.classList.add('show');
             indicator.setAttribute('aria-hidden', 'false');
             indicator.innerHTML = `${getLucideIcon('wifi-off', 'lucide-icon', 16)} <span>Đang offline</span>`;
-            showToast('Mất kết nối mạng. Ứng dụng chuyển sang chế độ Offline.', 'warning');
         }
     }
 
     window.addEventListener('online', () => updateStatus(true));
     window.addEventListener('offline', () => updateStatus(false));
 
-    if (!navigator.onLine) {
+    const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+    syncGameOfflineBadge(onlineNow);
+    if (!onlineNow) {
         indicator.classList.add('show');
         indicator.setAttribute('aria-hidden', 'false');
     } else {

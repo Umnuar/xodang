@@ -15,6 +15,8 @@ export interface Game2Callbacks {
 
 interface FallingWord {
     text: string;
+    lines?: string[];
+    lane?: number;
     isCorrect: boolean;
     x: number;
     y: number;
@@ -227,6 +229,143 @@ export class Game2Catcher {
         return [...this.mistakes];
     }
 
+    getQuestions(): readonly GameQuestion[] {
+        return this.questions;
+    }
+
+    private announce(message: string): void {
+        const region = this.container.querySelector('#catcherLiveRegion');
+        if (!region) return;
+        region.textContent = '';
+        region.textContent = message;
+    }
+
+    private wrapCanvasText(text: string, maxTextWidth: number, font: string, maxLines: number = 2): string[] {
+        const trimmed = text.trim();
+        if (!trimmed) return [''];
+        if (this.measureLabelWidth(trimmed, font) <= maxTextWidth) {
+            return [trimmed];
+        }
+
+        const words = trimmed.split(/\s+/);
+        const lines: string[] = [];
+        let current = '';
+
+        for (let i = 0; i < words.length; i++) {
+            const word = words[i];
+            const candidate = current ? `${current} ${word}` : word;
+            if (this.measureLabelWidth(candidate, font) <= maxTextWidth || !current) {
+                current = candidate;
+            } else {
+                lines.push(current);
+                current = word;
+                if (lines.length === maxLines - 1) {
+                    const rest = words.slice(i).join(' ');
+                    current = rest;
+                    break;
+                }
+            }
+        }
+
+        if (current) {
+            lines.push(current);
+        }
+
+        const clamped = lines.slice(0, maxLines);
+        const lastIdx = clamped.length - 1;
+        if (lastIdx >= 0 && this.measureLabelWidth(clamped[lastIdx], font) > maxTextWidth) {
+            let textLine = clamped[lastIdx];
+            while (textLine.length > 1 && this.measureLabelWidth(`${textLine}…`, font) > maxTextWidth) {
+                textLine = textLine.slice(0, -1).trimEnd();
+            }
+            clamped[lastIdx] = `${textLine}…`;
+        }
+        return clamped;
+    }
+
+    private fitWordToLane(word: FallingWord, lane: number, canvasWidth: number): void {
+        const laneWidth = canvasWidth / 3;
+        const lanePadding = 12;
+        const maxLaneWidth = Math.max(1, Math.floor(laneWidth - lanePadding));
+        const maxTextWidth = Math.max(1, maxLaneWidth - 20);
+        const lines = this.wrapCanvasText(word.text, maxTextWidth, PILL_FONT, 2);
+        const longestLineW = lines.reduce(
+            (max, line) => Math.max(max, this.measureLabelWidth(line, PILL_FONT)),
+            0
+        );
+        const fittedWidth = Math.max(
+            Math.min(92, maxLaneWidth),
+            Math.min(maxLaneWidth, Math.ceil(longestLineW + 24))
+        );
+        const pillHeight = lines.length > 1 ? Math.max(54, lines.length * 18 + 18) : 48;
+        const laneCenter = (lane + 0.5) * laneWidth;
+        const rawMinX = lane * laneWidth + 6;
+        const rawMaxX = (lane + 1) * laneWidth - fittedWidth - 6;
+        const laneMinX = Math.max(6, Math.min(canvasWidth - fittedWidth - 6, rawMinX));
+        const laneMaxX = Math.max(laneMinX, Math.min(canvasWidth - fittedWidth - 6, rawMaxX));
+        const baseX = Math.max(laneMinX, Math.min(laneMaxX, laneCenter - fittedWidth / 2));
+
+        word.lane = lane;
+        word.lines = lines;
+        word.width = fittedWidth;
+        word.height = pillHeight;
+        word.laneMinX = laneMinX;
+        word.laneMaxX = laneMaxX;
+        word.baseX = baseX;
+        word.swayAmp = Math.max(0, Math.min(10, (laneMaxX - laneMinX) / 2));
+        word.x = Math.max(laneMinX, Math.min(laneMaxX, word.x));
+    }
+
+    private syncAccessibleOptions(): void {
+        const optionsGroup = this.container.querySelector('#catcherSrOptions');
+        if (!optionsGroup) return;
+        const restoreFocus = optionsGroup.contains(document.activeElement);
+        optionsGroup.replaceChildren();
+
+        const ordered = [...this.fallingWords].sort((a, b) => (a.lane ?? 0) - (b.lane ?? 0));
+        ordered.forEach((word, idx) => {
+            const laneNum = (word.lane ?? idx) + 1;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = `Hứng làn ${laneNum}: ${word.text}`;
+            btn.addEventListener('click', () => {
+                if (this.isDestroyed || this.isPaused || this.correctionBanner) return;
+                this.basketX = Math.max(
+                    0,
+                    Math.min(this.logicalWidth - this.basketWidth, word.x + word.width / 2 - this.basketWidth / 2)
+                );
+                this.handleWordCaught(word);
+            });
+            optionsGroup.appendChild(btn);
+        });
+        if (restoreFocus) optionsGroup.querySelector('button')?.focus();
+    }
+
+    private handleWordCaught(word: FallingWord): void {
+        if (word.isCorrect) {
+            this.combo++;
+            this.callbacks.onComboChange?.(this.combo);
+            this.score += 60 + this.level * 15;
+            this.questionsAnswered++;
+            this.callbacks.onScoreChange(this.score);
+            this.callbacks.onProgressChange?.(this.questionsAnswered, this.questionsNeeded);
+            const feedback = `Chính xác! ${this.currentQuestion?.question ?? ''} là ${word.text}. Điểm hiện tại: ${this.score}.`;
+
+            if (this.questionsAnswered >= this.questionsNeeded) {
+                this.announce(feedback);
+                soundEffects.levelUp();
+                this.stopLoop();
+                this.callbacks.onTargetChange?.(null);
+                this.callbacks.onLevelComplete(this.level, this.score);
+                return;
+            }
+            soundEffects.catch();
+            this.setupNextQuestion(`${feedback} `);
+        } else {
+            this.handleMistakeEvent();
+        }
+    }
+
     private renderEmptyState(): void {
         this.container.replaceChildren();
         const emptyBox = document.createElement('div');
@@ -268,16 +407,32 @@ export class Game2Catcher {
     private syncCanvasSize(): void {
         if (!this.canvas) return;
         const wrap = this.container.querySelector<HTMLElement>('.catcher-canvas-wrap');
+        const promptEl = this.container.querySelector<HTMLElement>('.catcher-prompt');
+        const hintEl = this.container.querySelector<HTMLElement>('.catcher-hint');
         const measuredW = wrap?.clientWidth || this.container.clientWidth || 0;
-        const nextW = measuredW > 0 ? Math.max(320, Math.min(1040, Math.floor(measuredW))) : 600;
-        const viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
-        const nextH = measuredW > 0 ? Math.max(360, Math.min(680, Math.floor(viewportH - 185))) : 420;
+        const nextW = measuredW > 0 ? Math.min(1040, measuredW) : 600;
+
+        const wrapH = wrap?.clientHeight || 0;
+        const containerH = this.container.clientHeight || 0;
+        let availableH = 0;
+        if (wrapH > 0) {
+            availableH = wrapH - 8;
+        } else if (containerH > 0) {
+            const usedH = (promptEl?.offsetHeight || 0) + (hintEl?.offsetHeight || 0) + 40;
+            availableH = containerH - usedH;
+        } else if (measuredW > 0) {
+            const viewportH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
+            const topbarH = document.querySelector<HTMLElement>('.game-active-topbar')?.offsetHeight || 56;
+            const usedH = topbarH + (promptEl?.offsetHeight || 40) + (hintEl?.offsetHeight || 28) + 48;
+            availableH = viewportH - usedH;
+        }
+        const nextH = measuredW > 0 ? Math.max(1, Math.min(680, Math.floor(availableH))) : 420;
         const nextDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
         this.logicalWidth = nextW;
         this.logicalHeight = nextH;
         this.dpr = nextDpr;
-        this.basketWidth = Math.min(112, Math.max(82, Math.round(nextW * 0.16)));
+        this.basketWidth = Math.min(nextW, 112, Math.max(82, Math.round(nextW * 0.16)));
 
         const pixelW = Math.round(nextW * nextDpr);
         const pixelH = Math.round(nextH * nextDpr);
@@ -296,19 +451,12 @@ export class Game2Catcher {
         const laneWidth = nextW / 3;
         for (let i = 0; i < this.fallingWords.length; i++) {
             const word = this.fallingWords[i];
-            word.x = Math.max(8, Math.min(nextW - word.width - 8, word.x));
-            if (word.baseX !== undefined) {
-                const lane = Math.min(2, Math.max(0, Math.floor(word.baseX / Math.max(1, laneWidth))));
-                const laneMin = Math.max(8, lane * laneWidth + 6);
-                const laneMax = Math.min(nextW - word.width - 8, (lane + 1) * laneWidth - word.width - 6);
-                word.laneMinX = laneMin;
-                word.laneMaxX = Math.max(laneMin, laneMax);
-                word.baseX = Math.max(laneMin, Math.min(word.laneMaxX, word.baseX));
-            }
+            const lane = word.lane ?? Math.min(2, Math.max(0, Math.floor((word.baseX ?? word.x) / Math.max(1, laneWidth))));
+            this.fitWordToLane(word, lane, nextW);
         }
     }
 
-    private setupNextQuestion(): void {
+    private setupNextQuestion(feedback = ''): void {
         if (this.questions.length === 0) return;
         if (this.currentQuestionIndex >= this.questions.length) {
             this.currentQuestionIndex = 0;
@@ -328,10 +476,10 @@ export class Game2Catcher {
             this.callbacks.onTargetChange?.(null);
         }
         this.fallingWords = [];
-        this.spawnWordsForCurrentQuestion();
+        this.spawnWordsForCurrentQuestion(feedback);
     }
 
-    private spawnWordsForCurrentQuestion(): void {
+    private spawnWordsForCurrentQuestion(feedback = ''): void {
         if (!this.currentQuestion || !this.canvas) return;
 
         const options = shuffleArray([
@@ -341,42 +489,34 @@ export class Game2Catcher {
 
         const lanes = shuffleArray([0, 1, 2]);
         const canvasWidth = this.logicalWidth;
-        const laneWidth = canvasWidth / 3;
-        const pillHeight = 48;
         const baseSpeed = 1.15 + this.level * 0.22;
 
         options.forEach((opt, idx) => {
             const lane = lanes[idx % lanes.length];
-            const measuredTextW = this.measureLabelWidth(opt.text, PILL_FONT);
-            const maxLaneWidth = Math.max(92, laneWidth - 16);
-            const wordWidth = Math.max(92, Math.min(canvasWidth - 20, Math.ceil(measuredTextW + 36)));
-            const fittedWidth = Math.min(wordWidth, Math.max(maxLaneWidth, Math.min(canvasWidth - 20, wordWidth)));
-            const laneCenter = (lane + 0.5) * laneWidth;
-            const rawMinX = lane * laneWidth + 8;
-            const rawMaxX = (lane + 1) * laneWidth - fittedWidth - 8;
-            const laneMinX = Math.max(8, Math.min(canvasWidth - fittedWidth - 8, rawMinX));
-            const laneMaxX = Math.max(laneMinX, Math.min(canvasWidth - fittedWidth - 8, rawMaxX));
-            const baseX = Math.max(laneMinX, Math.min(laneMaxX, laneCenter - fittedWidth / 2));
-            const swayAmp = Math.max(0, Math.min(12, (laneMaxX - laneMinX) / 2));
-            const startY = -(pillHeight + 12 + idx * 100);
-
-            this.fallingWords.push({
+            const word: FallingWord = {
                 text: opt.text,
+                lane,
                 isCorrect: opt.isCorrect,
-                x: baseX,
-                y: startY,
+                x: 0,
+                y: 0,
                 speed: baseSpeed + (idx % 2) * 0.12,
-                width: fittedWidth,
-                height: pillHeight,
-                baseX,
-                laneMinX,
-                laneMaxX,
-                swayAmp,
+                width: 92,
+                height: 48,
                 swayPhase: idx * 1.4
-            });
+            };
+            this.fitWordToLane(word, lane, canvasWidth);
+            word.x = word.baseX ?? 8;
+            word.y = -(word.height + 12 + idx * 100);
+            this.fallingWords.push(word);
         });
 
         this.lastSpawnTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.syncAccessibleOptions();
+        const laneSummary = [...this.fallingWords]
+            .sort((a, b) => (a.lane ?? 0) - (b.lane ?? 0))
+            .map((w, i) => `Làn ${(w.lane ?? i) + 1}: ${w.text}`)
+            .join(', ');
+        this.announce(`${feedback}Từ cần tìm nghĩa: ${this.currentQuestion.question}. ${laneSummary}.`);
     }
 
     private updateBasketFromPointer(e: PointerEvent): void {
@@ -405,7 +545,9 @@ export class Game2Catcher {
                 <strong id="catcherTargetWord" class="catcher-target-word"></strong>
             </div>
             <div class="catcher-canvas-wrap">
-                <canvas id="catcherCanvas"></canvas>
+                <canvas id="catcherCanvas" tabindex="0" aria-label="Khu vực chơi Mưa Từ Vựng"></canvas>
+                <div id="catcherLiveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+                <div id="catcherSrOptions" class="sr-only" role="group" aria-label="Các phương án từ vựng đang rơi"></div>
             </div>
             <div class="catcher-hint">Chạm vào làn, kéo giỏ hoặc nhấn phím ← → để hứng nghĩa đúng</div>
         `;
@@ -521,6 +663,7 @@ export class Game2Catcher {
                 text: `${pair.ethnic} = ${pair.viet}`,
                 remainingMs: 1200
             };
+            this.announce(`Chưa đúng! Đáp án đúng là ${pair.ethnic} bằng ${pair.viet}. Còn ${Math.max(0, this.lives)} lượt.`);
         }
 
         if (this.lives <= 0) {
@@ -563,28 +706,8 @@ export class Game2Catcher {
             const hitBasketY = (word.y + word.height >= basketY) && (word.y <= basketY + this.basketHeight);
 
             if (hitBasketX && hitBasketY) {
-                if (word.isCorrect) {
-                    this.combo++;
-                    this.callbacks.onComboChange?.(this.combo);
-                    this.score += 60 + this.level * 15;
-                    this.questionsAnswered++;
-                    this.callbacks.onScoreChange(this.score);
-                    this.callbacks.onProgressChange?.(this.questionsAnswered, this.questionsNeeded);
-
-                    if (this.questionsAnswered >= this.questionsNeeded) {
-                        soundEffects.levelUp();
-                        this.stopLoop();
-                        this.callbacks.onTargetChange?.(null);
-                        this.callbacks.onLevelComplete(this.level, this.score);
-                        return;
-                    }
-                    soundEffects.catch();
-                    this.setupNextQuestion();
-                } else {
-                    this.handleMistakeEvent();
-                    return;
-                }
-                break;
+                this.handleWordCaught(word);
+                return;
             }
 
             if (word.y > canvasHeight) {
@@ -770,7 +893,12 @@ export class Game2Catcher {
             ctx.font = PILL_FONT;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(word.text, word.x + word.width / 2, word.y + word.height / 2, word.width - 20);
+            const lines = word.lines && word.lines.length > 0 ? word.lines : [word.text];
+            const lineHeight = 18;
+            const startTextY = word.y + word.height / 2 - ((lines.length - 1) * lineHeight) / 2;
+            lines.forEach((line, lineIdx) => {
+                ctx.fillText(line, word.x + word.width / 2, startTextY + lineIdx * lineHeight, word.width - 16);
+            });
         });
 
         this.drawBasket(ctx, theme, w, h);

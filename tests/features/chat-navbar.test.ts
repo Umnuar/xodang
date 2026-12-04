@@ -93,4 +93,18 @@ describe('Chat & Navbar Regression Tests (UX-15, UX-18)', () => {
         showSection('quiz');
         expect(events).toEqual(['quiz']);
     });
+
+    it('PUB-13: skip-link focuses main content without changing SPA hash route', () => {
+        document.body.insertAdjacentHTML('afterbegin', '<a href="#mainContent" id="skipToMainLink" class="skip-link">Bỏ qua đến nội dung chính</a>');
+        initNavbar();
+
+        const skipLink = document.getElementById('skipToMainLink') as HTMLAnchorElement;
+        const mainEl = document.querySelector('main') as HTMLElement;
+        expect(mainEl.getAttribute('tabindex')).toBe('-1');
+
+        const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+        skipLink.dispatchEvent(clickEvent);
+        expect(clickEvent.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(mainEl);
+    });
 });

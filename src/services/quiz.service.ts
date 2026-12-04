@@ -23,43 +23,41 @@ export interface QuizSummary {
     details: QuizEvaluationItem[];
 }
 
-function parseCorrectAnswer(rawAnswer: string | undefined, optionCount: number): number {
-    if (optionCount <= 0) return 1;
+function parseRawCorrectSlot(rawAnswer: string | undefined): number | null {
     const normalized = (rawAnswer ?? '').trim().toUpperCase();
-    let parsed = 1;
     if (/^[A-D]$/.test(normalized)) {
-        parsed = normalized.charCodeAt(0) - 64;
-    } else {
-        const numeric = Number.parseInt(normalized, 10);
-        if (!Number.isNaN(numeric)) {
-            parsed = numeric;
-        }
+        return normalized.charCodeAt(0) - 65;
     }
-    if (parsed < 1 || parsed > optionCount) {
-        return 1;
+    if (/^[1-4]$/.test(normalized)) {
+        return Number.parseInt(normalized, 10) - 1;
     }
-    return parsed;
+    return null;
 }
 
 export function parseQuizRows(rows: string[][]): QuizQuestion[] {
     const questions: QuizQuestion[] = [];
     rows.forEach((row, index) => {
         const question = (row[1] ?? '').trim();
-        const options = [row[2], row[3], row[4], row[5]]
-            .map((opt) => (opt ?? '').trim())
-            .filter((opt) => opt.length > 0);
-        if (!question || options.length === 0) return;
+        const validEntries = [row[2], row[3], row[4], row[5]]
+            .map((opt, slot) => ({ slot, text: (opt ?? '').trim() }))
+            .filter((entry) => entry.text.length > 0);
+        if (!question || validEntries.length < 2) return;
+
+        const rawSlot = parseRawCorrectSlot(row[6]);
+        if (rawSlot === null) return;
+
+        const mappedIndex = validEntries.findIndex((entry) => entry.slot === rawSlot);
+        if (mappedIndex === -1) return;
 
         const rawId = (row[0] ?? '').trim();
         const id = rawId || String(index + 1);
-        const correctAnswer = parseCorrectAnswer(row[6], options.length);
         const topic = (row[7] ?? '').trim() || 'Khác';
 
         questions.push({
             id,
             question,
-            options,
-            correctAnswer,
+            options: validEntries.map((entry) => entry.text),
+            correctAnswer: mappedIndex + 1,
             topic
         });
     });

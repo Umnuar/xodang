@@ -454,8 +454,13 @@
     <script>
         (function () {
             try {
-                if (localStorage.getItem('darkMode') === 'false') {
-                    document.documentElement.classList.add('light-mode');
+                var storedTheme = localStorage.getItem('darkMode');
+                var prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                var useDark = storedTheme !== null ? storedTheme === 'true' : prefersDark;
+                document.documentElement.classList.toggle('dark-mode', useDark);
+                document.documentElement.classList.toggle('light-mode', !useDark);
+                if (document.body) {
+                    document.body.classList.toggle('dark-mode', useDark);
                 }
             } catch (_e) {
             }

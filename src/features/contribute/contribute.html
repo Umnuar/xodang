@@ -15,45 +15,53 @@
     </div>
 
     <div class="contribute-tabs" role="tablist" aria-label="Chế độ đóng góp">
-        <button type="button" class="contribute-tab active" data-tab="single" role="tab" aria-selected="true">Từ đơn</button>
-        <button type="button" class="contribute-tab" data-tab="batch" role="tab" aria-selected="false">Thu hàng loạt</button>
+        <button type="button" id="tabSingle" class="contribute-tab active" data-tab="single" role="tab" aria-selected="true" aria-controls="singleTab" tabindex="0">Từ đơn</button>
+        <button type="button" id="tabBatch" class="contribute-tab" data-tab="batch" role="tab" aria-selected="false" aria-controls="batchTab" tabindex="-1">Thu hàng loạt</button>
     </div>
 
-    <div id="singleTab" class="contribute-form" role="tabpanel" aria-label="Đóng góp từng từ đơn lẻ">
+    <div id="singleTab" class="contribute-form" role="tabpanel" aria-labelledby="tabSingle">
         <form id="singleContributeForm" novalidate>
             <div class="form-group">
                 <label for="vietnameseWord">Từ tiếng Việt <span class="required-mark">*</span></label>
-                <input type="text" id="vietnameseWord" class="form-input" maxlength="120" placeholder="Ví dụ: Con mèo" autocomplete="off">
+                <input type="text" id="vietnameseWord" class="form-input" maxlength="120" placeholder="Ví dụ: Con mèo" autocomplete="off" aria-required="true">
+                <div id="vietnameseWordError" class="field-error" role="alert" hidden></div>
             </div>
 
             <div class="form-group">
                 <label for="xodangWord">Nghĩa tiếng Xơ Đăng <span class="required-mark">*</span></label>
-                <input type="text" id="xodangWord" class="form-input" maxlength="120" placeholder="Ví dụ: Kon meo" autocomplete="off">
+                <input type="text" id="xodangWord" class="form-input" maxlength="120" placeholder="Ví dụ: Kon meo" autocomplete="off" aria-required="true">
+                <div id="xodangWordError" class="field-error" role="alert" hidden></div>
             </div>
 
             <div class="contribute-diacritics-bar" role="toolbar" aria-label="Bàn phím ký tự đặc biệt Xơ Đăng">
                 <span class="contribute-diacritics-label">Ký tự Xơ Đăng:</span>
                 <div class="contribute-diacritics-buttons">
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ŏ" aria-label="Chèn chữ Ŏ">Ŏ</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ŭ" aria-label="Chèn chữ Ŭ">Ŭ</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ĕ" aria-label="Chèn chữ Ĕ">Ĕ</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ă" aria-label="Chèn chữ Ă">Ă</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Â" aria-label="Chèn chữ Â">Â</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Õ" aria-label="Chèn chữ Õ">Õ</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ě" aria-label="Chèn chữ Ě">Ě</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ĭ" aria-label="Chèn chữ Ĭ">Ĭ</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ơ̆" aria-label="Chèn chữ Ơ̆">Ơ̆</button>
-                    <button type="button" class="contribute-diacritic-btn" data-char="Ư̆" aria-label="Chèn chữ Ư̆">Ư̆</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ŏ" aria-label="Chèn chữ ŏ">ŏ</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ŭ" aria-label="Chèn chữ ŭ">ŭ</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ĕ" aria-label="Chèn chữ ĕ">ĕ</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ă" aria-label="Chèn chữ ă">ă</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="â" aria-label="Chèn chữ â">â</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="õ" aria-label="Chèn chữ õ">õ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="ẽ" aria-label="Chèn chữ ẽ">ẽ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="ĩ" aria-label="Chèn chữ ĩ">ĩ</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ě" aria-label="Chèn chữ ě">ě</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ĭ" aria-label="Chèn chữ ĭ">ĭ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="ê̆" aria-label="Chèn chữ ê̆">ê̆</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ơ̆" aria-label="Chèn chữ ơ̆">ơ̆</button>
                     <button type="button" class="contribute-diacritic-btn" data-char="ư̆" aria-label="Chèn chữ ư̆">ư̆</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ŏ" aria-label="Chèn chữ Ŏ">Ŏ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ŭ" aria-label="Chèn chữ Ŭ">Ŭ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ĕ" aria-label="Chèn chữ Ĕ">Ĕ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ă" aria-label="Chèn chữ Ă">Ă</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Â" aria-label="Chèn chữ Â">Â</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Õ" aria-label="Chèn chữ Õ">Õ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ẽ" aria-label="Chèn chữ Ẽ">Ẽ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ĩ" aria-label="Chèn chữ Ĩ">Ĩ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ě" aria-label="Chèn chữ Ě">Ě</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ĭ" aria-label="Chèn chữ Ĭ">Ĭ</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ê̆" aria-label="Chèn chữ Ê̆">Ê̆</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ơ̆" aria-label="Chèn chữ Ơ̆">Ơ̆</button>
+                    <button type="button" class="contribute-diacritic-btn" data-char="Ư̆" aria-label="Chèn chữ Ư̆">Ư̆</button>
                 </div>
             </div>
 
@@ -100,6 +108,14 @@
                 </div>
 
                 <div class="audio-status" id="audioStatus" role="status" aria-live="polite"></div>
+                <div id="singleAudioError" class="field-error" role="alert" hidden></div>
+            </div>
+
+            <div id="singleUploadProgress" class="contribute-upload-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="singleUploadProgressText" hidden>
+                <span id="singleUploadProgressText" class="contribute-upload-progress-text" role="status" aria-live="polite">Đang gửi từ vựng...</span>
+                <div class="contribute-upload-progress-track">
+                    <div id="singleUploadProgressFill" class="contribute-upload-progress-fill"></div>
+                </div>
             </div>
 
             <button id="submitSingleBtn" class="submit-contribute-btn" type="submit">
@@ -111,7 +127,7 @@
         </form>
     </div>
 
-    <div id="batchTab" class="contribute-form" role="tabpanel" aria-label="Thu âm nhiều từ vựng liên tục" style="display: none;">
+    <div id="batchTab" class="contribute-form" role="tabpanel" aria-labelledby="tabBatch" style="display: none;">
         <div class="form-group">
             <label>Thu âm hàng loạt danh sách</label>
             <div class="audio-controls">
@@ -137,7 +153,34 @@
 
             <div class="audio-status" id="batchStatus" role="status" aria-live="polite">Chưa có file nào trong hàng đợi</div>
 
+            <div id="batchDiacriticsBar" class="contribute-diacritics-bar" role="toolbar" aria-label="Bàn phím ký tự đặc biệt Xơ Đăng cho hàng đợi" hidden>
+                <span class="contribute-diacritics-label">Ký tự Xơ Đăng (chèn vào ô đang chọn):</span>
+                <div class="contribute-diacritics-buttons">
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ŏ" aria-label="Chèn chữ ŏ">ŏ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ŭ" aria-label="Chèn chữ ŭ">ŭ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ĕ" aria-label="Chèn chữ ĕ">ĕ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ă" aria-label="Chèn chữ ă">ă</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="â" aria-label="Chèn chữ â">â</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="õ" aria-label="Chèn chữ õ">õ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ẽ" aria-label="Chèn chữ ẽ">ẽ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ĩ" aria-label="Chèn chữ ĩ">ĩ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ě" aria-label="Chèn chữ ě">ě</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ĭ" aria-label="Chèn chữ ĭ">ĭ</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ê̆" aria-label="Chèn chữ ê̆">ê̆</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ơ̆" aria-label="Chèn chữ ơ̆">ơ̆</button>
+                    <button type="button" class="contribute-diacritic-btn batch-diacritic-btn" data-char="ư̆" aria-label="Chèn chữ ư̆">ư̆</button>
+                </div>
+            </div>
+
             <div class="queue-list" id="batchQueueList" style="display: none;"></div>
+            <div id="batchQueueError" class="field-error" role="alert" hidden></div>
+
+            <div id="batchUploadProgress" class="contribute-upload-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="batchUploadProgressText" hidden>
+                <span id="batchUploadProgressText" class="contribute-upload-progress-text" role="status" aria-live="polite">Đang gửi...</span>
+                <div class="contribute-upload-progress-track">
+                    <div id="batchUploadProgressFill" class="contribute-upload-progress-fill"></div>
+                </div>
+            </div>
         </div>
 
         <button id="submitBatchBtn" class="submit-contribute-btn" type="button">

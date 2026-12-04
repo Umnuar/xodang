@@ -1,8 +1,15 @@
 (function () {
     try {
-        var isDark = localStorage.getItem('darkMode') === 'true';
+        var stored = localStorage.getItem('darkMode');
+        var isDark = stored !== null
+            ? stored === 'true'
+            : Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
         if (isDark) {
             document.documentElement.classList.add('dark-mode');
+            document.documentElement.classList.remove('light-mode');
+        } else {
+            document.documentElement.classList.remove('dark-mode');
+            document.documentElement.classList.add('light-mode');
         }
         var themeMeta = document.querySelector('meta[name="theme-color"]');
         if (themeMeta) {

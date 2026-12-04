@@ -180,20 +180,96 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
     }
 }
 
+function humanizeSupabaseError(rawMessage: string, status: number, fallback: string): string {
+    const normalized = (rawMessage || '').trim();
+    const lower = normalized.toLowerCase();
+
+    if (
+        status === 409 ||
+        lower.includes('23505') ||
+        lower.includes('duplicate key') ||
+        lower.includes('already exists')
+    ) {
+        return 'Mã hoặc dữ liệu này đã tồn tại trên hệ thống. Vui lòng kiểm tra lại hoặc dùng mã khác.';
+    }
+    if (
+        lower.includes('invalid login credentials') ||
+        lower.includes('invalid_grant')
+    ) {
+        return 'Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra và thử lại.';
+    }
+    if (
+        status === 401 ||
+        lower.includes('jwt expired') ||
+        lower.includes('invalid jwt')
+    ) {
+        return 'Phiên đăng nhập quản trị đã hết hạn. Vui lòng đăng nhập lại.';
+    }
+    if (
+        status === 403 ||
+        lower.includes('permission denied') ||
+        lower.includes('row-level security') ||
+        lower.includes('unauthorized admin access')
+    ) {
+        return 'Tài khoản hiện tại không có quyền thực hiện thao tác này. Vui lòng đăng nhập bằng tài khoản quản trị.';
+    }
+    if (lower.includes('contribution not found')) {
+        return 'Không tìm thấy bản đóng góp này. Có thể mục đã được xử lý hoặc xóa trước đó.';
+    }
+    if (
+        lower.includes('failed to fetch') ||
+        lower.includes('networkerror') ||
+        lower.includes('aborterror')
+    ) {
+        return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.';
+    }
+    if (status >= 500) {
+        return 'Máy chủ đang tạm bận. Vui lòng thử lại sau ít phút.';
+    }
+    if (
+        !normalized ||
+        /\b(postgrest|postgres|supabase|jwt|rls|pgrst\d+|admin_users|sqlstate|column\s+"|relation\s+")/i.test(normalized)
+    ) {
+        return fallback;
+    }
+    return normalized;
+}
+
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
     try {
         const text = await response.text();
-        if (!text) return fallback;
+        if (!text) return humanizeSupabaseError('', response.status, fallback);
         const parsed = JSON.parse(text) as {
             msg?: string;
             error_description?: string;
             message?: string;
             error?: string;
+            code?: string;
+            details?: string;
         };
-        return parsed.error_description || parsed.message || parsed.msg || parsed.error || fallback;
+        const raw = [parsed.code, parsed.error_description, parsed.message, parsed.msg, parsed.error, parsed.details]
+            .filter(Boolean)
+            .join(' ');
+        return humanizeSupabaseError(raw, response.status, fallback);
     } catch {
-        return fallback;
+        return humanizeSupabaseError('', response.status, fallback);
     }
+}
+
+function parseContentRangeTotal(contentRange: string | null): number | null {
+    if (!contentRange) return null;
+    const match = /\/(\d+)$/.exec(contentRange.trim());
+    if (!match) return null;
+    const num = Number.parseInt(match[1], 10);
+    return Number.isFinite(num) ? num : null;
+}
+
+function sanitizePostgrestPattern(raw: string): string {
+    return raw
+        .normalize('NFC')
+        .replace(/[(),*%\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 export async function refreshAdminSessionIfNeeded(): Promise<SupabaseAdminSession | null> {
@@ -260,27 +336,33 @@ async function getAdminBearerToken(): Promise<string> {
 
 export async function signInAdmin(email: string, password: string): Promise<SupabaseAdminSession> {
     if (!isSupabaseConfigured()) {
-        throw new Error('Chưa cấu hình kết nối Supabase cho ứng dụng.');
+        throw new Error('Chưa cấu hình kết nối máy chủ trực tuyến cho ứng dụng.');
     }
     const cleanEmail = email.trim().toLowerCase();
     const { url, anonKey } = getBaseConfig();
 
-    const authRes = await fetchWithTimeout(
-        `${url}/auth/v1/token?grant_type=password`,
-        {
-            method: 'POST',
-            headers: {
-                apikey: anonKey,
-                'Content-Type': 'application/json'
+    let authRes: Response;
+    try {
+        authRes = await fetchWithTimeout(
+            `${url}/auth/v1/token?grant_type=password`,
+            {
+                method: 'POST',
+                headers: {
+                    apikey: anonKey,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ email: cleanEmail, password })
             },
-            body: JSON.stringify({ email: cleanEmail, password })
-        },
-        APP_CONFIG.REQUEST_TIMEOUT_MS
-    );
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+    } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : '';
+        throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kết nối máy chủ đăng nhập. Vui lòng thử lại.'));
+    }
 
     if (!authRes.ok) {
-        const msg = await parseErrorMessage(authRes, 'Email hoặc mật khẩu không chính xác.');
-        throw new Error(msg.includes('Invalid login credentials') ? 'Email hoặc mật khẩu không chính xác.' : msg);
+        const msg = await parseErrorMessage(authRes, 'Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra và thử lại.');
+        throw new Error(msg);
     }
 
     const authPayload = (await authRes.json()) as {
@@ -292,7 +374,7 @@ export async function signInAdmin(email: string, password: string): Promise<Supa
     const token = authPayload.access_token || '';
     const resolvedEmail = (authPayload.user?.email || cleanEmail).toLowerCase();
     if (!token) {
-        throw new Error('Không nhận được phiên đăng nhập hợp lệ.');
+        throw new Error('Không nhận được phiên đăng nhập hợp lệ. Vui lòng thử lại.');
     }
 
     const adminCheckRes = await fetchWithTimeout(
@@ -308,12 +390,12 @@ export async function signInAdmin(email: string, password: string): Promise<Supa
     );
 
     if (!adminCheckRes.ok) {
-        throw new Error('Không thể xác minh quyền quản trị viên.');
+        throw new Error('Không thể xác minh quyền quản trị viên. Vui lòng thử lại sau.');
     }
 
     const adminRows = (await adminCheckRes.json()) as Array<{ email: string }>;
     if (!Array.isArray(adminRows) || adminRows.length === 0) {
-        throw new Error('Tài khoản này chưa được cấp quyền quản trị (admin_users).');
+        throw new Error('Tài khoản này chưa được cấp quyền quản trị. Vui lòng liên hệ người phụ trách hệ thống.');
     }
 
     const session: SupabaseAdminSession = {
@@ -351,7 +433,7 @@ export async function signOutAdmin(): Promise<void> {
 async function restRequest<T>(
     pathAndQuery: string,
     options: {
-        method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+        method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'HEAD';
         body?: unknown;
         requireAdmin?: boolean;
         headers?: Record<string, string>;
@@ -360,7 +442,7 @@ async function restRequest<T>(
 ): Promise<T> {
     const { url, anonKey } = getBaseConfig();
     if (!url || !anonKey) {
-        throw new Error('Chưa cấu hình kết nối Supabase.');
+        throw new Error('Chưa cấu hình kết nối máy chủ dữ liệu trực tuyến.');
     }
     const token = options.requireAdmin ? await getAdminBearerToken() : anonKey;
     const headers: Record<string, string> = {
@@ -372,21 +454,27 @@ async function restRequest<T>(
         headers['Content-Type'] = 'application/json';
     }
 
-    const res = await fetchWithTimeout(
-        `${url}/rest/v1/${pathAndQuery}`,
-        {
-            method: options.method || 'GET',
-            headers,
-            body: options.body !== undefined ? JSON.stringify(options.body) : undefined
-        },
-        options.timeoutMs || APP_CONFIG.REQUEST_TIMEOUT_MS
-    );
+    let res: Response;
+    try {
+        res = await fetchWithTimeout(
+            `${url}/rest/v1/${pathAndQuery}`,
+            {
+                method: options.method || 'GET',
+                headers,
+                body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+            },
+            options.timeoutMs || APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+    } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : '';
+        throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kết nối tới máy chủ dữ liệu. Vui lòng thử lại sau.'));
+    }
 
     if (!res.ok) {
         if (res.status === 401 && options.requireAdmin) {
             saveAdminSession(null);
         }
-        const msg = await parseErrorMessage(res, `Lỗi kết nối cơ sở dữ liệu (${res.status})`);
+        const msg = await parseErrorMessage(res, 'Không thể đồng bộ dữ liệu với máy chủ. Vui lòng thử lại sau.');
         throw new Error(msg);
     }
 
@@ -417,7 +505,7 @@ export async function uploadContributionAudio(
 ): Promise<{ path: string; publicUrl: string }> {
     const { url, anonKey } = getBaseConfig();
     if (!url || !anonKey) {
-        throw new Error('Chưa cấu hình Supabase Storage.');
+        throw new Error('Chưa cấu hình kho lưu trữ âm thanh trực tuyến.');
     }
     const objectPath = cleanAudioObjectName(filename);
     const token = useAdminToken ? await getAdminBearerToken() : anonKey;
@@ -543,6 +631,159 @@ export async function fetchSupabaseChatFaqs(): Promise<SupabaseChatFaqRow[]> {
     return Array.isArray(rows) ? rows : [];
 }
 
+export interface SupabaseDictionaryPageParams {
+    page: number;
+    pageSize: number;
+    search?: string;
+    kind?: EntryKindOption | 'ALL';
+    status?: string;
+    audioOnly?: boolean;
+    showHidden?: boolean;
+}
+
+export interface SupabaseDictionaryPageResult {
+    rows: SupabaseDictionaryRow[];
+    total: number;
+}
+
+export async function fetchSupabaseDictionaryPage(
+    params: SupabaseDictionaryPageParams
+): Promise<SupabaseDictionaryPageResult> {
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) {
+        throw new Error('Chưa cấu hình kết nối máy chủ dữ liệu trực tuyến.');
+    }
+
+    const safePageSize = Math.max(1, Math.floor(params.pageSize || 40));
+    const safePage = Math.max(1, Math.floor(params.page || 1));
+    const start = (safePage - 1) * safePageSize;
+    const end = start + safePageSize - 1;
+
+    const queryParts: string[] = [
+        'select=*',
+        'order=source_index.asc.nullsfirst,id.desc'
+    ];
+    if (!params.showHidden) {
+        queryParts.push('is_hidden=eq.false');
+    }
+    if (params.audioOnly) {
+        queryParts.push('audio_url=neq.');
+    }
+    if (params.kind && params.kind !== 'ALL') {
+        queryParts.push(`entry_kind=eq.${encodeURIComponent(params.kind)}`);
+    }
+    if (params.status && params.status !== 'ALL') {
+        queryParts.push(`status=eq.${encodeURIComponent(params.status)}`);
+    }
+    const cleanSearch = sanitizePostgrestPattern(params.search || '');
+    if (cleanSearch) {
+        const pattern = encodeURIComponent(`*${cleanSearch}*`);
+        queryParts.push(
+            `or=(viet.ilike.${pattern},ethnic.ilike.${pattern},pronunciation.ilike.${pattern},dak_to_variant.ilike.${pattern},vov4_variant.ilike.${pattern},topic.ilike.${pattern},example_viet.ilike.${pattern},example_ethnic.ilike.${pattern})`
+        );
+    }
+
+    const token = isAdminAuthenticated()
+        ? await getAdminBearerToken().catch(() => anonKey)
+        : anonKey;
+
+    let res: Response;
+    try {
+        res = await fetchWithTimeout(
+            `${url}/rest/v1/dictionary_entries?${queryParts.join('&')}`,
+            {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`,
+                    Range: `${start}-${end}`,
+                    Prefer: 'count=exact'
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+    } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : '';
+        throw new Error(humanizeSupabaseError(raw, 0, 'Không thể tải danh sách từ điển từ máy chủ.'));
+    }
+
+    const headerTotal = parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
+    if (res.status === 416) {
+        return {
+            rows: [],
+            total: headerTotal ?? 0
+        };
+    }
+
+    if (!res.ok) {
+        const msg = await parseErrorMessage(res, 'Không thể tải danh sách từ điển từ máy chủ.');
+        throw new Error(msg);
+    }
+
+    const text = await res.text();
+    const parsed = text ? (JSON.parse(text) as SupabaseDictionaryRow[]) : [];
+    const rows = Array.isArray(parsed) ? parsed : [];
+    return {
+        rows,
+        total: headerTotal ?? rows.length
+    };
+}
+
+export async function findSupabaseDictionaryDuplicate(
+    viet: string,
+    ethnic: string
+): Promise<SupabaseDictionaryRow | null> {
+    const cleanViet = viet.normalize('NFC').trim();
+    const cleanEthnic = ethnic.normalize('NFC').trim();
+    if (!cleanViet || !cleanEthnic) return null;
+    const rows = await restRequest<SupabaseDictionaryRow[]>(
+        `dictionary_entries?select=id,source_index,viet,ethnic,entry_kind,pronunciation,audio_url,example_viet,example_ethnic,topic,dak_to_variant,vov4_variant,status,is_hidden&viet=ilike.${encodeURIComponent(cleanViet)}&ethnic=ilike.${encodeURIComponent(cleanEthnic)}&limit=1`,
+        { requireAdmin: true }
+    );
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+export async function countSupabasePendingContributions(): Promise<number> {
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) {
+        throw new Error('Chưa cấu hình kết nối máy chủ dữ liệu trực tuyến.');
+    }
+    const token = await getAdminBearerToken();
+
+    let res: Response;
+    try {
+        res = await fetchWithTimeout(
+            `${url}/rest/v1/contributions?select=id&status=eq.pending`,
+            {
+                method: 'HEAD',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`,
+                    Range: '0-0',
+                    Prefer: 'count=exact'
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+    } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : '';
+        throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kiểm tra số lượng đóng góp chờ duyệt.'));
+    }
+
+    const headerTotal = parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
+    if (res.status === 416) {
+        return headerTotal ?? 0;
+    }
+    if (!res.ok) {
+        if (res.status === 401) {
+            saveAdminSession(null);
+        }
+        const msg = await parseErrorMessage(res, 'Không thể kiểm tra số lượng đóng góp chờ duyệt.');
+        throw new Error(msg);
+    }
+    return headerTotal ?? 0;
+}
+
 export async function listSupabaseContributions(
     status: ContributionStatusOption | 'all' = 'pending'
 ): Promise<SupabaseContributionRow[]> {
@@ -666,6 +907,41 @@ export async function deleteSupabaseDictionaryEntry(id: number): Promise<void> {
     );
 }
 
+export async function createSupabaseQuizItem(item: SupabaseQuizRow): Promise<SupabaseQuizRow> {
+    const rows = await restRequest<SupabaseQuizRow[]>(
+        'quiz_items?select=*',
+        {
+            method: 'POST',
+            requireAdmin: true,
+            headers: { Prefer: 'return=representation' },
+            body: {
+                ...item,
+                updated_at: new Date().toISOString()
+            }
+        }
+    );
+    return rows[0];
+}
+
+export async function updateSupabaseQuizItem(
+    id: string,
+    patch: Omit<SupabaseQuizRow, 'id' | 'updated_at'>
+): Promise<SupabaseQuizRow> {
+    const rows = await restRequest<SupabaseQuizRow[]>(
+        `quiz_items?id=eq.${encodeURIComponent(id)}&select=*`,
+        {
+            method: 'PATCH',
+            requireAdmin: true,
+            headers: { Prefer: 'return=representation' },
+            body: {
+                ...patch,
+                updated_at: new Date().toISOString()
+            }
+        }
+    );
+    return rows[0];
+}
+
 export async function upsertSupabaseQuizItem(item: SupabaseQuizRow): Promise<SupabaseQuizRow> {
     const rows = await restRequest<SupabaseQuizRow[]>(
         'quiz_items?on_conflict=id&select=*',
@@ -690,6 +966,41 @@ export async function deleteSupabaseQuizItem(id: string): Promise<void> {
             requireAdmin: true
         }
     );
+}
+
+export async function createSupabaseGameItem(item: SupabaseGameRow): Promise<SupabaseGameRow> {
+    const rows = await restRequest<SupabaseGameRow[]>(
+        'game_items?select=*',
+        {
+            method: 'POST',
+            requireAdmin: true,
+            headers: { Prefer: 'return=representation' },
+            body: {
+                ...item,
+                updated_at: new Date().toISOString()
+            }
+        }
+    );
+    return rows[0];
+}
+
+export async function updateSupabaseGameItem(
+    id: string,
+    patch: Omit<SupabaseGameRow, 'id' | 'updated_at'>
+): Promise<SupabaseGameRow> {
+    const rows = await restRequest<SupabaseGameRow[]>(
+        `game_items?id=eq.${encodeURIComponent(id)}&select=*`,
+        {
+            method: 'PATCH',
+            requireAdmin: true,
+            headers: { Prefer: 'return=representation' },
+            body: {
+                ...patch,
+                updated_at: new Date().toISOString()
+            }
+        }
+    );
+    return rows[0];
 }
 
 export async function upsertSupabaseGameItem(item: SupabaseGameRow): Promise<SupabaseGameRow> {

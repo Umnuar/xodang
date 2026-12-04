@@ -1,6 +1,7 @@
 import {
     createSupabaseDictionaryEntry,
     fetchSupabaseKwicDecisions,
+    findSupabaseDictionaryDuplicate,
     isAdminAuthenticated,
     isSupabaseConfigured,
     upsertSupabaseKwicDecision
@@ -28,14 +29,16 @@ import {
     safeExternalLink
 } from '../dashboard-dom';
 import {
+    TARGET_VOV4_COVERAGE,
+    computeVov4Coverage,
     createDiacriticKeypad,
     humanizeTrace,
+    isKwicJudgmentReviewed,
+    nextFieldId,
     renderOrthoBanner
 } from '../dashboard-shared';
 
 const PAGE_SIZE = 30;
-const BASE_VOV4_COVERAGE = 78.0;
-const TARGET_VOV4_COVERAGE = 93.5;
 
 interface KwicShortcutHandle {
     save: () => void;
@@ -45,11 +48,7 @@ interface KwicShortcutHandle {
 const activeKeyListeners = new WeakMap<HTMLElement, (e: KeyboardEvent) => void>();
 
 function isKwicReviewed(row: KwicRow, ctx: DashboardContext): boolean {
-    const saved = ctx.persisted.kwicJudgments[row.stt];
-    if (saved) {
-        return saved.vi.trim().length > 0 || saved.status === 'BO_QUA_TU_LOI';
-    }
-    return row.teacherInit.trim().length > 0;
+    return isKwicJudgmentReviewed(ctx.persisted.kwicJudgments[row.stt], row.teacherInit);
 }
 
 function getPriorityPillClass(priority: string): string {
@@ -82,16 +81,27 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
     container.replaceChildren(createLoadingBox('Đang tải danh sách từ mới trên báo VOV4...'));
 
     let rows: KwicRow[];
+    let remoteSyncError = '';
     try {
         rows = await loadKwicData();
         if (isSupabaseConfigured() && isAdminAuthenticated()) {
-            const remoteDecisions = await fetchSupabaseKwicDecisions().catch(() => []);
-            for (const dec of remoteDecisions) {
-                ctx.persisted.kwicJudgments[dec.stt] = {
-                    vi: dec.viet_meaning || '',
-                    status: dec.decision || 'GIU_NGUYEN_CHUA_CHOT',
-                    note: dec.note || ''
-                };
+            try {
+                const remoteDecisions = await fetchSupabaseKwicDecisions();
+                for (const dec of remoteDecisions) {
+                    ctx.persisted.kwicJudgments[dec.stt] = {
+                        vi: dec.viet_meaning || '',
+                        status: dec.decision || 'GIU_NGUYEN_CHUA_CHOT',
+                        note: dec.note || '',
+                        word: dec.word || '',
+                        priority: dec.priority || ''
+                    };
+                }
+                ctx.setCloudSyncStatus('synced');
+            } catch (err: unknown) {
+                remoteSyncError = err instanceof Error
+                    ? err.message
+                    : 'Không thể đồng bộ tiến độ duyệt từ mới từ máy chủ.';
+                ctx.setCloudSyncStatus('fallback', remoteSyncError);
             }
         }
     } catch {
@@ -114,6 +124,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
     const searchInput = el('input', {
         className: 'dash-input',
         type: 'search',
+        'aria-label': 'Tìm từ mới báo VOV4',
         placeholder: 'Tìm từ Xơ Đăng, gợi ý nghĩa hoặc câu ví dụ...'
     });
     searchInput.value = ctx.state.kwicSearch;
@@ -155,10 +166,30 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
         statusSelect.appendChild(opt);
     }
 
+    const fallbackBannerHost = el('div');
+    if (remoteSyncError) {
+        fallbackBannerHost.appendChild(
+            el('div', { className: 'dash-warn-banner dash-fallback-banner' }, [
+                iconNode('alert-triangle', 16),
+                el('span', {
+                    textContent: `Đang hiển thị tiến độ lưu trên máy (${remoteSyncError})`
+                }),
+                el('button', {
+                    type: 'button',
+                    className: 'dash-btn dash-btn-sm',
+                    onClick: () => {
+                        void renderKwicSection(container, ctx);
+                    }
+                }, [iconNode('refresh-cw', 13), el('span', { textContent: 'Thử tải lại' })])
+            ])
+        );
+    }
+
     const coverageBannerHost = el('div');
     const splitHost = el('div');
     let currentShortcut: KwicShortcutHandle | null = null;
     let focusNextMeaning = false;
+    let isSaving = false;
 
     const getFiltered = (): KwicRow[] => {
         const q = normalizeOrthography(ctx.state.kwicSearch.trim().toLowerCase());
@@ -175,7 +206,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             if (!q) return true;
             const saved = ctx.persisted.kwicJudgments[row.stt];
             const haystack = normalizeOrthography(
-                `${row.word} ${row.autoVi} ${saved?.vi || ''} ${row.c1} ${row.c2} ${row.c3}`.toLowerCase()
+                `${row.word} ${saved?.word || ''} ${row.autoVi} ${saved?.vi || ''} ${row.c1} ${row.c2} ${row.c3}`.toLowerCase()
             );
             return haystack.includes(q);
         });
@@ -183,9 +214,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
 
     const renderCoverageBanner = (): void => {
         const p1Done = p1Rows.filter((r) => isKwicReviewed(r, ctx)).length;
-        const ratio = p1Total > 0 ? p1Done / p1Total : 0;
-        const liveCoverage = (BASE_VOV4_COVERAGE + ratio * (TARGET_VOV4_COVERAGE - BASE_VOV4_COVERAGE)).toFixed(1).replace('.', ',');
-        const fillPct = Math.round((BASE_VOV4_COVERAGE + ratio * (TARGET_VOV4_COVERAGE - BASE_VOV4_COVERAGE)) * 10) / 10;
+        const coverage = computeVov4Coverage(p1Done, p1Total);
 
         coverageBannerHost.replaceChildren(
             el('div', { className: 'dash-coverage-bar' }, [
@@ -193,15 +222,15 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
                     iconNode('sparkles', 15),
                     el('span', {
                         className: 'dash-td-strong',
-                        textContent: `Độ phủ từ vựng báo VOV4: ${liveCoverage}%`
+                        textContent: `Độ phủ từ vựng báo VOV4: ${coverage.formatted}%`
                     }),
                     el('span', {
                         className: 'dash-cell-meta',
-                        textContent: `(${formatNumber(p1Done)}/${formatNumber(p1Total)} từ trọng tâm · mục tiêu ${String(TARGET_VOV4_COVERAGE).replace('.', ',')}%)`
+                        textContent: `(${formatNumber(coverage.p1Done)}/${formatNumber(coverage.p1Total)} từ trọng tâm · mục tiêu ${String(TARGET_VOV4_COVERAGE).replace('.', ',')}%)`
                     })
                 ]),
                 el('div', { className: 'dash-progress-track dash-coverage-track' }, [
-                    el('div', { className: 'dash-progress-fill', style: { width: `${Math.min(100, fillPct)}%` } })
+                    el('div', { className: 'dash-progress-fill', style: { width: `${coverage.fillPct}%` } })
                 ])
             ])
         );
@@ -243,7 +272,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
                 },
                 [
                     el('div', { className: 'dash-kwic-word-line' }, [
-                        el('span', { className: 'dash-kwic-word', textContent: item.word }),
+                        el('span', { className: 'dash-kwic-word', textContent: saved?.word || item.word }),
                         el('span', {
                             className: getPriorityPillClass(item.priority),
                             textContent: `${formatNumber(item.freq)} lượt`
@@ -290,6 +319,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
         ]);
 
         const savedRecord = ctx.persisted.kwicJudgments[selected.stt];
+        const initialWord = savedRecord?.word || selected.word || '';
         const initialVi = savedRecord?.vi ?? selected.teacherInit ?? selected.autoVi ?? '';
         const initialDecision = savedRecord?.status || 'CHOT_THEM_TU_DIEN';
         const initialNote = savedRecord?.note ?? humanizeTrace(selected.autoNote);
@@ -361,14 +391,28 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             deskChildren.push(el('div', { className: 'dash-panel' }, clueBlocks));
         }
 
+        const wordFieldId = nextFieldId('kwicWord');
+        const meaningFieldId = nextFieldId('kwicMeaning');
+        const decisionFieldId = nextFieldId('kwicDecision');
+        const noteFieldId = nextFieldId('kwicNote');
+
+        const wordInput = el('input', {
+            id: wordFieldId,
+            className: 'dash-input dash-input-full',
+            type: 'text',
+            placeholder: 'Chữ tiếng Xơ Đăng chuẩn...'
+        });
+        wordInput.value = initialWord;
+
         const meaningInput = el('input', {
+            id: meaningFieldId,
             className: 'dash-input dash-input-full',
             type: 'text',
             placeholder: 'Nhập nghĩa tiếng Việt ngắn gọn...'
         });
         meaningInput.value = initialVi;
 
-        const decisionSelect = el('select', { className: 'dash-select dash-input-full' });
+        const decisionSelect = el('select', { id: decisionFieldId, className: 'dash-select dash-input-full' });
         for (const [dKey, dLabel] of Object.entries(KWIC_DECISION_LABELS)) {
             const opt = el('option', { textContent: dLabel });
             opt.value = dKey;
@@ -377,6 +421,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
         }
 
         const noteInput = el('input', {
+            id: noteFieldId,
             className: 'dash-input dash-input-full',
             type: 'text',
             placeholder: 'Ghi chú ngữ cảnh (không bắt buộc)...'
@@ -385,10 +430,10 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
 
         const orthoBannerHost = el('div');
         const refreshOrtho = (): void => {
-            renderOrthoBanner(orthoBannerHost, meaningInput.value);
+            renderOrthoBanner(orthoBannerHost, wordInput.value);
         };
         refreshOrtho();
-        meaningInput.addEventListener('input', refreshOrtho);
+        wordInput.addEventListener('input', refreshOrtho);
 
         const selectedIndex = filtered.findIndex((r) => r.stt === selected.stt);
 
@@ -401,7 +446,15 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             renderWorkspace();
         };
 
+        const saveBtn = el('button', { className: 'dash-btn dash-btn-primary', type: 'button' }, [
+            iconNode('save', 15),
+            el('span', { textContent: 'Lưu & sang từ tiếp theo (Ctrl+Enter)' })
+        ]);
+
         const saveAndNext = async (): Promise<void> => {
+            if (isSaving) return;
+
+            const xdText = normalizeOrthography(wordInput.value).trim() || normalizeOrthography(selected.word).trim();
             const viText = normalizeOrthography(meaningInput.value).trim();
             const statusVal = decisionSelect.value;
             const noteText = normalizeOrthography(noteInput.value).trim();
@@ -412,83 +465,111 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
                 return;
             }
 
-            const decisionLabel = KWIC_DECISION_LABELS[statusVal] || statusVal;
-            const newSummary = viText ? `${viText} (${decisionLabel})` : decisionLabel;
-            const oldSummary = selected.teacherInit || '(chưa đặt nghĩa)';
-
-            if (!ctx.stageEdit(
-                'Tu_Don_VOV4_KWIC_Cho_Duyet',
-                selected.word,
-                'Nghia_Viet_Chot',
-                oldSummary,
-                newSummary,
-                noteText
-            )) {
+            if (!ctx.state.unlocked) {
+                ctx.openAuthModal();
+                ctx.notify(
+                    isSupabaseConfigured()
+                        ? 'Vui lòng đăng nhập tài khoản quản trị trước khi lưu.'
+                        : 'Vui lòng mở khóa chế độ chỉnh sửa trước khi lưu.',
+                    'warning'
+                );
                 return;
             }
 
-            if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                try {
+            isSaving = true;
+            saveBtn.disabled = true;
+            try {
+                if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                    let addedToDictionary = false;
+                    if (statusVal === 'CHOT_THEM_TU_DIEN' && viText) {
+                        const duplicate = await findSupabaseDictionaryDuplicate(viText, xdText);
+                        if (!duplicate) {
+                            await createSupabaseDictionaryEntry({
+                                source_index: null,
+                                viet: viText,
+                                ethnic: xdText,
+                                entry_kind: xdText.includes(' ') ? 'phrase' : 'word',
+                                pronunciation: '',
+                                audio_url: '',
+                                example_viet: '',
+                                example_ethnic: selected.c1 || '',
+                                topic: 'Báo VOV4',
+                                dak_to_variant: '',
+                                vov4_variant: selected.word,
+                                status: 'DA_GIONG_BAO_SONG_NGU_VOV4',
+                                is_hidden: false
+                            });
+                            addedToDictionary = true;
+                        } else {
+                            ctx.notify(`Mục "${viText} — ${xdText}" đã tồn tại trong Từ điển; chỉ cập nhật quyết định rà soát.`, 'info');
+                        }
+                    }
+
                     await upsertSupabaseKwicDecision({
                         stt: selected.stt,
-                        word: selected.word,
+                        word: xdText,
                         priority: selected.priority,
                         viet_meaning: viText,
                         decision: statusVal,
                         note: noteText
                     });
-                    if (statusVal === 'CHOT_THEM_TU_DIEN' && viText) {
-                        await createSupabaseDictionaryEntry({
-                            source_index: null,
-                            viet: viText,
-                            ethnic: normalizeOrthography(selected.word).trim(),
-                            entry_kind: selected.word.trim().includes(' ') ? 'phrase' : 'word',
-                            pronunciation: '',
-                            audio_url: '',
-                            example_viet: '',
-                            example_ethnic: selected.c1 || '',
-                            topic: 'Báo VOV4',
-                            dak_to_variant: '',
-                            vov4_variant: selected.word,
-                            status: 'DA_GIONG_BAO_SONG_NGU_VOV4',
-                            is_hidden: false
-                        });
-                        ctx.refreshAppData('dictionary');
+
+                    ctx.setCloudSyncStatus('synced');
+                    if (addedToDictionary) {
+                        ctx.refreshAppData('dictionary', { skipPendingCount: true });
                     }
-                } catch (err: unknown) {
-                    ctx.notify(err instanceof Error ? err.message : 'Lỗi đồng bộ từ VOV4 lên máy chủ.', 'error');
+                } else {
+                    const decisionLabel = KWIC_DECISION_LABELS[statusVal] || statusVal;
+                    const newSummary = viText ? `${viText} (${decisionLabel})` : decisionLabel;
+                    const oldSummary = selected.teacherInit || '(chưa đặt nghĩa)';
+                    if (!ctx.stageEdit(
+                        'Tu_Don_VOV4_KWIC_Cho_Duyet',
+                        xdText,
+                        'Nghia_Viet_Chot',
+                        oldSummary,
+                        newSummary,
+                        noteText
+                    )) {
+                        return;
+                    }
+                }
+
+                const nextTargetStt = selectedIndex >= 0 && selectedIndex + 1 < filtered.length
+                    ? filtered[selectedIndex + 1].stt
+                    : null;
+
+                ctx.persisted.kwicJudgments[selected.stt] = {
+                    vi: viText,
+                    status: statusVal,
+                    note: noteText,
+                    word: xdText,
+                    priority: selected.priority
+                };
+                await ctx.savePersisted();
+
+                const afterFiltered = getFiltered();
+                if (afterFiltered.length === 0) {
+                    ctx.state.kwicSelectedStt = null;
+                    renderWorkspace();
                     return;
                 }
-            }
 
-            const nextTargetStt = selectedIndex >= 0 && selectedIndex + 1 < filtered.length
-                ? filtered[selectedIndex + 1].stt
-                : null;
-
-            ctx.persisted.kwicJudgments[selected.stt] = {
-                vi: viText,
-                status: statusVal,
-                note: noteText
-            };
-            await ctx.savePersisted();
-
-            const afterFiltered = getFiltered();
-            if (afterFiltered.length === 0) {
-                ctx.state.kwicSelectedStt = null;
+                let nextIdx = nextTargetStt !== null
+                    ? afterFiltered.findIndex((r) => r.stt === nextTargetStt)
+                    : -1;
+                if (nextIdx < 0) {
+                    nextIdx = Math.min(Math.max(selectedIndex, 0), afterFiltered.length - 1);
+                }
+                ctx.state.kwicSelectedStt = afterFiltered[nextIdx].stt;
+                ctx.state.kwicPage = Math.floor(nextIdx / PAGE_SIZE) + 1;
+                focusNextMeaning = true;
                 renderWorkspace();
-                return;
+            } catch (err: unknown) {
+                ctx.notify(err instanceof Error ? err.message : 'Lỗi đồng bộ từ VOV4 lên máy chủ.', 'error');
+            } finally {
+                isSaving = false;
+                saveBtn.disabled = false;
             }
-
-            let nextIdx = nextTargetStt !== null
-                ? afterFiltered.findIndex((r) => r.stt === nextTargetStt)
-                : -1;
-            if (nextIdx < 0) {
-                nextIdx = Math.min(Math.max(selectedIndex, 0), afterFiltered.length - 1);
-            }
-            ctx.state.kwicSelectedStt = afterFiltered[nextIdx].stt;
-            ctx.state.kwicPage = Math.floor(nextIdx / PAGE_SIZE) + 1;
-            focusNextMeaning = true;
-            renderWorkspace();
         };
 
         currentShortcut = {
@@ -498,10 +579,6 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             move: moveSelection
         };
 
-        const saveBtn = el('button', { className: 'dash-btn dash-btn-primary', type: 'button' }, [
-            iconNode('save', 15),
-            el('span', { textContent: 'Lưu & sang từ tiếp theo (Ctrl+Enter)' })
-        ]);
         saveBtn.addEventListener('click', () => {
             void saveAndNext();
         });
@@ -510,6 +587,7 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             el('span', { textContent: 'Chuẩn hóa dấu' })
         ]);
         fixOrthoBtn.addEventListener('click', () => {
+            wordInput.value = normalizeOrthography(wordInput.value);
             meaningInput.value = normalizeOrthography(meaningInput.value);
             noteInput.value = normalizeOrthography(noteInput.value);
             refreshOrtho();
@@ -522,7 +600,6 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
             ]);
             useSuggestBtn.addEventListener('click', () => {
                 meaningInput.value = selected.autoVi;
-                refreshOrtho();
                 meaningInput.focus();
             });
             formActionButtons.push(useSuggestBtn);
@@ -539,17 +616,21 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
                     })
                 ]),
                 el('div', { className: 'dash-form-grid' }, [
-                    el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Nghĩa tiếng Việt' }),
-                        meaningInput,
-                        createDiacriticKeypad(meaningInput, refreshOrtho)
+                    el('div', { className: 'dash-field dash-field-full' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: wordFieldId, textContent: 'Từ tiếng Xơ Đăng' }),
+                        wordInput,
+                        createDiacriticKeypad(wordInput, refreshOrtho)
                     ]),
                     el('div', { className: 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Hướng xử lý' }),
+                        el('label', { className: 'dash-field-label', htmlFor: meaningFieldId, textContent: 'Nghĩa tiếng Việt' }),
+                        meaningInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: decisionFieldId, textContent: 'Hướng xử lý' }),
                         decisionSelect
                     ]),
                     el('div', { className: 'dash-field dash-field-full' }, [
-                        el('label', { className: 'dash-field-label', textContent: 'Ghi chú bổ sung' }),
+                        el('label', { className: 'dash-field-label', htmlFor: noteFieldId, textContent: 'Ghi chú bổ sung' }),
                         noteInput
                     ])
                 ]),
@@ -642,6 +723,6 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
         statusSelect
     ]);
 
-    container.replaceChildren(coverageBannerHost, filterBar, splitHost);
+    container.replaceChildren(fallbackBannerHost, coverageBannerHost, filterBar, splitHost);
     renderWorkspace();
 }

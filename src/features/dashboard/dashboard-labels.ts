@@ -27,6 +27,8 @@ export const FLAG_LABELS: Record<string, string> = {
     EMPTY_TARGET_XD: 'Trống nghĩa Xơ Đăng',
     UNACCENTED_VIETNAMESE_LEAK: 'Nghi lẫn chữ Việt / thiếu dấu',
     IDENTICAL_VI_XD_POSSIBLE_UNTRANSLATED: 'Chưa dịch (trùng tiếng Việt)',
+    META_COMMENT_LEAK: 'Lẫn ghi chú biên tập',
+    TRUNCATED_HEADWORD_UNRESTORED: 'Mục từ bị cắt dở',
     P0_THIEU_CAU_HOI_GOC: 'Thiếu câu hỏi tiếng Việt',
     P0_MAT_DAU_CAN_RA: 'Thiếu dấu thanh cần rà',
     P1_CAN_RA_TIEN_TO_KUE: 'Cần rà tiền tố Kuê̆',
@@ -70,8 +72,12 @@ export const SOURCE_CODE_LABELS: Record<string, string> = {
     CHINH_DIU_2017: 'Chinh & Dịu 2017',
     WIKTIONARY_SED: 'Wiktionary',
     VOV4: 'Báo VOV4',
+    VOV4_PARALLEL: 'Báo song ngữ VOV4',
     SMITH_1976: 'Kenneth Smith 1976',
-    QD_748_2023: 'Quyết định 748'
+    SED1976_DIALECT: 'Kenneth Smith 1976',
+    QD_748_2023: 'Quyết định 748',
+    QD748_KONTUM_2023: 'Quyết định 748 (2023)',
+    SENTENCE_INDUCTION: 'Suy từ câu song ngữ'
 };
 
 export const VOV_CATEGORY_LABELS: Record<string, string> = {
@@ -116,11 +122,18 @@ export const DASHBOARD_NAV_ITEMS: Array<{
 ];
 
 export function formatFriendlySheet(sheetKey: string): string {
-    return SHEET_LABELS[sheetKey] || sheetKey;
+    if (SHEET_LABELS[sheetKey]) return SHEET_LABELS[sheetKey];
+    return /^[A-Z0-9_]+$/i.test(sheetKey) ? 'Dữ liệu hệ thống' : sheetKey;
 }
 
 export function formatFriendlyField(fieldKey: string): string {
-    return FIELD_LABELS[fieldKey] || fieldKey;
+    if (FIELD_LABELS[fieldKey]) return FIELD_LABELS[fieldKey];
+    return /^[A-Z0-9_]+$/i.test(fieldKey) ? 'Trường nội dung' : fieldKey;
+}
+
+export function formatFriendlySource(code: string): string {
+    if (SOURCE_CODE_LABELS[code]) return SOURCE_CODE_LABELS[code];
+    return /^[A-Z0-9_]+$/.test(code) ? 'Nguồn dữ liệu khác' : code;
 }
 
 export function formatFriendlyFlag(flag: string): string {

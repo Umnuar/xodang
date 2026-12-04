@@ -31,7 +31,7 @@ describe('Quiz Service Unit Tests', () => {
         expect(questions[0].topic).toBe('Chào hỏi');
     });
 
-    it('UX-10: parses A..D answers, filters empty options, clamps out-of-range indices, and strips emojis from evaluateQuiz', () => {
+    it('UX-10 & CDX-02: parses A..D answers, filters empty options, drops out-of-range answers, and strips emojis from evaluateQuiz', () => {
         const parsed = parseQuizRows([
             ['10', 'Câu A', 'Opt1', 'Opt2', '', '   ', 'b', 'Chủ đề'],
             ['11', 'Câu D', 'O1', 'O2', 'O3', 'O4', 'D', 'Chủ đề'],
@@ -39,13 +39,12 @@ describe('Quiz Service Unit Tests', () => {
             ['13', '', 'A', 'B', 'C', 'D', '1', 'Chủ đề']
         ]);
 
-        expect(parsed.length).toBe(3);
+        expect(parsed.length).toBe(2);
         expect(parsed[0].options).toEqual(['Opt1', 'Opt2']);
         expect(parsed[0].correctAnswer).toBe(2);
         expect(parsed[1].correctAnswer).toBe(4);
-        expect(parsed[2].correctAnswer).toBe(1);
 
-        const summary = evaluateQuiz(parsed, [2, 4, 1]);
+        const summary = evaluateQuiz(parsed, [2, 4]);
         expect(summary.title).toBe('Xuất sắc!');
         expect(summary.title).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
     });
@@ -262,5 +261,48 @@ describe('Quiz UI Controller Tests', () => {
         expect(studyInterface.style.display).toBe('none');
         expect(quizResult.style.display).toBe('none');
         expect(document.getElementById('quizTimer')?.textContent).toBe('00:00');
+    });
+
+    it('PUB-10: connects radiogroup to questionText and prompts accessible confirmation modal before leaving an answered quiz', async () => {
+        document.body.innerHTML = `<div id="toastContainer"></div>${quizHtml}`;
+        vi.spyOn(sheetsService, 'fetchQuizData').mockResolvedValue([
+            ['1', 'Câu hỏi 1', 'A1', 'B1', 'C1', 'D1', 'A', 'Chủ đề A'],
+            ['2', 'Câu hỏi 2', 'A2', 'B2', 'C2', 'D2', 'B', 'Chủ đề A']
+        ]);
+
+        await initQuiz();
+        eventBus.emit('tab:change', 'quiz');
+        await vi.waitFor(() => {
+            expect(document.querySelectorAll('.study-quiz-topic-card').length).toBe(1);
+        });
+
+        (document.querySelector('.study-quiz-topic-card') as HTMLElement).click();
+        document.getElementById('flashcard')!.click();
+        document.getElementById('nextCardBtn')!.click();
+        document.getElementById('flashcard')!.click();
+        document.getElementById('startQuizBtn')!.click();
+
+        const optionsContainer = document.getElementById('optionsContainer')!;
+        expect(optionsContainer.getAttribute('aria-labelledby')).toBe('questionText');
+
+        const confirmModal = document.getElementById('quizExitConfirmModal')!;
+        const backBtn = document.getElementById('backToTopicsFromQuizBtn')!;
+        const quizInterface = document.getElementById('quizInterface')!;
+        const topicSelection = document.getElementById('studyQuizTopicSelection')!;
+
+        (document.querySelector('#optionsContainer .option') as HTMLButtonElement).click();
+        backBtn.click();
+        expect(confirmModal.style.display).toBe('flex');
+        expect(quizInterface.style.display).toBe('block');
+
+        document.getElementById('btnCancelQuizExit')!.click();
+        expect(confirmModal.style.display).toBe('none');
+        expect(quizInterface.style.display).toBe('block');
+
+        backBtn.click();
+        expect(confirmModal.style.display).toBe('flex');
+        document.getElementById('btnConfirmQuizExit')!.click();
+        expect(confirmModal.style.display).toBe('none');
+        expect(topicSelection.style.display).toBe('block');
     });
 });
