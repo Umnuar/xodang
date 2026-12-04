@@ -12,7 +12,6 @@ interface TransformersProgressEvent {
 interface TransformersEnv {
     allowLocalModels: boolean;
     useBrowserCache: boolean;
-    useWasmCache?: boolean;
     backends?: {
         onnx?: {
             wasm?: {
@@ -60,9 +59,20 @@ const workerScope = globalThis as unknown as {
 
 let transcriberPromise: Promise<TranscriberFn> | null = null;
 const fileProgressMap = new Map<string, { loaded: number; total: number }>();
+let lastEmittedPercent = -1;
+let lastEmittedStatus = '';
+
+function resetProgressTracking(): void {
+    fileProgressMap.clear();
+    lastEmittedPercent = -1;
+    lastEmittedStatus = '';
+}
 
 function emitProgress(event: TransformersProgressEvent): void {
     const file = event.file || '';
+    const status = event.status || '';
+    let percent: number | null = null;
+
     if (file && typeof event.total === 'number' && event.total > 0 && typeof event.loaded === 'number') {
         fileProgressMap.set(file, { loaded: event.loaded, total: event.total });
         let loadedSum = 0;
@@ -72,26 +82,32 @@ function emitProgress(event: TransformersProgressEvent): void {
             totalSum += entry.total;
         });
         if (totalSum > 0) {
-            const percent = Math.min(100, Math.round((loadedSum / totalSum) * 100));
-            workerScope.postMessage({ type: 'progress', percent, file });
-            return;
+            percent = Math.min(100, Math.max(0, Math.round((loadedSum / totalSum) * 100)));
         }
+    } else if (typeof event.progress === 'number') {
+        percent = Math.min(100, Math.max(0, Math.round(event.progress)));
     }
 
-    if (typeof event.progress === 'number') {
-        const percent = Math.min(100, Math.max(0, Math.round(event.progress)));
-        workerScope.postMessage({ type: 'progress', percent, file });
+    if (percent === null) {
+        return;
     }
+    if (percent === lastEmittedPercent && status === lastEmittedStatus) {
+        return;
+    }
+
+    lastEmittedPercent = percent;
+    lastEmittedStatus = status;
+    workerScope.postMessage({ type: 'progress', percent, file });
 }
 
 async function getTranscriber(): Promise<TranscriberFn> {
     if (!transcriberPromise) {
+        resetProgressTracking();
         const moduleUrl: string = TRANSFORMERS_CDN_URL;
         transcriberPromise = (async () => {
             const mod = (await import(moduleUrl)) as TransformersModule;
             mod.env.allowLocalModels = false;
             mod.env.useBrowserCache = true;
-            mod.env.useWasmCache = true;
             if (mod.env.backends?.onnx?.wasm) {
                 mod.env.backends.onnx.wasm.numThreads = 1;
             }
@@ -102,6 +118,7 @@ async function getTranscriber(): Promise<TranscriberFn> {
             });
         })().catch((err: unknown) => {
             transcriberPromise = null;
+            resetProgressTracking();
             throw err;
         });
     }

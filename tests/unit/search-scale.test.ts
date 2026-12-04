@@ -2,13 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     classifyEntryKind,
     getSuggestions,
+    hasDictionaryMatch,
     searchDictionary,
     searchDictionaryPaginated,
     warmDictionaryIndex,
     type DictionaryEntry
 } from '@/services/dictionary.service';
-import { getMemoryCardPairs, getQuestionsForLevel } from '@/features/games/game-data';
-import * as homeFeature from '@/features/home/home';
+import {
+    disposeSearchWorker,
+    searchDictionaryAsync,
+    setSearchCorpus
+} from '@/services/search-client.service';
+import type { SearchWorkerRequest, SearchWorkerResponse } from '@/services/search.worker';
+import { getMemoryCardPairs, getQuestionsForLevel, setGameDictionary } from '@/features/games/game-data';
 import { buildStaticDataPack, packVocabTuple } from '../../scripts/generate-snapshot';
 
 function buildSyntheticCorpus(wordCount: number, phraseCount: number): DictionaryEntry[] {
@@ -44,7 +50,10 @@ function percentile95(samples: number[]): number {
 
 describe('Phase 1 scale, ranking, pagination, and static pack', () => {
     afterEach(() => {
+        setGameDictionary([]);
+        disposeSearchWorker();
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
     });
 
     it('classifies words vs phrases and builds valid static tuple pack', () => {
@@ -170,7 +179,7 @@ describe('Phase 1 scale, ranking, pagination, and static pack', () => {
 
     it('scales game question generation over 25,000 entries and prioritizes words in level 1', () => {
         const corpus = buildSyntheticCorpus(10_000, 15_000);
-        vi.spyOn(homeFeature, 'getLoadedDictionary').mockReturnValue(corpus);
+        setGameDictionary(corpus);
 
         const coldStart = performance.now();
         const questions = getQuestionsForLevel(1, 10, 'viet_to_ethnic');
@@ -192,5 +201,163 @@ describe('Phase 1 scale, ranking, pagination, and static pack', () => {
         expect(memoryPairs).toHaveLength(12);
         expect(coldElapsedMs).toBeLessThan(600);
         expect(warmElapsedMs).toBeLessThan(150);
+    });
+
+    it('A2-2: hasDictionaryMatch checks both directions with accents/unaccented text and exits early without indexing', () => {
+        const sample: DictionaryEntry[] = [
+            { viet: 'Xin chào', ethnic: 'Bơ rơ ha' },
+            { viet: 'Nước', ethnic: 'Đak' },
+            { viet: 'Rừng già', ethnic: 'Bri kơdrăm' },
+            { viet: 'Nhà'.normalize('NFD'), ethnic: 'Hngêi'.normalize('NFD') },
+            { viet: 'nhàn rỗi', ethnic: 'brila' }
+        ];
+
+        expect(hasDictionaryMatch('xin chào', 'viet_to_ethnic', sample)).toBe(true);
+        expect(hasDictionaryMatch('xin chao', 'viet_to_ethnic', sample)).toBe(true);
+        expect(hasDictionaryMatch('nuoc', 'viet_to_ethnic', sample)).toBe(true);
+        expect(hasDictionaryMatch('nhà', 'viet_to_ethnic', sample)).toBe(true);
+        expect(hasDictionaryMatch('bơ rơ ha', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('bo ro ha', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('dak', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('đak', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('hngêi', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('hngei', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('bri', 'ethnic_to_viet', sample)).toBe(true);
+        expect(hasDictionaryMatch('rừng', 'viet_to_ethnic', sample)).toBe(true);
+        expect(hasDictionaryMatch('khongtontai', 'viet_to_ethnic', sample)).toBe(false);
+        expect(hasDictionaryMatch('khongtontai', 'ethnic_to_viet', sample)).toBe(false);
+        expect(hasDictionaryMatch('   ', 'viet_to_ethnic', sample)).toBe(false);
+        expect(hasDictionaryMatch('', 'ethnic_to_viet', sample)).toBe(false);
+        expect(hasDictionaryMatch('a'.repeat(101), 'viet_to_ethnic', sample)).toBe(false);
+
+        const boundaryOnlySample: DictionaryEntry[] = [
+            { viet: 'nhàn rỗi', ethnic: 'brila' }
+        ];
+        expect(hasDictionaryMatch('nhà', 'viet_to_ethnic', boundaryOnlySample)).toBe(false);
+        expect(hasDictionaryMatch('bri', 'ethnic_to_viet', boundaryOnlySample)).toBe(false);
+
+        const coldLargeCorpus = buildSyntheticCorpus(10_000, 15_000);
+        const start = performance.now();
+        const foundViet = hasDictionaryMatch('cơm', 'viet_to_ethnic', coldLargeCorpus);
+        const foundEthnic = hasDictionaryMatch('x_nước', 'ethnic_to_viet', coldLargeCorpus);
+        const elapsedMs = performance.now() - start;
+
+        expect(foundViet).toBe(true);
+        expect(foundEthnic).toBe(true);
+        expect(elapsedMs).toBeLessThan(10);
+    });
+
+    it('A2-9: setSearchCorpus skips redundant postMessage for identical reference and preserves full DictionaryEntry fields', async () => {
+        const postedRequests: SearchWorkerRequest[] = [];
+        let workerCorpus: Array<DictionaryEntry & { sourceIndex: number }> = [];
+
+        class MockSearchWorker {
+            private listeners = new Map<string, Set<(event: unknown) => void>>();
+
+            addEventListener(type: string, listener: (event: unknown) => void): void {
+                let set = this.listeners.get(type);
+                if (!set) {
+                    set = new Set();
+                    this.listeners.set(type, set);
+                }
+                set.add(listener);
+            }
+
+            postMessage(request: SearchWorkerRequest): void {
+                postedRequests.push(request);
+                let response: SearchWorkerResponse;
+                if (request.type === 'set_corpus') {
+                    workerCorpus = request.viets.map((viet, index) => ({
+                        viet,
+                        ethnic: request.ethnics[index],
+                        kind: request.kinds[index] === 1 ? 'word' : request.kinds[index] === 2 ? 'phrase' : undefined,
+                        sourceIndex: index
+                    }));
+                    response = { id: request.id, type: 'corpus_ready', count: workerCorpus.length };
+                } else if (request.type === 'search') {
+                    const page = searchDictionaryPaginated(request.query, request.direction, workerCorpus, {
+                        offset: request.offset,
+                        limit: request.limit
+                    });
+                    response = {
+                        id: request.id,
+                        type: 'search_result',
+                        result: {
+                            hits: page.entries.map((entry) => ({
+                                sourceIndex: (entry as DictionaryEntry & { sourceIndex: number }).sourceIndex,
+                                kind: entry.kind,
+                                matchType: entry.matchType,
+                                score: entry.score
+                            })),
+                            total: page.total,
+                            hasMore: page.hasMore,
+                            nextOffset: page.nextOffset
+                        }
+                    };
+                } else {
+                    response = { id: request.id, type: 'suggest_result', suggestions: [] };
+                }
+                queueMicrotask(() => {
+                    this.listeners.get('message')?.forEach((fn) => fn({ data: response }));
+                });
+            }
+
+            terminate = vi.fn();
+        }
+
+        vi.stubGlobal('Worker', MockSearchWorker);
+
+        const entries: DictionaryEntry[] = [
+            {
+                viet: 'nước',
+                ethnic: 'đak',
+                pronunciation: 'đak',
+                driveId: 'drv_water',
+                exampleViet: 'Uống nước',
+                exampleEthnic: 'Ngă đak',
+                kind: 'word'
+            },
+            {
+                viet: 'nhà',
+                ethnic: 'hngêi',
+                pronunciation: 'h-ngêi',
+                driveId: 'drv_house',
+                kind: 'word'
+            }
+        ];
+
+        await setSearchCorpus(entries);
+        await setSearchCorpus(entries);
+
+        const corpusPosts = postedRequests.filter((r) => r.type === 'set_corpus');
+        expect(corpusPosts).toHaveLength(1);
+
+        const result = await searchDictionaryAsync('nước', 'viet_to_ethnic', entries, { offset: 0, limit: 10 });
+        expect(result.total).toBe(1);
+        expect(result.entries).toHaveLength(1);
+        expect(result.entries[0]).toEqual({
+            viet: 'nước',
+            ethnic: 'đak',
+            pronunciation: 'đak',
+            driveId: 'drv_water',
+            exampleViet: 'Uống nước',
+            exampleEthnic: 'Ngă đak',
+            kind: 'word',
+            matchType: 'exact',
+            score: 20
+        });
+
+        entries.push({ viet: 'núi', ethnic: 'ngo', kind: 'word' });
+        await setSearchCorpus(entries);
+        expect(postedRequests.filter((r) => r.type === 'set_corpus')).toHaveLength(2);
+
+        const firstCorpus = [{ viet: 'suối', ethnic: 'dak tia' }];
+        const secondCorpus = [{ viet: 'đường', ethnic: 'trong' }];
+        const [firstPage, secondPage] = await Promise.all([
+            searchDictionaryAsync('suối', 'viet_to_ethnic', firstCorpus, { offset: 0, limit: 10 }),
+            searchDictionaryAsync('đường', 'viet_to_ethnic', secondCorpus, { offset: 0, limit: 10 })
+        ]);
+        expect(firstPage.entries[0]?.ethnic).toBe('dak tia');
+        expect(secondPage.entries[0]?.ethnic).toBe('trong');
     });
 });

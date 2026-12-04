@@ -29,25 +29,191 @@ type WorkerResponse =
     | { type: 'result'; requestId: number; text: string }
     | { type: 'error'; requestId: number; message: string; code?: 'model_load_failed' | 'transcribe_failed' };
 
+interface PendingWhisperRequest {
+    kind: 'preload' | 'transcribe';
+    resolve: (value: string) => void;
+    reject: (error: Error) => void;
+    onProgress?: (percent: number, file: string) => void;
+    cleanupSignal: () => void;
+}
+
 const TARGET_SAMPLE_RATE = 16000;
 const MAX_CAPTURE_MS = 6000;
+export const WHISPER_IDLE_DISPOSE_MS = 150_000;
+export const WHISPER_HIDDEN_DISPOSE_MS = 30_000;
 
 let sharedWorker: Worker | null = null;
 let nextRequestId = 1;
+const pendingRequests = new Map<number, PendingWhisperRequest>();
+let idleDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+let hiddenDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+let visibilityListenerAttached = false;
+
+function clearIdleDisposeTimer(): void {
+    if (idleDisposeTimer !== null) {
+        clearTimeout(idleDisposeTimer);
+        idleDisposeTimer = null;
+    }
+}
+
+function clearHiddenDisposeTimer(): void {
+    if (hiddenDisposeTimer !== null) {
+        clearTimeout(hiddenDisposeTimer);
+        hiddenDisposeTimer = null;
+    }
+}
+
+function scheduleIdleDispose(): void {
+    clearIdleDisposeTimer();
+    if (!sharedWorker || pendingRequests.size > 0) {
+        return;
+    }
+    idleDisposeTimer = setTimeout(() => {
+        idleDisposeTimer = null;
+        if (pendingRequests.size === 0) {
+            disposeWhisperWorker();
+        }
+    }, WHISPER_IDLE_DISPOSE_MS);
+}
+
+function scheduleHiddenDispose(): void {
+    clearHiddenDisposeTimer();
+    if (!sharedWorker || typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        return;
+    }
+    hiddenDisposeTimer = setTimeout(() => {
+        hiddenDisposeTimer = null;
+        if (pendingRequests.size === 0) {
+            disposeWhisperWorker();
+        }
+    }, WHISPER_HIDDEN_DISPOSE_MS);
+}
+
+function schedulePostRequestDisposal(): void {
+    if (!sharedWorker || pendingRequests.size > 0) {
+        return;
+    }
+    scheduleIdleDispose();
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        scheduleHiddenDispose();
+    }
+}
+
+function handleVisibilityChange(): void {
+    if (typeof document === 'undefined' || !sharedWorker) {
+        clearHiddenDisposeTimer();
+        return;
+    }
+    if (document.visibilityState === 'hidden') {
+        scheduleHiddenDispose();
+    } else {
+        clearHiddenDisposeTimer();
+        if (pendingRequests.size === 0) {
+            scheduleIdleDispose();
+        }
+    }
+}
+
+function attachVisibilityListener(): void {
+    if (visibilityListenerAttached || typeof document === 'undefined') {
+        return;
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    visibilityListenerAttached = true;
+}
+
+function detachVisibilityListener(): void {
+    if (!visibilityListenerAttached || typeof document === 'undefined') {
+        return;
+    }
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    visibilityListenerAttached = false;
+}
+
+function handleWorkerMessage(event: MessageEvent<WorkerResponse>): void {
+    const data = event.data;
+    if (!data) return;
+
+    if (data.type === 'progress') {
+        pendingRequests.forEach((req) => {
+            if (req.kind === 'preload') {
+                req.onProgress?.(data.percent, data.file);
+            }
+        });
+        return;
+    }
+
+    const pending = pendingRequests.get(data.requestId);
+    if (!pending) return;
+
+    pendingRequests.delete(data.requestId);
+    pending.cleanupSignal();
+
+    if (data.type === 'ready') {
+        setRawStorageItem(STORAGE_KEYS.STT_WASM_READY, 'true');
+        pending.resolve('');
+    } else if (data.type === 'result') {
+        pending.resolve(data.text);
+    } else if (data.type === 'error') {
+        if (pending.kind === 'preload' || data.code === 'model_load_failed') {
+            removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
+            pending.reject(new WasmModelLoadError(data.message));
+        } else {
+            pending.reject(new Error(data.message));
+        }
+    }
+
+    schedulePostRequestDisposal();
+}
+
+function handleWorkerError(err: ErrorEvent): void {
+    disposeWhisperWorker(err?.message || 'Lỗi tải AI Whisper WASM Worker.');
+}
+
+function handleWorkerMessageError(): void {
+    disposeWhisperWorker('Lỗi truyền thông điệp với AI Whisper WASM Worker.');
+}
 
 function getOrCreateWorker(): Worker {
     if (!sharedWorker) {
-        sharedWorker = new Worker(new URL('./whisper-stt.worker.ts', import.meta.url), {
+        const worker = new Worker(new URL('./whisper-stt.worker.ts', import.meta.url), {
             type: 'module'
         });
+        worker.addEventListener('message', handleWorkerMessage);
+        worker.addEventListener('error', handleWorkerError);
+        worker.addEventListener('messageerror', handleWorkerMessageError);
+        sharedWorker = worker;
+        attachVisibilityListener();
     }
     return sharedWorker;
 }
 
-export function disposeWhisperWorker(): void {
+export function disposeWhisperWorker(errorReason?: string): void {
+    clearIdleDisposeTimer();
+    clearHiddenDisposeTimer();
+    detachVisibilityListener();
+
     if (sharedWorker) {
-        sharedWorker.terminate();
+        const worker = sharedWorker;
         sharedWorker = null;
+        worker.removeEventListener('message', handleWorkerMessage);
+        worker.removeEventListener('error', handleWorkerError);
+        worker.removeEventListener('messageerror', handleWorkerMessageError);
+        worker.terminate();
+    }
+
+    if (pendingRequests.size > 0) {
+        const pendingList = Array.from(pendingRequests.values());
+        pendingRequests.clear();
+        for (const req of pendingList) {
+            req.cleanupSignal();
+            if (req.kind === 'preload') {
+                removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
+                req.reject(new WasmModelLoadError(errorReason || 'AI Whisper WASM Worker đã bị hủy.'));
+            } else {
+                req.reject(new Error(errorReason || 'AI Whisper WASM Worker đã bị hủy.'));
+            }
+        }
     }
 }
 
@@ -90,99 +256,94 @@ export async function preloadWhisperModel(
         void navigator.storage.persist().catch(() => false);
     }
 
+    clearIdleDisposeTimer();
+    clearHiddenDisposeTimer();
+
     const worker = getOrCreateWorker();
     const requestId = nextRequestId++;
 
     return new Promise<void>((resolve, reject) => {
-        const cleanup = () => {
-            worker.removeEventListener('message', handleMessage);
-            worker.removeEventListener('error', handleError);
+        const handleAbort = () => {
+            if (!pendingRequests.has(requestId)) return;
+            pendingRequests.delete(requestId);
+            cleanupSignal();
+            reject(new DOMException('Aborted', 'AbortError'));
+            if (pendingRequests.size === 0) {
+                disposeWhisperWorker();
+            }
+        };
+
+        const cleanupSignal = () => {
             signal?.removeEventListener('abort', handleAbort);
         };
 
-        const handleAbort = () => {
-            cleanup();
-            reject(new DOMException('Aborted', 'AbortError'));
-        };
-
-        const handleMessage = (event: MessageEvent<WorkerResponse>) => {
-            const data = event.data;
-            if (!data) return;
-            if (data.type === 'progress') {
-                onProgress?.(data.percent, data.file);
-                return;
-            }
-            if (data.requestId !== requestId) return;
-            if (data.type === 'ready') {
-                cleanup();
-                setRawStorageItem(STORAGE_KEYS.STT_WASM_READY, 'true');
-                resolve();
-            } else if (data.type === 'error') {
-                cleanup();
-                removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
-                reject(new WasmModelLoadError(data.message));
-            }
-        };
-
-        const handleError = (err: ErrorEvent) => {
-            cleanup();
-            removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
-            reject(new WasmModelLoadError(err.message || 'Lỗi tải AI Whisper WASM Worker.'));
-        };
+        pendingRequests.set(requestId, {
+            kind: 'preload',
+            resolve: () => resolve(),
+            reject,
+            onProgress,
+            cleanupSignal
+        });
 
         signal?.addEventListener('abort', handleAbort, { once: true });
-        worker.addEventListener('message', handleMessage);
-        worker.addEventListener('error', handleError);
-        worker.postMessage({ type: 'preload', requestId });
+
+        try {
+            worker.postMessage({ type: 'preload', requestId });
+        } catch (err: unknown) {
+            pendingRequests.delete(requestId);
+            cleanupSignal();
+            const message = err instanceof Error ? err.message : 'Lỗi tải AI Whisper WASM Worker.';
+            disposeWhisperWorker(message);
+            removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
+            reject(new WasmModelLoadError(message));
+        }
     });
 }
 
-function transcribePcmInWorker(audio: Float32Array, signal?: AbortSignal): Promise<string> {
+export function transcribePcmInWorker(audio: Float32Array, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted) {
         return Promise.reject(new DOMException('Aborted', 'AbortError'));
     }
+
+    clearIdleDisposeTimer();
+    clearHiddenDisposeTimer();
 
     const worker = getOrCreateWorker();
     const requestId = nextRequestId++;
 
     return new Promise<string>((resolve, reject) => {
-        const cleanup = () => {
-            worker.removeEventListener('message', handleMessage);
-            worker.removeEventListener('error', handleError);
-            signal?.removeEventListener('abort', handleAbort);
-        };
-
         const handleAbort = () => {
-            cleanup();
+            if (!pendingRequests.has(requestId)) return;
+            pendingRequests.delete(requestId);
+            cleanupSignal();
             reject(new DOMException('Aborted', 'AbortError'));
-        };
-
-        const handleMessage = (event: MessageEvent<WorkerResponse>) => {
-            const data = event.data;
-            if (!data || data.type === 'progress' || data.requestId !== requestId) return;
-            if (data.type === 'result') {
-                cleanup();
-                resolve(data.text);
-            } else if (data.type === 'error') {
-                cleanup();
-                if (data.code === 'model_load_failed') {
-                    removeStorageItem(STORAGE_KEYS.STT_WASM_READY);
-                    reject(new WasmModelLoadError(data.message));
-                    return;
-                }
-                reject(new Error(data.message));
+            if (pendingRequests.size === 0) {
+                disposeWhisperWorker();
             }
         };
 
-        const handleError = (err: ErrorEvent) => {
-            cleanup();
-            reject(new Error(err.message || 'Lỗi xử lý AI Whisper WASM.'));
+        const cleanupSignal = () => {
+            signal?.removeEventListener('abort', handleAbort);
         };
 
+        pendingRequests.set(requestId, {
+            kind: 'transcribe',
+            resolve,
+            reject,
+            cleanupSignal
+        });
+
         signal?.addEventListener('abort', handleAbort, { once: true });
-        worker.addEventListener('message', handleMessage);
-        worker.addEventListener('error', handleError);
-        worker.postMessage({ type: 'transcribe', requestId, audio }, [audio.buffer]);
+
+        try {
+            worker.postMessage({ type: 'transcribe', requestId, audio }, [audio.buffer]);
+        } catch (err: unknown) {
+            pendingRequests.delete(requestId);
+            cleanupSignal();
+            const message = err instanceof Error ? err.message : 'Lỗi xử lý AI Whisper WASM.';
+            disposeWhisperWorker(message);
+            reject(new Error(message));
+        }
     });
 }
 
@@ -238,7 +399,9 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
     const mimeType = selectSupportedMimeType();
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     const chunks: Blob[] = [];
+    const sessionAbortController = new AbortController();
     let cancelled = false;
+    let ended = false;
     let stopTimer: ReturnType<typeof setTimeout> | null = null;
 
     const clearStopTimer = () => {
@@ -248,9 +411,20 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
         }
     };
 
+    const emitEndOnce = () => {
+        if (!ended) {
+            ended = true;
+            callbacks.onEnd?.();
+        }
+    };
+
     const cancelSession = () => {
+        if (cancelled) return;
         cancelled = true;
         clearStopTimer();
+        if (!sessionAbortController.signal.aborted) {
+            sessionAbortController.abort();
+        }
         if (recorder.state !== 'inactive') {
             recorder.stop();
         } else {
@@ -280,7 +454,7 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
         if (!cancelled && !callbacks.signal?.aborted) {
             callbacks.onError?.('Lỗi khi ghi âm thanh.');
         }
-        callbacks.onEnd?.();
+        emitEndOnce();
     });
 
     recorder.addEventListener('stop', () => {
@@ -289,25 +463,25 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
 
         if (cancelled || callbacks.signal?.aborted || chunks.length === 0) {
             cleanupAbort();
-            callbacks.onEnd?.();
+            emitEndOnce();
             return;
         }
 
         const recordedBlob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' });
         if (recordedBlob.size === 0) {
             cleanupAbort();
-            callbacks.onEnd?.();
+            emitEndOnce();
             return;
         }
 
         callbacks.onProcessing?.();
         void resampleAudioBlobTo16kMono(recordedBlob)
             .then((pcm) => {
-                if (cancelled || callbacks.signal?.aborted) return '';
-                return transcribePcmInWorker(pcm, callbacks.signal);
+                if (cancelled || sessionAbortController.signal.aborted) return '';
+                return transcribePcmInWorker(pcm, sessionAbortController.signal);
             })
             .then((text) => {
-                if (cancelled || callbacks.signal?.aborted) return;
+                if (cancelled || sessionAbortController.signal.aborted) return;
                 if (text) {
                     callbacks.onResult?.(text);
                 } else {
@@ -315,7 +489,7 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
                 }
             })
             .catch((err: unknown) => {
-                if (cancelled || callbacks.signal?.aborted) return;
+                if (cancelled || sessionAbortController.signal.aborted) return;
                 if (err instanceof WasmModelLoadError && callbacks.onModelLoadError) {
                     callbacks.onModelLoadError(err.message);
                     return;
@@ -325,7 +499,7 @@ export async function startWasmVoiceCapture(callbacks: WasmVoiceCallbacks): Prom
             })
             .finally(() => {
                 cleanupAbort();
-                callbacks.onEnd?.();
+                emitEndOnce();
             });
     });
 

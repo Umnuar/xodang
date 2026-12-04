@@ -3,9 +3,11 @@ import {
     clearDictionaryStore,
     isDictionaryStoreSupported,
     readStoredChunk,
+    readStoredCloudDictionary,
     readStoredManifest,
     unpackVocabTuples,
     writeStoredChunk,
+    writeStoredCloudDictionary,
     writeStoredManifest,
     type StaticDictManifest
 } from '@/services/dictionary-store.service';
@@ -13,8 +15,11 @@ import {
     clearSheetsCache,
     fetchDictionaryData,
     fetchSheetValues,
+    mergeSupabaseDictionaryRows,
+    onDictionaryUpdated,
     syncStaticCorpusDelta
 } from '@/services/sheets.service';
+import * as supabaseService from '@/services/supabase.service';
 import { eventBus } from '@/utils/event-bus';
 
 function installMockLocalStorage() {
@@ -113,31 +118,33 @@ function installMockIndexedDb() {
         close: () => {}
     };
 
+    const openSpy = vi.fn(() => {
+        const openReq: {
+            result: typeof dbApi;
+            error: Error | null;
+            onupgradeneeded: ((ev: unknown) => void) | null;
+            onsuccess: ((ev: unknown) => void) | null;
+            onerror: ((ev: unknown) => void) | null;
+        } = {
+            result: dbApi,
+            error: null,
+            onupgradeneeded: null,
+            onsuccess: null,
+            onerror: null
+        };
+        queueMicrotask(() => {
+            openReq.onupgradeneeded?.({});
+            openReq.onsuccess?.({});
+        });
+        return openReq;
+    });
+
     const mockIndexedDb = {
-        open: () => {
-            const openReq: {
-                result: typeof dbApi;
-                error: Error | null;
-                onupgradeneeded: ((ev: unknown) => void) | null;
-                onsuccess: ((ev: unknown) => void) | null;
-                onerror: ((ev: unknown) => void) | null;
-            } = {
-                result: dbApi,
-                error: null,
-                onupgradeneeded: null,
-                onsuccess: null,
-                onerror: null
-            };
-            queueMicrotask(() => {
-                openReq.onupgradeneeded?.({});
-                openReq.onsuccess?.({});
-            });
-            return openReq;
-        }
+        open: openSpy
     };
 
     vi.stubGlobal('indexedDB', mockIndexedDb);
-    return stores;
+    return { stores, openSpy, dbApi };
 }
 
 function buildManifest(hashes: { words: string; phrases: string }): StaticDictManifest {
@@ -296,5 +303,172 @@ describe('dictionary-store and delta sync', () => {
         const smallResult = await fetchSheetValues({ range: 'Data_Chat!A2:B', apiKey: 'k' });
         expect(smallResult).toEqual(smallRows);
         expect(mockStorage.length).toBe(1);
+    });
+
+    it('reuses a singleton IDB connection across reads, writes, cloud overlay, and clear', async () => {
+        const { openSpy, dbApi } = installMockIndexedDb();
+
+        await writeStoredChunk('words', [['ăn', 'ka']], 'w1');
+        expect((await readStoredChunk('words'))?.sha256).toBe('w1');
+        await writeStoredCloudDictionary([{ viet: 'nhà', ethnic: 'hnam', kind: 'word' }], 'sig-1');
+        const cloud = await readStoredCloudDictionary();
+        expect(cloud?.entries).toHaveLength(1);
+        expect(cloud?.signature).toBe('sig-1');
+        expect(openSpy).toHaveBeenCalledTimes(1);
+
+        (dbApi as unknown as { onclose?: () => void }).onclose?.();
+        await clearDictionaryStore();
+        expect(openSpy).toHaveBeenCalledTimes(2);
+        expect(await readStoredCloudDictionary()).toBeNull();
+    });
+
+    it('retries opening IndexedDB after a synchronous failure', async () => {
+        const { openSpy } = installMockIndexedDb();
+        openSpy.mockImplementationOnce(() => { throw new DOMException('Blocked', 'SecurityError'); });
+
+        expect(await writeStoredChunk('words', [['ăn', 'ka']], 'w1')).toBe(false);
+        expect(await writeStoredChunk('words', [['ăn', 'ka']], 'w1')).toBe(true);
+        expect(openSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns cached IDB corpus immediately without blocking on slow Supabase and persists cloud overlay in background', async () => {
+        installMockIndexedDb();
+        await writeStoredChunk('words', [['ăn', 'ka']], 'w1');
+        await writeStoredChunk('phrases', [['uống nước', 'ngă dak']], 'p1');
+        await writeStoredManifest(buildManifest({ words: 'w1', phrases: 'p1' }));
+
+        let resolveSupabase!: (rows: supabaseService.SupabaseDictionaryRow[]) => void;
+        const supabasePending = new Promise<supabaseService.SupabaseDictionaryRow[]>((resolve) => {
+            resolveSupabase = resolve;
+        });
+
+        vi.spyOn(supabaseService, 'isSupabaseConfigured').mockReturnValue(true);
+        const fetchSbSpy = vi.spyOn(supabaseService, 'fetchSupabaseDictionaryEntries').mockReturnValue(supabasePending);
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(buildManifest({ words: 'w1', phrases: 'p1' })), { status: 200 })));
+
+        const notifiedBatches: number[] = [];
+        const off = onDictionaryUpdated((entries) => {
+            notifiedBatches.push(entries.length);
+        });
+
+        const immediate = await fetchDictionaryData();
+        expect(immediate).toHaveLength(2);
+        expect(fetchSbSpy).toHaveBeenCalledTimes(1);
+        expect(notifiedBatches).toEqual([]);
+
+        resolveSupabase([
+            {
+                id: 99,
+                viet: 'rừng',
+                ethnic: 'bri',
+                pronunciation: 'bri',
+                audio_url: 'drv-bri',
+                example_viet: '',
+                example_ethnic: '',
+                topic: '',
+                dak_to_variant: '',
+                vov4_variant: '',
+                status: 'approved',
+                entry_kind: 'word',
+                is_hidden: false,
+                source_index: null
+            }
+        ]);
+
+        await vi.waitFor(async () => {
+            expect(notifiedBatches).toEqual([3]);
+            const storedCloud = await readStoredCloudDictionary();
+            expect(storedCloud?.entries).toHaveLength(3);
+        });
+        off();
+
+        clearSheetsCache(false);
+        fetchSbSpy.mockImplementation(() => new Promise(() => {}));
+        const warmCloud = await fetchDictionaryData();
+        expect(warmCloud).toHaveLength(3);
+        expect(warmCloud[0].viet).toBe('rừng');
+    });
+
+    it('counts only visible Supabase rows for replacement threshold in mergeSupabaseDictionaryRows', () => {
+        const baseEntries = Array.from({ length: 120 }, (_, i) => ({
+            viet: `từ ${i}`,
+            ethnic: `xd ${i}`,
+            kind: 'word' as const
+        }));
+        const hiddenRows: supabaseService.SupabaseDictionaryRow[] = Array.from({ length: 110 }, (_, i) => ({
+            id: i + 1,
+            viet: `ẩn ${i}`,
+            ethnic: `hidden ${i}`,
+            pronunciation: '',
+            audio_url: '',
+            example_viet: '',
+            example_ethnic: '',
+            topic: '',
+            dak_to_variant: '',
+            vov4_variant: '',
+            status: 'approved',
+            entry_kind: 'word',
+            is_hidden: true,
+            source_index: i
+        }));
+        const visibleRow: supabaseService.SupabaseDictionaryRow = {
+            id: 500,
+            viet: 'mới',
+            ethnic: 'nao',
+            pronunciation: '',
+            audio_url: '',
+            example_viet: '',
+            example_ethnic: '',
+            topic: '',
+            dak_to_variant: '',
+            vov4_variant: '',
+            status: 'approved',
+            entry_kind: 'word',
+            is_hidden: false,
+            source_index: null
+        };
+
+        const merged = mergeSupabaseDictionaryRows(baseEntries, [...hiddenRows, visibleRow]);
+        expect(merged).toHaveLength(121);
+        expect(merged[0].viet).toBe('mới');
+    });
+
+    it('does not downgrade cloud overlay cache when static delta hash changes', async () => {
+        installMockIndexedDb();
+        await writeStoredChunk('words', [['ăn', 'ka']], 'w1');
+        await writeStoredChunk('phrases', [['uống nước', 'ngă dak']], 'p1');
+        await writeStoredManifest(buildManifest({ words: 'w1', phrases: 'p1' }));
+        await writeStoredCloudDictionary([
+            { viet: 'từ cloud', ethnic: 'cloud-xd', kind: 'word' },
+            { viet: 'ăn', ethnic: 'ka', kind: 'word' },
+            { viet: 'uống nước', ethnic: 'ngă dak', kind: 'phrase' }
+        ]);
+
+        vi.spyOn(supabaseService, 'isSupabaseConfigured').mockReturnValue(false);
+        const manifestV2 = buildManifest({ words: 'w2', phrases: 'p1' });
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.endsWith('/dict-manifest.json')) {
+                    return new Response(JSON.stringify(manifestV2), { status: 200 });
+                }
+                if (url.includes('/words.json')) {
+                    return new Response(JSON.stringify([['ăn', 'ka'], ['nước', 'đak']]), { status: 200 });
+                }
+                return new Response('[]', { status: 200 });
+            })
+        );
+
+        const emitted: number[] = [];
+        const off = onDictionaryUpdated((entries) => emitted.push(entries.length));
+        const changed = await syncStaticCorpusDelta();
+        off();
+
+        expect(changed).toBe(true);
+        expect(emitted).toEqual([]);
+        expect((await readStoredChunk('words'))?.sha256).toBe('w2');
+        const current = await fetchDictionaryData();
+        expect(current.some((e) => e.viet === 'từ cloud')).toBe(true);
     });
 });

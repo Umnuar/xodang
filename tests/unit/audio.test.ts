@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     getAudioUrl,
     filterValidDriveIds,
+    fetchAudioPackIndex,
     getOfflineAudioStatus,
     hasOfflineAudioUpdates,
     downloadOfflineAudio,
@@ -49,7 +50,7 @@ describe('Audio & Filename Utility Tests', () => {
 
     it('checks offline audio cache status in O(1) using a single cache.keys() call', async () => {
         const keysMock = vi.fn().mockResolvedValue([
-            { url: 'https://umnuar.github.io/xodang/audio/id1.webm' },
+            { url: new URL('./audio/id1.webm', window.location.href).href },
             { url: './audio/id3.webm' }
         ]);
         const matchMock = vi.fn();
@@ -339,5 +340,153 @@ describe('Audio & Filename Utility Tests', () => {
         });
         Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
         expect(shouldAutoDownloadOfflineAudio()).toBe(false);
+    });
+
+    it('preserves full Supabase audio URLs across cache check and prune while removing obsolete entries', async () => {
+        const supabaseUrl = 'https://proj.supabase.co/storage/v1/object/public/audio/word_cloud.webm?v=new';
+        const obsoleteSupabaseUrl = 'https://proj.supabase.co/storage/v1/object/public/audio/word_cloud.webm?v=old';
+        const storedMap = new Map<string, Response>([
+            [obsoleteSupabaseUrl, new Response('old', { status: 200 })]
+        ]);
+
+        const deleteMock = vi.fn(async (req: Request | { url: string } | string) => {
+            const url = typeof req === 'string' ? req : req.url;
+            return storedMap.delete(url);
+        });
+        const putMock = vi.fn(async (url: string, res: Response) => {
+            storedMap.set(url, res);
+        });
+        vi.stubGlobal('caches', {
+            open: vi.fn().mockResolvedValue({
+                keys: vi.fn(async () => Array.from(storedMap.keys()).map((url) => ({ url }))),
+                put: putMock,
+                delete: deleteMock
+            })
+        });
+
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+            if (url === './audio-pack.index.json') {
+                return { ok: false, status: 404 };
+            }
+            if (url === supabaseUrl) {
+                return {
+                    ok: true,
+                    clone: () => new Response('cloud-audio', { status: 200 })
+                };
+            }
+            throw new Error(`Unexpected fetch: ${url}`);
+        }));
+
+        const result = await downloadOfflineAudio([supabaseUrl]);
+        expect(result).toEqual({ cached: 1, total: 1 });
+        expect(storedMap.has(supabaseUrl)).toBe(true);
+        expect(storedMap.has(obsoleteSupabaseUrl)).toBe(false);
+
+        const status = await getOfflineAudioStatus([supabaseUrl]);
+        expect(status).toEqual({ cached: 1, total: 1 });
+    });
+
+    it('aborts pack workers cleanly on QuotaExceededError without falling back to an individual request storm', async () => {
+        const ids = Array.from({ length: 35 }, (_, idx) => `quota_${idx}`);
+        const totalBytes = ids.length * 4;
+        const packed = new Uint8Array(totalBytes);
+        const files: Record<string, [number, number, string]> = {};
+        ids.forEach((id, idx) => {
+            files[id] = [idx * 4, 4, `qh_${idx}`];
+        });
+
+        let putCalls = 0;
+        const putMock = vi.fn(async () => {
+            putCalls++;
+            if (putCalls >= 2) {
+                throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+            }
+        });
+        vi.stubGlobal('caches', {
+            open: vi.fn().mockResolvedValue({
+                keys: vi.fn().mockResolvedValue([]),
+                put: putMock,
+                delete: vi.fn().mockResolvedValue(true)
+            })
+        });
+
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url === './audio-pack.index.json') {
+                return {
+                    ok: true,
+                    json: async () => ({ version: 'v1', totalBytes, count: ids.length, files })
+                };
+            }
+            if (url === './audio-pack.bin') {
+                return {
+                    ok: true,
+                    headers: { get: () => String(totalBytes) },
+                    arrayBuffer: async () => packed.buffer.slice(0)
+                };
+            }
+            throw new Error(`Individual fallback storm triggered for ${url}`);
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const result = await downloadOfflineAudio(ids);
+        expect(result.cached).toBeLessThan(ids.length);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(putCalls).toBeLessThan(ids.length);
+    });
+
+    it('reuses prefetchedPackIndex across update check and download without fetching audio-pack.index.json twice', async () => {
+        const ids = ['reuse_1', 'reuse_2'];
+        const files: Record<string, [number, number, string]> = {
+            reuse_1: [0, 4, 'h1'],
+            reuse_2: [4, 4, 'h2']
+        };
+
+        const putMock = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('caches', {
+            open: vi.fn().mockResolvedValue({
+                keys: vi.fn().mockResolvedValue([]),
+                put: putMock,
+                delete: vi.fn().mockResolvedValue(true)
+            })
+        });
+
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url === './audio-pack.index.json') {
+                return {
+                    ok: true,
+                    json: async () => ({ version: 'v1', totalBytes: 8, count: 2, files })
+                };
+            }
+            return { ok: true, clone: () => ({ ok: true }) };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const packIndex = await fetchAudioPackIndex();
+        const check = await hasOfflineAudioUpdates(ids, packIndex);
+        expect(check).toEqual({ needsSync: true, cached: 0, total: 2 });
+
+        const dl = await downloadOfflineAudio(ids, undefined, packIndex);
+        expect(dl).toEqual({ cached: 2, total: 2 });
+
+        const indexFetchCount = fetchMock.mock.calls.filter((call) => call[0] === './audio-pack.index.json').length;
+        expect(indexFetchCount).toBe(1);
+    });
+
+    it('downloads large sets of external audio URLs on explicit request', async () => {
+        const urls = Array.from({ length: 35 }, (_, index) => `https://example.supabase.co/audio/${index}.webm`);
+        const put = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('caches', {
+            open: vi.fn().mockResolvedValue({ keys: vi.fn().mockResolvedValue([]), put })
+        });
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+        const fetchAudio = vi.fn(async () => new Response('audio'));
+        vi.stubGlobal('fetch', fetchAudio);
+
+        expect(await downloadOfflineAudio(urls, undefined, null)).toEqual({ cached: 35, total: 35 });
+        expect(fetchAudio).toHaveBeenCalledTimes(35);
+        expect(put).toHaveBeenCalledTimes(35);
     });
 });

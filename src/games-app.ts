@@ -6,12 +6,14 @@ import '@/styles/features/games.css';
 import gamesHtml from '@/features/games/games.html?raw';
 import { initGames, launchGame, type GameId } from '@/features/games/games';
 import { setGameDictionary } from '@/features/games/game-data';
-import { fetchDictionaryData } from '@/services/sheets.service';
+import { fetchDictionaryData, onDictionaryUpdated } from '@/services/sheets.service';
+import type { DictionaryEntry } from '@/services/dictionary.service';
 import { isDarkMode, setDarkMode } from '@/services/storage.service';
 import { initOfflineIndicator } from '@/components/offline-indicator';
 import { getLucideIcon } from '@/utils/icons';
 
 const VALID_GAME_IDS = new Set<GameId>(['game1', 'game2', 'game3', 'game4']);
+let unsubscribeDictionary: (() => void) | undefined;
 
 function applyGamesThemeUI(toggleBtn: HTMLElement | null, isDark: boolean): void {
     document.documentElement.classList.toggle('dark-mode', isDark);
@@ -78,18 +80,6 @@ export async function bootstrapGamesApp(): Promise<void> {
         launchGame(playParam, 1, 0);
     }
 
-    try {
-        const entries = await fetchDictionaryData();
-        if (Array.isArray(entries) && entries.length >= 4) {
-            setGameDictionary(entries);
-            const statusEl = document.getElementById('gamesVocabStatus');
-            if (statusEl) {
-                statusEl.textContent = `${entries.length.toLocaleString('vi-VN')} từ vựng`;
-            }
-        }
-    } catch {
-    }
-
     if ('serviceWorker' in navigator) {
         const registerSw = () => {
             navigator.serviceWorker.register('./service-worker.js').catch(() => {});
@@ -99,6 +89,28 @@ export async function bootstrapGamesApp(): Promise<void> {
         } else {
             window.addEventListener('load', registerSw, { once: true });
         }
+    }
+
+    const statusEl = root.querySelector('#gamesVocabStatus');
+    const applyDictionary = (entries: DictionaryEntry[]): void => {
+        if (entries.length >= 4) {
+            setGameDictionary(entries);
+            if (statusEl) {
+                statusEl.textContent = `${entries.length.toLocaleString('vi-VN')} từ vựng`;
+            }
+        }
+    };
+    let receivedCorpusUpdate = false;
+    unsubscribeDictionary?.();
+    const unsubscribe = onDictionaryUpdated((entries) => {
+        receivedCorpusUpdate = true;
+        applyDictionary(entries);
+    });
+    unsubscribeDictionary = unsubscribe;
+    try {
+        const entries = await fetchDictionaryData();
+        if (!receivedCorpusUpdate && unsubscribeDictionary === unsubscribe) applyDictionary(entries);
+    } catch {
     }
 }
 

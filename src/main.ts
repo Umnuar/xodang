@@ -211,7 +211,24 @@ function dismissAppLoading(): void {
     window.dispatchEvent(new Event('appLoadingComplete'));
 }
 
+function registerServiceWorker(): void {
+    if (!('serviceWorker' in navigator)) {
+        return;
+    }
+    const registerSw = () => {
+        navigator.serviceWorker.register('./service-worker.js').catch(err => {
+            console.warn('[SW] Registration failed:', err);
+        });
+    };
+    if (document.readyState === 'complete') {
+        registerSw();
+    } else {
+        window.addEventListener('load', registerSw, { once: true });
+    }
+}
+
 export async function bootstrap(): Promise<void> {
+    registerServiceWorker();
     mountMarkup();
 
     initNavbar();
@@ -248,7 +265,7 @@ export async function bootstrap(): Promise<void> {
         void ensureChatLoaded(true).catch(() => {});
     });
 
-    await initHome();
+    void initHome();
     dismissAppLoading();
     initOnboarding();
 
@@ -258,30 +275,6 @@ export async function bootstrap(): Promise<void> {
     window.addEventListener('online', () => {
         void flushContributionOutbox().catch(() => {});
     });
-
-    const scheduleIdleChat = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
-    if (typeof scheduleIdleChat === 'function') {
-        scheduleIdleChat(() => {
-            void ensureChatLoaded(false).catch(() => {});
-        });
-    } else {
-        setTimeout(() => {
-            void ensureChatLoaded(false).catch(() => {});
-        }, 1500);
-    }
-
-    if ('serviceWorker' in navigator) {
-        const registerSw = () => {
-            navigator.serviceWorker.register('./service-worker.js').catch(err => {
-                console.warn('[SW] Registration failed:', err);
-            });
-        };
-        if (document.readyState === 'complete') {
-            registerSw();
-        } else {
-            window.addEventListener('load', registerSw, { once: true });
-        }
-    }
 }
 
 if (document.readyState === 'loading') {

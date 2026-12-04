@@ -8,17 +8,36 @@ const MAX_OUTBOX_ITEMS = 25;
 const MAX_OUTBOX_BYTES = 50 * 1024 * 1024;
 
 let isFlushing = false;
+let outboxDbPromise: Promise<IDBDatabase | null> | null = null;
+let cachedIndexedDbRef: IDBFactory | null = null;
 
 function isIndexedDbSupported(): boolean {
     return typeof indexedDB !== 'undefined' && indexedDB !== null;
 }
 
+function resetOutboxDbPromise(expected?: Promise<IDBDatabase | null>): void {
+    if (!expected || outboxDbPromise === expected) {
+        outboxDbPromise = null;
+    }
+}
+
 function openOutboxDatabase(): Promise<IDBDatabase | null> {
     if (!isIndexedDbSupported()) {
+        outboxDbPromise = null;
+        cachedIndexedDbRef = null;
         return Promise.resolve(null);
     }
 
-    return new Promise((resolve) => {
+    if (cachedIndexedDbRef !== indexedDB) {
+        outboxDbPromise = null;
+        cachedIndexedDbRef = indexedDB;
+    }
+
+    if (outboxDbPromise) {
+        return outboxDbPromise;
+    }
+
+    const pendingPromise = new Promise<IDBDatabase | null>((resolve) => {
         try {
             const request = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -30,7 +49,19 @@ function openOutboxDatabase(): Promise<IDBDatabase | null> {
             };
 
             request.onsuccess = () => {
-                resolve(request.result);
+                const db = request.result;
+                if (outboxDbPromise !== pendingPromise) {
+                    db.close();
+                    return;
+                }
+                db.onclose = () => {
+                    resetOutboxDbPromise(pendingPromise);
+                };
+                db.onversionchange = () => {
+                    resetOutboxDbPromise(pendingPromise);
+                    db.close();
+                };
+                resolve(db);
             };
 
             request.onerror = () => {
@@ -38,12 +69,19 @@ function openOutboxDatabase(): Promise<IDBDatabase | null> {
             };
 
             request.onblocked = () => {
+                resetOutboxDbPromise(pendingPromise);
                 resolve(null);
             };
         } catch {
             resolve(null);
         }
+    }).then((db) => {
+        if (!db) resetOutboxDbPromise(pendingPromise);
+        return db;
     });
+
+    outboxDbPromise = pendingPromise;
+    return pendingPromise;
 }
 
 function isValidContributionItem(value: unknown): value is ContributionItem {
@@ -69,6 +107,38 @@ function getBlobSize(blob: unknown): number {
     return 0;
 }
 
+function deleteItemAndReadCount(db: IDBDatabase, id: string): Promise<number | null> {
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            let remaining = 0;
+            const deleteReq = store.delete(id);
+
+            deleteReq.onsuccess = () => {
+                const countReq = store.count();
+                countReq.onsuccess = () => {
+                    remaining = typeof countReq.result === 'number' ? countReq.result : 0;
+                };
+            };
+
+            tx.oncomplete = () => {
+                resolve(remaining);
+            };
+
+            tx.onerror = () => {
+                resolve(null);
+            };
+
+            tx.onabort = () => {
+                resolve(null);
+            };
+        } catch {
+            resolve(null);
+        }
+    });
+}
+
 export async function getOutboxCount(): Promise<number> {
     const db = await openOutboxDatabase();
     if (!db) return 0;
@@ -85,21 +155,17 @@ export async function getOutboxCount(): Promise<number> {
             };
 
             tx.oncomplete = () => {
-                db.close();
                 resolve(count);
             };
 
             tx.onerror = () => {
-                db.close();
                 resolve(0);
             };
 
             tx.onabort = () => {
-                db.close();
                 resolve(0);
             };
         } catch {
-            db.close();
             resolve(0);
         }
     });
@@ -124,21 +190,17 @@ export async function listOutboxItems(): Promise<ContributionItem[]> {
             };
 
             tx.oncomplete = () => {
-                db.close();
                 resolve(items);
             };
 
             tx.onerror = () => {
-                db.close();
                 resolve([]);
             };
 
             tx.onabort = () => {
-                db.close();
                 resolve([]);
             };
         } catch {
-            db.close();
             resolve([]);
         }
     });
@@ -185,22 +247,18 @@ export async function enqueueContribution(item: ContributionItem): Promise<void>
             };
 
             tx.oncomplete = () => {
-                db.close();
                 eventBus.emit('outbox:change', nextCount);
                 resolve();
             };
 
             tx.onerror = () => {
-                db.close();
                 reject(limitError || tx.error || new Error('Không thể lưu bản ghi vào hàng đợi ngoại tuyến.'));
             };
 
             tx.onabort = () => {
-                db.close();
                 reject(limitError || tx.error || new Error('Không thể lưu bản ghi vào hàng đợi ngoại tuyến.'));
             };
         } catch (err) {
-            db.close();
             reject(err instanceof Error ? err : new Error('Không thể lưu bản ghi vào hàng đợi ngoại tuyến.'));
         }
     });
@@ -210,34 +268,8 @@ export async function removeOutboxItem(id: string): Promise<void> {
     const db = await openOutboxDatabase();
     if (!db) return;
 
-    await new Promise<void>((resolve) => {
-        try {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            store.delete(id);
-
-            tx.oncomplete = () => {
-                db.close();
-                resolve();
-            };
-
-            tx.onerror = () => {
-                db.close();
-                resolve();
-            };
-
-            tx.onabort = () => {
-                db.close();
-                resolve();
-            };
-        } catch {
-            db.close();
-            resolve();
-        }
-    });
-
-    const remaining = await getOutboxCount();
-    eventBus.emit('outbox:change', remaining);
+    const remaining = await deleteItemAndReadCount(db, id);
+    eventBus.emit('outbox:change', remaining ?? await getOutboxCount());
 }
 
 export async function flushContributionOutbox(): Promise<{ sent: number; failed: number; remaining: number }> {
@@ -256,6 +288,8 @@ export async function flushContributionOutbox(): Promise<{ sent: number; failed:
             return { sent: 0, failed: 0, remaining: 0 };
         }
 
+        const db = await openOutboxDatabase();
+        if (!db) return { sent: 0, failed: 0, remaining: items.length };
         let sent = 0;
         let failed = 0;
 
@@ -273,8 +307,10 @@ export async function flushContributionOutbox(): Promise<{ sent: number; failed:
                     blob: item.blob
                 });
                 if (res && res.success !== false) {
-                    await removeOutboxItem(item.id);
                     sent++;
+                    const remaining = await deleteItemAndReadCount(db, item.id);
+                    if (remaining === null) break;
+                    eventBus.emit('outbox:change', remaining);
                 } else {
                     failed++;
                 }

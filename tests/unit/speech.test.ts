@@ -33,6 +33,8 @@ describe('3-Tier Vietnamese Speech Recognition Waterfall', () => {
     });
 
     afterEach(() => {
+        whisperSttService.disposeWhisperWorker();
+        vi.useRealTimers();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
         delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
@@ -270,5 +272,210 @@ describe('3-Tier Vietnamese Speech Recognition Waterfall', () => {
 
         capturedCbs!.onResult?.('should be ignored');
         expect(onResult).not.toHaveBeenCalled();
+    });
+
+    it('A2-7: handle.cancel aborts the signal passed to startWasmVoiceCapture even without external AbortSignal', async () => {
+        setWasmSpeechCached(true);
+        Object.defineProperty(window.navigator, 'onLine', {
+            configurable: true,
+            value: false
+        });
+        Object.defineProperty(window.navigator, 'mediaDevices', {
+            configurable: true,
+            value: { getUserMedia: vi.fn() }
+        });
+        if (typeof globalThis.Worker === 'undefined') {
+            vi.stubGlobal('Worker', class {});
+        }
+
+        const cancelSessionSpy = vi.fn();
+        let capturedSignal: AbortSignal | undefined;
+        vi.spyOn(whisperSttService, 'startWasmVoiceCapture').mockImplementation(async (cbs) => {
+            capturedSignal = cbs.signal;
+            cbs.onStart?.();
+            return { stop: vi.fn(), cancel: cancelSessionSpy };
+        });
+
+        const handle = await startSmartVietnameseSpeech({});
+        expect(handle.state).toBe('listening');
+        expect(capturedSignal).toBeDefined();
+        expect(capturedSignal!.aborted).toBe(false);
+
+        handle.cancel();
+        expect(capturedSignal!.aborted).toBe(true);
+        expect(cancelSessionSpy).toHaveBeenCalledTimes(1);
+        expect(handle.state).toBe('idle');
+    });
+});
+
+describe('Whisper STT Worker Lifecycle (A2-7, A2-8, A2-13)', () => {
+    class MockWhisperWorker {
+        static instances: MockWhisperWorker[] = [];
+        listeners = new Map<string, Set<(event: any) => void>>();
+        postedMessages: any[] = [];
+        terminate = vi.fn();
+
+        constructor() {
+            MockWhisperWorker.instances.push(this);
+        }
+
+        addEventListener(type: string, listener: (event: any) => void): void {
+            let set = this.listeners.get(type);
+            if (!set) {
+                set = new Set();
+                this.listeners.set(type, set);
+            }
+            set.add(listener);
+        }
+
+        removeEventListener(type: string, listener: (event: any) => void): void {
+            this.listeners.get(type)?.delete(listener);
+        }
+
+        postMessage(message: any): void {
+            this.postedMessages.push(message);
+        }
+
+        emit(type: string, event: any): void {
+            const handlers = Array.from(this.listeners.get(type) || []);
+            for (const handler of handlers) {
+                handler(event);
+            }
+        }
+    }
+
+    let storageMap: Map<string, string>;
+
+    beforeEach(() => {
+        MockWhisperWorker.instances = [];
+        storageMap = new Map<string, string>();
+        Object.defineProperty(window, 'localStorage', {
+            configurable: true,
+            writable: true,
+            value: {
+                getItem: (k: string) => storageMap.get(k) ?? null,
+                setItem: (k: string, v: string) => storageMap.set(k, String(v)),
+                removeItem: (k: string) => storageMap.delete(k),
+                clear: () => storageMap.clear(),
+                get length() {
+                    return storageMap.size;
+                },
+                key: (i: number) => Array.from(storageMap.keys())[i] ?? null
+            }
+        });
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'visible'
+        });
+        vi.stubGlobal('Worker', MockWhisperWorker);
+    });
+
+    afterEach(() => {
+        whisperSttService.disposeWhisperWorker();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'visible'
+        });
+    });
+
+    it('A2-7: terminates and resets broken worker on error and recreates a clean worker on next call', async () => {
+        const firstAttempt = whisperSttService.preloadWhisperModel();
+        expect(MockWhisperWorker.instances).toHaveLength(1);
+        const firstWorker = MockWhisperWorker.instances[0];
+
+        firstWorker.emit('error', { message: 'Worker crashed' });
+
+        await expect(firstAttempt).rejects.toBeInstanceOf(whisperSttService.WasmModelLoadError);
+        expect(firstWorker.terminate).toHaveBeenCalledTimes(1);
+
+        const secondAttempt = whisperSttService.preloadWhisperModel();
+        expect(MockWhisperWorker.instances).toHaveLength(2);
+        const secondWorker = MockWhisperWorker.instances[1];
+        const requestId = secondWorker.postedMessages[0].requestId;
+
+        secondWorker.emit('message', { data: { type: 'ready', requestId } });
+        await expect(secondAttempt).resolves.toBeUndefined();
+        expect(isWasmSpeechCached()).toBe(true);
+    });
+
+    it('A2-7: aborts preload and terminates worker only when no other active requests remain', async () => {
+        const controllerA = new AbortController();
+        const controllerB = new AbortController();
+
+        const reqA = whisperSttService.preloadWhisperModel(undefined, controllerA.signal);
+        const reqB = whisperSttService.transcribePcmInWorker(new Float32Array(4), controllerB.signal);
+
+        expect(MockWhisperWorker.instances).toHaveLength(1);
+        const worker = MockWhisperWorker.instances[0];
+
+        controllerA.abort();
+        await expect(reqA).rejects.toMatchObject({ name: 'AbortError' });
+        expect(worker.terminate).not.toHaveBeenCalled();
+
+        controllerB.abort();
+        await expect(reqB).rejects.toMatchObject({ name: 'AbortError' });
+        expect(worker.terminate).toHaveBeenCalledTimes(1);
+
+        const nextReq = whisperSttService.preloadWhisperModel();
+        expect(MockWhisperWorker.instances).toHaveLength(2);
+        const nextWorker = MockWhisperWorker.instances[1];
+        nextWorker.emit('message', {
+            data: { type: 'ready', requestId: nextWorker.postedMessages[0].requestId }
+        });
+        await expect(nextReq).resolves.toBeUndefined();
+    });
+
+    it('A2-7: disposes idle worker automatically after WHISPER_IDLE_DISPOSE_MS and on prolonged tab hidden', async () => {
+        vi.useFakeTimers();
+
+        const loadPromise = whisperSttService.preloadWhisperModel();
+        const worker1 = MockWhisperWorker.instances[0];
+        worker1.emit('message', {
+            data: { type: 'ready', requestId: worker1.postedMessages[0].requestId }
+        });
+        await loadPromise;
+
+        vi.advanceTimersByTime(whisperSttService.WHISPER_IDLE_DISPOSE_MS - 1);
+        expect(worker1.terminate).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1);
+        expect(worker1.terminate).toHaveBeenCalledTimes(1);
+
+        const loadPromise2 = whisperSttService.preloadWhisperModel();
+        const worker2 = MockWhisperWorker.instances[1];
+        worker2.emit('message', {
+            data: { type: 'ready', requestId: worker2.postedMessages[0].requestId }
+        });
+        await loadPromise2;
+
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'hidden'
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        vi.advanceTimersByTime(whisperSttService.WHISPER_HIDDEN_DISPOSE_MS - 5_000);
+        expect(worker2.terminate).not.toHaveBeenCalled();
+
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'visible'
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        vi.advanceTimersByTime(10_000);
+        expect(worker2.terminate).not.toHaveBeenCalled();
+
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'hidden'
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        vi.advanceTimersByTime(whisperSttService.WHISPER_HIDDEN_DISPOSE_MS);
+        expect(worker2.terminate).toHaveBeenCalledTimes(1);
     });
 });

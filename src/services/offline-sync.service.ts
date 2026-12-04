@@ -180,22 +180,27 @@ export async function sendContribution(data: {
     return { success: true, message: 'Đã gửi yêu cầu đóng góp tới máy chủ' };
 }
 
-async function getCachedAudioFilenameSet(cache: Cache): Promise<Set<string>> {
-    const cachedFilenames = new Set<string>();
-    const cachedRequests = await cache.keys();
-    for (const req of cachedRequests) {
-        const rawUrl = typeof req === 'string' ? req : req.url;
-        const cleanPath = rawUrl.split('?')[0].split('#')[0];
-        const filename = cleanPath.substring(cleanPath.lastIndexOf('/') + 1);
-        if (filename) {
-            cachedFilenames.add(filename);
-        }
+function resolveCanonicalAudioUrl(rawUrl: string): string {
+    if (!rawUrl) return '';
+    try {
+        const url = new URL(rawUrl, window.location.href);
+        url.hash = '';
+        return url.href;
+    } catch {
+        return '';
     }
-    return cachedFilenames;
 }
 
-function isDriveIdCached(id: string, cachedFilenames: Set<string>): boolean {
-    return cachedFilenames.has(`${encodeURIComponent(id)}.webm`) || cachedFilenames.has(`${id}.webm`);
+function getAudioCacheKey(request: Request): string {
+    return resolveCanonicalAudioUrl(request.url);
+}
+
+async function getCachedAudioLookup(cache: Cache): Promise<Set<string>> {
+    return new Set((await cache.keys()).map(getAudioCacheKey).filter(Boolean));
+}
+
+function isDriveIdCached(id: string, lookup: Set<string>): boolean {
+    return lookup.has(resolveCanonicalAudioUrl(getAudioUrl(id)));
 }
 
 export interface AudioPackIndex {
@@ -208,6 +213,7 @@ export interface AudioPackIndex {
 const AUDIO_PACK_INDEX_URL = './audio-pack.index.json';
 const AUDIO_PACK_BIN_URL = './audio-pack.bin';
 const PACK_DOWNLOAD_THRESHOLD = 30;
+const PACK_CACHE_WRITE_CONCURRENCY = 4;
 
 let activeAudioSync: Promise<{ cached: number; total: number }> | null = null;
 const activeProgressListeners = new Set<(loaded: number, total: number, percent: number) => void>();
@@ -232,7 +238,19 @@ export function shouldAutoDownloadOfflineAudio(): boolean {
     return true;
 }
 
-async function fetchAudioPackIndex(): Promise<AudioPackIndex | null> {
+function isQuotaExceededError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const candidate = err as { name?: string; code?: number; message?: string };
+    return (
+        candidate.name === 'QuotaExceededError' ||
+        candidate.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        candidate.code === 22 ||
+        candidate.code === 1014 ||
+        (typeof candidate.message === 'string' && /quota/i.test(candidate.message))
+    );
+}
+
+export async function fetchAudioPackIndex(): Promise<AudioPackIndex | null> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), Math.min(APP_CONFIG.REQUEST_TIMEOUT_MS, 5000));
     try {
@@ -264,7 +282,9 @@ async function readResponseBytes(
     onFraction: (fraction: number) => void
 ): Promise<ArrayBuffer> {
     const contentLenHeader = response.headers?.get('content-length');
-    const expectedTotal = contentLenHeader ? parseInt(contentLenHeader, 10) || totalBytesHint : totalBytesHint;
+    const parsedHeaderLength = contentLenHeader ? Number.parseInt(contentLenHeader, 10) : 0;
+    const contentLength = Number.isFinite(parsedHeaderLength) && parsedHeaderLength > 0 ? parsedHeaderLength : 0;
+    const expectedTotal = contentLength || totalBytesHint;
     if (!response.body || typeof response.body.getReader !== 'function') {
         const buf = await response.arrayBuffer();
         onFraction(1);
@@ -272,6 +292,29 @@ async function readResponseBytes(
     }
 
     const reader = response.body.getReader();
+    if (contentLength > 0) {
+        let buffer = new Uint8Array(contentLength);
+        let offset = 0;
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+                if (offset + value.byteLength > buffer.byteLength) {
+                    const grown = new Uint8Array(Math.max(buffer.byteLength * 2, offset + value.byteLength));
+                    grown.set(buffer.subarray(0, offset), 0);
+                    buffer = grown;
+                }
+                buffer.set(value, offset);
+                offset += value.byteLength;
+                if (expectedTotal > 0) {
+                    onFraction(Math.min(1, offset / expectedTotal));
+                }
+            }
+        }
+        onFraction(1);
+        return offset === buffer.byteLength ? buffer.buffer : buffer.slice(0, offset).buffer;
+    }
+
     const chunks: Uint8Array[] = [];
     let received = 0;
     while (true) {
@@ -302,25 +345,15 @@ async function pruneObsoleteAudioCache(
     storedHashes: Record<string, string>
 ): Promise<boolean> {
     let hashesChanged = false;
-    const requests = await cache.keys();
-    for (const req of requests) {
-        const rawUrl = typeof req === 'string' ? req : req.url;
-        const cleanPath = rawUrl.split('?')[0].split('#')[0];
-        const filename = cleanPath.substring(cleanPath.lastIndexOf('/') + 1);
-        if (!filename.endsWith('.webm')) continue;
-        const rawStem = filename.slice(0, -5);
-        let decodedStem = rawStem;
-        try {
-            decodedStem = decodeURIComponent(rawStem);
-        } catch {
-            decodedStem = rawStem;
-        }
-        if (!validIdSet.has(rawStem) && !validIdSet.has(decodedStem)) {
-            if (typeof cache.delete === 'function') {
-                await cache.delete(req);
+    const validUrlSet = new Set(Array.from(validIdSet, (id) => resolveCanonicalAudioUrl(getAudioUrl(id))));
+    if (typeof cache.delete === 'function') {
+        for (const request of await cache.keys()) {
+            if (!validUrlSet.has(getAudioCacheKey(request))) {
+                await cache.delete(request);
             }
         }
     }
+
     for (const key of Object.keys(storedHashes)) {
         if (!validIdSet.has(key)) {
             delete storedHashes[key];
@@ -332,11 +365,11 @@ async function pruneObsoleteAudioCache(
 
 function isEntryUpToDate(
     id: string,
-    cachedFilenames: Set<string>,
+    lookup: Set<string>,
     storedHashes: Record<string, string>,
     packIndex: AudioPackIndex | null
 ): boolean {
-    if (!isDriveIdCached(id, cachedFilenames)) {
+    if (!isDriveIdCached(id, lookup)) {
         return false;
     }
     const indexEntry = packIndex?.files[id];
@@ -355,10 +388,10 @@ export async function getOfflineAudioStatus(
     }
     try {
         const cache = await caches.open(APP_CONFIG.AUDIO_CACHE_NAME);
-        const cachedFilenames = await getCachedAudioFilenameSet(cache);
+        const lookup = await getCachedAudioLookup(cache);
         let cached = 0;
         for (const id of validIds) {
-            if (isDriveIdCached(id, cachedFilenames)) {
+            if (isDriveIdCached(id, lookup)) {
                 cached++;
             }
         }
@@ -369,7 +402,8 @@ export async function getOfflineAudioStatus(
 }
 
 export async function hasOfflineAudioUpdates(
-    driveIds: Array<string | undefined | null>
+    driveIds: Array<string | undefined | null>,
+    prefetchedPackIndex?: AudioPackIndex | null
 ): Promise<{ needsSync: boolean; cached: number; total: number }> {
     const validIds = filterValidDriveIds(driveIds);
     const total = validIds.length;
@@ -378,13 +412,15 @@ export async function hasOfflineAudioUpdates(
     }
     try {
         const cache = await caches.open(APP_CONFIG.AUDIO_CACHE_NAME);
-        const cachedFilenames = await getCachedAudioFilenameSet(cache);
+        const lookup = await getCachedAudioLookup(cache);
         const storedHashes = getStorageItemByKey<Record<string, string>>(STORAGE_KEYS.AUDIO_PACK_HASHES, {});
         const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-        const packIndex = isOnline ? await fetchAudioPackIndex() : null;
+        const packIndex = prefetchedPackIndex !== undefined
+            ? prefetchedPackIndex
+            : (isOnline ? await fetchAudioPackIndex() : null);
         let upToDate = 0;
         for (const id of validIds) {
-            if (isEntryUpToDate(id, cachedFilenames, storedHashes, packIndex)) {
+            if (isEntryUpToDate(id, lookup, storedHashes, packIndex)) {
                 upToDate++;
             }
         }
@@ -402,38 +438,61 @@ function notifyProgress(loaded: number, total: number, percent: number): void {
     activeProgressListeners.forEach(listener => listener(loaded, total, percent));
 }
 
+function createThrottledProgressEmitter(): (loaded: number, total: number, percent: number, force?: boolean) => void {
+    let lastReportedPercent = -1;
+    return (loaded: number, total: number, percent: number, force: boolean = false) => {
+        const flooredPercent = Math.max(0, Math.min(100, Math.floor(percent)));
+        if (!force && flooredPercent === lastReportedPercent) {
+            return;
+        }
+        lastReportedPercent = flooredPercent;
+        notifyProgress(loaded, total, flooredPercent);
+    };
+}
+
 async function fetchIndividualAudioIds(
     ids: string[],
     cache: Cache,
     storedHashes: Record<string, string>,
     packIndex: AudioPackIndex | null,
     baseLoaded: number,
-    total: number
-): Promise<number> {
-    if (ids.length === 0) return 0;
+    total: number,
+    emitProgress: (loaded: number, total: number, percent: number, force?: boolean) => void
+): Promise<{ added: number; quotaExceeded: boolean }> {
+    if (ids.length === 0) return { added: 0, quotaExceeded: false };
     const queue = [...ids];
     let loaded = baseLoaded;
     let added = 0;
-    const concurrency = 5;
+    let aborted = false;
+    let quotaExceeded = false;
+    const abortController = new AbortController();
+    const concurrency = 4;
 
     async function worker(): Promise<void> {
-        while (queue.length > 0) {
+        while (!aborted && queue.length > 0) {
             const id = queue.shift()!;
             const url = getAudioUrl(id);
-            if (url) {
-                try {
-                    const res = await fetch(url, { cache: 'no-store' });
-                    if (res.ok) {
-                        await cache.put(url, res.clone());
-                        const entry = packIndex?.files[id];
-                        if (entry) {
-                            storedHashes[id] = entry[2];
-                        }
-                        added++;
-                        loaded++;
-                        notifyProgress(loaded, total, Math.round((loaded / total) * 100));
+            if (!url) continue;
+            try {
+                const res = await fetch(url, { cache: 'no-store', signal: abortController.signal });
+                if (aborted) break;
+                if (res.ok) {
+                    await cache.put(url, res.clone());
+                    const entry = packIndex?.files[id];
+                    if (entry) {
+                        storedHashes[id] = entry[2];
                     }
-                } catch {
+                    added++;
+                    loaded++;
+                    emitProgress(loaded, total, (loaded / total) * 100, loaded >= total);
+                }
+            } catch (err) {
+                if (isQuotaExceededError(err)) {
+                    quotaExceeded = true;
+                    aborted = true;
+                    queue.length = 0;
+                    abortController.abort();
+                    break;
                 }
             }
         }
@@ -441,23 +500,25 @@ async function fetchIndividualAudioIds(
 
     const workers = Array.from({ length: Math.min(concurrency, ids.length) }, () => worker());
     await Promise.all(workers);
-    return added;
+    return { added, quotaExceeded };
 }
 
 async function executeOfflineAudioDownload(
-    validIds: string[]
+    validIds: string[],
+    prefetchedPackIndex?: AudioPackIndex | null
 ): Promise<{ cached: number; total: number }> {
     const total = validIds.length;
     const validIdSet = new Set(validIds);
+    const emitProgress = createThrottledProgressEmitter();
     const cache = await caches.open(APP_CONFIG.AUDIO_CACHE_NAME);
-    const cachedFilenames = await getCachedAudioFilenameSet(cache);
+    const lookup = await getCachedAudioLookup(cache);
     const storedHashes = getStorageItemByKey<Record<string, string>>(STORAGE_KEYS.AUDIO_PACK_HASHES, {});
-    const packIndex = await fetchAudioPackIndex();
+    const packIndex = prefetchedPackIndex !== undefined ? prefetchedPackIndex : await fetchAudioPackIndex();
 
     let upToDateCount = 0;
     const needsDownload: string[] = [];
     for (const id of validIds) {
-        if (isEntryUpToDate(id, cachedFilenames, storedHashes, packIndex)) {
+        if (isEntryUpToDate(id, lookup, storedHashes, packIndex)) {
             upToDateCount++;
         } else {
             needsDownload.push(id);
@@ -469,7 +530,7 @@ async function executeOfflineAudioDownload(
         if (pruned) {
             setStorageItemByKey(STORAGE_KEYS.AUDIO_PACK_HASHES, storedHashes);
         }
-        notifyProgress(total, total, 100);
+        emitProgress(total, total, 100, true);
         return { cached: total, total };
     }
 
@@ -477,29 +538,27 @@ async function executeOfflineAudioDownload(
     const packableIds = packIndex
         ? needsDownload.filter(id => Boolean(packIndex.files[id]))
         : [];
-    const remainingAfterPack = packIndex
-        ? needsDownload.filter(id => !packIndex.files[id])
-        : needsDownload;
-
-    let usedPack = false;
+    const packedIds = new Set<string>();
+    let quotaExceeded = false;
     if (packIndex && packableIds.length >= PACK_DOWNLOAD_THRESHOLD) {
         try {
             const packRes = await fetch(AUDIO_PACK_BIN_URL, { cache: 'no-store' });
             if (packRes.ok) {
                 const packBuffer = await readResponseBytes(packRes, packIndex.totalBytes, (fraction) => {
-                    const percent = Math.round(fraction * 60);
-                    notifyProgress(upToDateCount, total, percent);
+                    emitProgress(upToDateCount, total, fraction * 60);
                 });
 
                 const queue = [...packableIds];
-                let processedPack = 0;
+                let aborted = false;
+
                 const putWorker = async (): Promise<void> => {
-                    while (queue.length > 0) {
+                    while (!aborted && queue.length > 0) {
                         const id = queue.shift()!;
                         const entry = packIndex.files[id];
-                        if (!entry) continue;
+                        if (!Array.isArray(entry)) continue;
                         const [offset, len, hash] = entry;
-                        if (offset >= 0 && len > 0 && offset + len <= packBuffer.byteLength) {
+                        if (Number.isSafeInteger(offset) && Number.isSafeInteger(len) &&
+                            offset >= 0 && len > 0 && offset + len <= packBuffer.byteLength) {
                             const slice = packBuffer.slice(offset, offset + len);
                             const response = new Response(slice, {
                                 status: 200,
@@ -508,52 +567,54 @@ async function executeOfflineAudioDownload(
                                     'Content-Length': String(len)
                                 }
                             });
-                            await cache.put(getAudioUrl(id), response);
+                            try {
+                                await cache.put(getAudioUrl(id), response);
+                            } catch (err) {
+                                aborted = true;
+                                queue.length = 0;
+                                if (isQuotaExceededError(err)) {
+                                    quotaExceeded = true;
+                                    break;
+                                }
+                                throw err;
+                            }
                             storedHashes[id] = hash;
+                            packedIds.add(id);
                             cached++;
+                            const writeFraction = packedIds.size / packableIds.length;
+                            emitProgress(cached, total, 60 + writeFraction * 35);
                         }
-                        processedPack++;
-                        const writeFraction = processedPack / packableIds.length;
-                        const overallLoaded = upToDateCount + processedPack;
-                        const overallPercent = Math.min(99, Math.round(60 + writeFraction * 35));
-                        notifyProgress(overallLoaded, total, overallPercent);
                     }
                 };
 
-                const putWorkers = Array.from({ length: Math.min(20, packableIds.length) }, () => putWorker());
-                await Promise.all(putWorkers);
-                usedPack = true;
+                const putWorkers = Array.from(
+                    { length: Math.min(PACK_CACHE_WRITE_CONCURRENCY, packableIds.length) },
+                    () => putWorker()
+                );
+                await Promise.allSettled(putWorkers);
             }
-        } catch {
-            usedPack = false;
+        } catch (err) {
+            if (isQuotaExceededError(err)) {
+                quotaExceeded = true;
+            }
         }
     }
 
-    if (usedPack) {
-        if (remainingAfterPack.length > 0) {
-            cached += await fetchIndividualAudioIds(
-                remainingAfterPack,
-                cache,
-                storedHashes,
-                packIndex,
-                upToDateCount + packableIds.length,
-                total
-            );
-        } else {
-            notifyProgress(total, total, 100);
-        }
-    } else {
-        cached += await fetchIndividualAudioIds(
-            needsDownload,
+    if (!quotaExceeded && cached < total) {
+        const individualResult = await fetchIndividualAudioIds(
+            needsDownload.filter(id => !packedIds.has(id)),
             cache,
             storedHashes,
             packIndex,
-            upToDateCount,
-            total
+            cached,
+            total,
+            emitProgress
         );
+        cached += individualResult.added;
     }
 
     if (cached >= total) {
+        emitProgress(total, total, 100);
         await pruneObsoleteAudioCache(cache, validIdSet, storedHashes);
     }
     setStorageItemByKey(STORAGE_KEYS.AUDIO_PACK_HASHES, storedHashes);
@@ -562,7 +623,8 @@ async function executeOfflineAudioDownload(
 
 export async function downloadOfflineAudio(
     driveIds: Array<string | undefined | null>,
-    onProgress?: (loaded: number, total: number, percent: number) => void
+    onProgress?: (loaded: number, total: number, percent: number) => void,
+    prefetchedPackIndex?: AudioPackIndex | null
 ): Promise<{ cached: number; total: number }> {
     const validIds = filterValidDriveIds(driveIds);
     const total = validIds.length;
@@ -578,7 +640,7 @@ export async function downloadOfflineAudio(
     }
 
     if (!activeAudioSync) {
-        activeAudioSync = executeOfflineAudioDownload(validIds).finally(() => {
+        activeAudioSync = executeOfflineAudioDownload(validIds, prefetchedPackIndex).finally(() => {
             activeAudioSync = null;
         });
     }
