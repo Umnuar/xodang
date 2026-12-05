@@ -10,6 +10,7 @@ import { fetchDictionaryData } from '@/services/sheets.service';
 import { getRawStorageItem, setDarkMode } from '@/services/storage.service';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { initOfflineIndicator } from '@/components/offline-indicator';
+import { showToast } from '@/components/toast';
 import { getLucideIcon } from '@/utils/icons';
 
 const VALID_GAME_IDS = new Set<GameId>(['game1', 'game2', 'game3', 'game4']);
@@ -146,6 +147,9 @@ export async function bootstrapGamesApp(): Promise<void> {
         }
         if (!document.body.classList.contains('game-focus-mode')) {
             launchGame(playParam, 1, 0);
+            if (!loadedInTime) {
+                showToast('Ván này đang dùng bộ từ dự phòng.', 'info');
+            }
         }
         return;
     }

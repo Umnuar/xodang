@@ -5,6 +5,7 @@ import {
     isSupabaseConfigured,
     listSupabaseContributions,
     rejectSupabaseContribution,
+    SUPABASE_CONTRIBUTIONS_LIMIT,
     type ContributionStatusOption,
     type EntryKindOption,
     type SupabaseContributionRow
@@ -201,7 +202,7 @@ export async function renderContributionsTab(
             return;
         }
         ctx.setCloudSyncStatus('synced');
-        if (requestedFilter === 'pending') {
+        if (requestedFilter === 'pending' && rows.length < SUPABASE_CONTRIBUTIONS_LIMIT) {
             ctx.setPendingCount(rows.length);
         }
     } catch (err: unknown) {

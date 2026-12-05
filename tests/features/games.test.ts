@@ -17,6 +17,7 @@ import {
     closeAllLeaderboardModals
 } from '@/features/games/leaderboard';
 import { snapshotFallback } from '@snapshot/data';
+import * as sheets from '@/services/sheets.service';
 
 describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
     const originalDictionary = snapshotFallback.dictionary;
@@ -80,6 +81,23 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
 
         const cards = document.querySelectorAll('.memory-card');
         expect(cards.length).toBeGreaterThanOrEqual(8);
+    });
+
+    it('PUB-11: shows the fallback dictionary notice after a deep link enters play mode', async () => {
+        const { bootstrapGamesApp } = await import('@/games-app');
+        const previousUrl = window.location.href;
+        try {
+            window.history.replaceState(null, '', '?play=game1');
+            vi.spyOn(sheets, 'fetchDictionaryData').mockResolvedValue([]);
+            document.body.innerHTML = '<div id="gamesApp"></div>';
+
+            await bootstrapGamesApp();
+
+            expect(getActiveGame()).toBeInstanceOf(Game1Memory);
+            expect(document.querySelector('#toastContainer .toast')?.textContent ?? '').toContain('bộ từ dự phòng');
+        } finally {
+            window.history.replaceState(null, '', previousUrl);
+        }
     });
 
     it('launches Game 2 (Word Catcher) and mounts canvas with loop', () => {

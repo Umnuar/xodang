@@ -567,7 +567,8 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         let resolvePendingFirst!: (res: Response) => void;
         let resolveApprovedSecond!: (res: Response) => void;
         let pendingCallCount = 0;
-        const pendingRows = ['first', 'second'].map((id) => ({
+        const pendingIds = ['first', 'second', ...Array.from({ length: 498 }, (_, idx) => `pending-${idx}`)];
+        const pendingRows = pendingIds.map((id) => ({
             id,
             type: 'vocab',
             entry_kind: 'word',
@@ -601,7 +602,7 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                     return {
                         ok: true,
                         status: 200,
-                        headers: new Headers({ 'Content-Range': '0-0/1' }),
+                        headers: new Headers({ 'Content-Range': '0-0/501' }),
                         text: async () => ''
                     } as Response;
                 }
@@ -726,7 +727,7 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
             expect(inputsAfter.some((i) => i.value === 'Mục cũ trả về trễ')).toBe(false);
 
             const contribNavBadge = dashboardEl.querySelectorAll('.dash-rail-item')[1].querySelector('.dash-pill');
-            expect(contribNavBadge?.textContent).toBe('1 chờ');
+            expect(contribNavBadge?.textContent).toBe('501 chờ');
 
             const pendingTab = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-subtab')).find((b) =>
                 b.textContent === 'Chờ duyệt'
@@ -738,6 +739,8 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                 return card!;
             });
             const secondCard = dashboardEl.querySelector<HTMLElement>('[data-contrib-id="second"]')!;
+            const currentContribBadge = () => dashboardEl.querySelectorAll('.dash-rail-item')[1].querySelector('.dash-pill');
+            expect(currentContribBadge()?.textContent).toBe('501 chờ');
             const draftInput = secondCard.querySelector<HTMLInputElement>('input')!;
             draftInput.value = 'Đang sửa';
             const reject = Array.from(firstCard.querySelectorAll('button')).find((b) => b.textContent === 'Từ chối')!;
@@ -748,6 +751,7 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                 expect(draftInput.isConnected).toBe(true);
                 expect(draftInput.value).toBe('Đang sửa');
                 expect(document.activeElement).toBe(secondCard);
+                expect(currentContribBadge()?.textContent).toBe('500 chờ');
             });
 
         } finally {

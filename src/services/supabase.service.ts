@@ -784,12 +784,14 @@ export async function countSupabasePendingContributions(): Promise<number> {
     return headerTotal ?? 0;
 }
 
+export const SUPABASE_CONTRIBUTIONS_LIMIT = 500;
+
 export async function listSupabaseContributions(
     status: ContributionStatusOption | 'all' = 'pending'
 ): Promise<SupabaseContributionRow[]> {
     const filter = status === 'all' ? '' : `&status=eq.${encodeURIComponent(status)}`;
     const rows = await restRequest<SupabaseContributionRow[]>(
-        `contributions?select=*${filter}&order=created_at.desc&limit=500`,
+        `contributions?select=*${filter}&order=created_at.desc&limit=${SUPABASE_CONTRIBUTIONS_LIMIT}`,
         { requireAdmin: true }
     );
     return Array.isArray(rows) ? rows : [];

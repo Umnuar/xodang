@@ -33,6 +33,7 @@
     --border-subtle-strong: rgba(28, 25, 23, 0.14);
     --border-default: #d6d3d1;
     --border-strong: #a8a29e;
+    --border-input: #78716c;
     --border-focus: #1e7e48;
 
     --color-success: #16a34a;
@@ -143,6 +144,7 @@ body.dark-mode {
     --border-subtle-strong: rgba(255, 255, 255, 0.2);
     --border-default: rgba(255, 255, 255, 0.12);
     --border-strong: rgba(255, 255, 255, 0.22);
+    --border-input: #73757a;
     --border-focus: #34d399;
 
     --color-success: #34d399;

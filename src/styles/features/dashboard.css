@@ -1012,7 +1012,7 @@ body.dashboard-mode #dashboard.dashboard-container,
     min-height: 38px;
     padding: 0.45rem 0.75rem;
     border-radius: var(--radius-md);
-    border: 1px solid var(--border-subtle-strong, var(--border-strong));
+    border: 1px solid var(--border-input);
     background: var(--bg-surface);
     color: var(--text-primary);
     font-family: inherit;
@@ -1882,7 +1882,6 @@ body.dark-mode .dash-input,
 :root.dark-mode .dash-select,
 body.dark-mode .dash-select {
     background: var(--bg-surface-elevated);
-    border-color: var(--border-subtle-strong, var(--border-strong));
 }
 
 :root.dark-mode .dash-btn-danger:hover:not(:disabled),
