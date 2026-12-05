@@ -5,6 +5,7 @@ export type ContentSubTabId = 'quiz' | 'game' | 'chat';
 export type ContributionFilterStatus = 'pending' | 'approved' | 'rejected' | 'all';
 export type EntryKindValue = 'word' | 'phrase' | 'sentence';
 export type EntryKindFilter = 'ALL' | EntryKindValue;
+export type CloudSyncStatus = 'local' | 'configured' | 'synced' | 'fallback';
 
 export type DashboardDatasetName =
     | 'overview'
@@ -161,6 +162,8 @@ export interface KwicJudgment {
     vi: string;
     status: string;
     note: string;
+    word?: string;
+    priority?: string;
 }
 
 export interface TuDienEdit {
@@ -216,6 +219,7 @@ export interface DashboardUiState {
     activeDonutKey: string | null;
     contribStatusFilter: ContributionFilterStatus;
     contribSearch: string;
+    contribPage: number;
     dictSubTab: DictionarySubTabId;
     contentSubTab: ContentSubTabId;
     gameFilter: string;
@@ -241,7 +245,10 @@ export interface DashboardUiState {
     unlocked: boolean;
     adminEmail: string | null;
     isCloudMode: boolean;
+    cloudSyncStatus: CloudSyncStatus;
+    cloudSyncDetail: string;
     pendingContributionsCount: number | null;
+    p0TotalCount: number | null;
 }
 
 export interface DashboardContext {
@@ -261,8 +268,14 @@ export interface DashboardContext {
     ) => boolean;
     savePersisted: () => Promise<void>;
     playAudio: (audioId: string) => void;
+    syncAudioButtons: (playingId?: string | null) => void;
     notify: (msg: string, variant?: 'success' | 'warning' | 'error' | 'info') => void;
     openAuthModal: () => void;
-    refreshAppData: (scope: 'dictionary' | 'quiz' | 'chat' | 'all') => void;
+    refreshAppData: (
+        scope: 'dictionary' | 'quiz' | 'chat' | 'all',
+        options?: { skipPendingCount?: boolean }
+    ) => void;
     setPendingCount: (count: number | null) => void;
+    setCloudSyncStatus: (status: CloudSyncStatus, detail?: string) => void;
+    setP0TotalCount: (count: number) => void;
 }

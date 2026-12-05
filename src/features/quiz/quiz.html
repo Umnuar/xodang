@@ -70,6 +70,7 @@
         </div>
 
         <div class="flashcard-container">
+            <div id="flashcardLiveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
             <div class="flashcard" id="flashcard" role="button" tabindex="0" aria-pressed="false" aria-label="Thẻ từ vựng, nhấn để lật">
                 <div class="card-completion-effect" id="cardCompletionEffect"></div>
 
@@ -168,7 +169,7 @@
         <div class="question-container">
             <div class="question-text" id="questionText"></div>
 
-            <div class="options-container" id="optionsContainer" role="radiogroup" aria-label="Các phương án trả lời"></div>
+            <div class="options-container" id="optionsContainer" role="radiogroup" aria-labelledby="questionText"></div>
         </div>
 
         <div class="quiz-controls">
@@ -253,6 +254,17 @@
                 </svg>
                 <span>Chia sẻ</span>
             </button>
+        </div>
+    </div>
+
+    <div id="quizExitConfirmModal" class="quiz-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="quizExitModalTitle">
+        <div class="quiz-modal-card">
+            <h3 id="quizExitModalTitle">Rời khỏi bài kiểm tra?</h3>
+            <p id="quizExitModalDesc">Bạn đã trả lời một số câu hỏi. Nếu quay lại danh sách chủ đề, kết quả đang làm sẽ không được lưu.</p>
+            <div class="quiz-modal-actions">
+                <button type="button" id="btnCancelQuizExit" class="quiz-control-btn btn-secondary">Tiếp tục làm bài</button>
+                <button type="button" id="btnConfirmQuizExit" class="quiz-control-btn submit-btn">Quay lại chủ đề</button>
+            </div>
         </div>
     </div>
 </section>

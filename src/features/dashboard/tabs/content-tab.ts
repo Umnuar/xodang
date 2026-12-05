@@ -1,5 +1,7 @@
 import {
     createSupabaseChatFaq,
+    createSupabaseGameItem,
+    createSupabaseQuizItem,
     deleteSupabaseChatFaq,
     deleteSupabaseGameItem,
     deleteSupabaseQuizItem,
@@ -9,9 +11,10 @@ import {
     isAdminAuthenticated,
     isSupabaseConfigured,
     updateSupabaseChatFaq,
-    upsertSupabaseGameItem,
-    upsertSupabaseQuizItem
+    updateSupabaseGameItem,
+    updateSupabaseQuizItem
 } from '@/services/supabase.service';
+import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import type {
     ChatReviewItem,
     ContentSubTabId,
@@ -38,8 +41,10 @@ import {
 import {
     createDiacriticKeypad,
     humanizeTrace,
+    nextFieldId,
     openDashboardConfirmModal,
-    renderOrthoBanner
+    renderOrthoBanner,
+    wireSubtabListKeyboard
 } from '../dashboard-shared';
 
 const PAGE_SIZE = 30;
@@ -63,6 +68,25 @@ function formatQuizNote(raw: string): string {
     return humanizeTrace(trimmed);
 }
 
+function getNextSafeNumericId(existingIds: string[]): string {
+    let maxId = 0;
+    for (const rawId of existingIds) {
+        const parsed = Number.parseInt(String(rawId).trim(), 10);
+        if (Number.isFinite(parsed) && parsed > maxId) {
+            maxId = parsed;
+        }
+    }
+    return String(maxId + 1);
+}
+
+function isFormControl(node: HTMLElement): boolean {
+    return (
+        node instanceof HTMLInputElement ||
+        node instanceof HTMLSelectElement ||
+        node instanceof HTMLTextAreaElement
+    );
+}
+
 function openFormModal(options: {
     title: string;
     fields: Array<{ label: string; input: HTMLElement; full?: boolean }>;
@@ -73,24 +97,45 @@ function openFormModal(options: {
     const close = (): void => {
         if (closed) return;
         closed = true;
-        document.removeEventListener('keydown', onKeyDown);
+        closeAccessibleModal(backdrop);
         backdrop.remove();
     };
-    const onKeyDown = (e: KeyboardEvent): void => {
-        if (e.key === 'Escape') {
-            e.stopPropagation();
-            close();
-        }
-    };
+
+    const titleId = nextFieldId('contentModalTitle');
+    const errorBox = el('div', {
+        className: 'dash-warn-banner',
+        role: 'alert',
+        style: { display: 'none' }
+    });
 
     const submitBtn = el('button', {
         type: 'submit',
         className: 'dash-btn dash-btn-primary'
     }, [iconNode('save', 15), el('span', { textContent: options.submitLabel })]);
 
+    let firstControl: HTMLElement | null = null;
+    const fieldNodes = options.fields.map((f) => {
+        if (isFormControl(f.input)) {
+            if (!f.input.id) {
+                f.input.id = nextFieldId('contentField');
+            }
+            if (!firstControl && !(f.input as HTMLInputElement).readOnly) {
+                firstControl = f.input;
+            }
+            return el('div', { className: f.full ? 'dash-field dash-field-full' : 'dash-field' }, [
+                el('label', { className: 'dash-field-label', htmlFor: f.input.id, textContent: f.label }),
+                f.input
+            ]);
+        }
+        return el('div', { className: f.full ? 'dash-field dash-field-full' : 'dash-field' }, [
+            el('span', { className: 'dash-field-label', textContent: f.label }),
+            f.input
+        ]);
+    });
+
     const form = el('form', { className: 'dash-modal dash-modal-wide' }, [
         el('div', { className: 'dash-modal-head' }, [
-            el('h3', { className: 'dash-panel-title', textContent: options.title }),
+            el('h3', { id: titleId, className: 'dash-panel-title', textContent: options.title }),
             el('button', {
                 type: 'button',
                 className: 'dash-icon-btn',
@@ -99,16 +144,8 @@ function openFormModal(options: {
             }, [iconNode('x', 16)])
         ]),
         el('div', { className: 'dash-modal-body' }, [
-            el(
-                'div',
-                { className: 'dash-form-grid' },
-                options.fields.map((f) =>
-                    el('div', { className: f.full ? 'dash-field dash-field-full' : 'dash-field' }, [
-                        el('label', { className: 'dash-field-label', textContent: f.label }),
-                        f.input
-                    ])
-                )
-            )
+            el('div', { className: 'dash-form-grid' }, fieldNodes),
+            errorBox
         ]),
         el('div', { className: 'dash-modal-foot' }, [
             el('button', { type: 'button', className: 'dash-btn', textContent: 'Hủy', onClick: close }),
@@ -119,10 +156,18 @@ function openFormModal(options: {
     form.addEventListener('submit', (e) => {
         e.preventDefault();
         void (async () => {
+            errorBox.style.display = 'none';
+            errorBox.replaceChildren();
             submitBtn.disabled = true;
             try {
                 await options.onSubmit();
                 close();
+            } catch (err: unknown) {
+                const msg = err instanceof Error && err.message
+                    ? err.message
+                    : 'Không thể lưu dữ liệu. Vui lòng kiểm tra lại và thử lại.';
+                errorBox.replaceChildren(iconNode('alert-triangle', 15), el('span', { textContent: msg }));
+                errorBox.style.display = 'flex';
             } finally {
                 submitBtn.disabled = false;
             }
@@ -133,22 +178,27 @@ function openFormModal(options: {
         className: 'dash-modal-backdrop open',
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': options.title
+        'aria-labelledby': titleId
     }, [form]);
 
     backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) close();
     });
 
-    document.addEventListener('keydown', onKeyDown);
     document.body.appendChild(backdrop);
+    openAccessibleModal(backdrop, {
+        onClose: close,
+        initialFocus: firstControl,
+        labelledById: titleId
+    });
 }
 
 function renderQuizPane(
     host: HTMLElement,
     baseItems: QuizReviewItem[],
     ctx: DashboardContext,
-    canEdit: () => boolean
+    canEdit: () => boolean,
+    onCountChange: (nextCount: number) => void
 ): void {
     const deletedSet = new Set(ctx.persisted.deletedQuizIds);
     let items: QuizReviewItem[] = [
@@ -157,10 +207,12 @@ function renderQuizPane(
             .filter((item) => !deletedSet.has(item.id))
             .map((item) => ctx.persisted.quizEdits[item.id] || item)
     ];
+    onCountChange(items.length);
 
     const searchInput = el('input', {
         className: 'dash-input',
         type: 'search',
+        'aria-label': 'Tìm kiếm câu hỏi trắc nghiệm',
         placeholder: 'Tìm câu hỏi trắc nghiệm, đáp án hoặc chủ đề...'
     });
     searchInput.value = ctx.state.quizSearch;
@@ -174,8 +226,12 @@ function renderQuizPane(
 
     const openQuizEditor = (mode: 'create' | 'edit', existing?: QuizReviewItem): void => {
         if (!canEdit()) return;
+        const suggestedId = getNextSafeNumericId([
+            ...items.map((x) => x.id),
+            ...ctx.persisted.deletedQuizIds
+        ]);
         const idInput = el('input', { className: 'dash-input', type: 'text', placeholder: 'Số thứ tự / mã câu...' });
-        idInput.value = existing?.id || String(items.length + 1);
+        idInput.value = existing?.id || suggestedId;
         idInput.readOnly = mode === 'edit';
 
         const catInput = el('input', { className: 'dash-input', type: 'text', placeholder: 'Chủ đề...' });
@@ -220,34 +276,64 @@ function renderQuizPane(
                 { label: 'Ghi chú / giải thích', input: noteInput }
             ],
             onSubmit: async () => {
+                const trimmedId = idInput.value.trim();
+                const ansKey = ansSelect.value as 'A' | 'B' | 'C' | 'D';
                 const nextItem: QuizReviewItem = {
-                    id: idInput.value.trim() || String(Date.now()),
+                    id: trimmedId || suggestedId,
                     q: normalizeOrthography(qInput.value).trim(),
                     a: normalizeOrthography(aInput.value).trim(),
                     b: normalizeOrthography(bInput.value).trim(),
                     c: normalizeOrthography(cInput.value).trim(),
                     d: normalizeOrthography(dInput.value).trim(),
-                    ans: ansSelect.value as 'A' | 'B' | 'C' | 'D',
+                    ans: ansKey,
                     cat: normalizeOrthography(catInput.value).trim() || 'Chung',
                     note: normalizeOrthography(noteInput.value).trim()
                 };
                 if (!nextItem.q || !nextItem.a || !nextItem.b) {
-                    ctx.notify('Vui lòng nhập câu hỏi và tối thiểu 2 lựa chọn A, B.', 'warning');
-                    throw new Error('Validation failed');
+                    throw new Error('Vui lòng nhập nội dung câu hỏi và tối thiểu 2 lựa chọn A, B.');
                 }
+                const optionValues: Record<'A' | 'B' | 'C' | 'D', string> = {
+                    A: nextItem.a,
+                    B: nextItem.b,
+                    C: nextItem.c,
+                    D: nextItem.d
+                };
+                if (!optionValues[ansKey]) {
+                    throw new Error(
+                        `Đáp án đúng đang chọn là ${ansKey} nhưng ô Đáp án ${ansKey} đang trống. Vui lòng nhập nội dung cho đáp án ${ansKey} hoặc chọn lại đáp án đúng.`
+                    );
+                }
+                if (mode === 'create' && items.some((x) => x.id === nextItem.id)) {
+                    throw new Error(`Mã câu "${nextItem.id}" đã tồn tại. Vui lòng chọn mã câu khác để không ghi đè câu cũ.`);
+                }
+
                 if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                    await upsertSupabaseQuizItem({
-                        id: nextItem.id,
-                        question: nextItem.q,
-                        option_a: nextItem.a,
-                        option_b: nextItem.b,
-                        option_c: nextItem.c,
-                        option_d: nextItem.d,
-                        correct_answer: nextItem.ans as 'A' | 'B' | 'C' | 'D',
-                        category: nextItem.cat,
-                        note: nextItem.note
-                    });
-                    ctx.refreshAppData('quiz');
+                    if (mode === 'create') {
+                        await createSupabaseQuizItem({
+                            id: nextItem.id,
+                            question: nextItem.q,
+                            option_a: nextItem.a,
+                            option_b: nextItem.b,
+                            option_c: nextItem.c,
+                            option_d: nextItem.d,
+                            correct_answer: ansKey,
+                            category: nextItem.cat,
+                            note: nextItem.note
+                        });
+                    } else {
+                        await updateSupabaseQuizItem(nextItem.id, {
+                            question: nextItem.q,
+                            option_a: nextItem.a,
+                            option_b: nextItem.b,
+                            option_c: nextItem.c,
+                            option_d: nextItem.d,
+                            correct_answer: ansKey,
+                            category: nextItem.cat,
+                            note: nextItem.note
+                        });
+                    }
+                    ctx.setCloudSyncStatus('synced');
+                    ctx.refreshAppData('quiz', { skipPendingCount: true });
                 } else {
                     if (mode === 'create') {
                         ctx.persisted.addedQuizzes = [nextItem, ...ctx.persisted.addedQuizzes];
@@ -263,6 +349,7 @@ function renderQuizPane(
                 } else {
                     items = items.map((x) => (x.id === nextItem.id ? nextItem : x));
                 }
+                onCountChange(items.length);
                 ctx.notify(`Đã lưu Câu ${nextItem.id}.`, 'success');
                 renderList();
             }
@@ -290,10 +377,13 @@ function renderQuizPane(
 
         const tbody = el('tbody');
         for (const q of paged.items) {
+            let rowBusy = false;
             const editBtn = el('button', {
                 type: 'button',
                 className: 'dash-btn dash-btn-secondary dash-btn-sm',
-                onClick: () => openQuizEditor('edit', q)
+                onClick: () => {
+                    if (!rowBusy) openQuizEditor('edit', q);
+                }
             }, [iconNode('edit-3', 13), el('span', { textContent: 'Sửa' })]);
 
             const deleteBtn = el('button', {
@@ -302,6 +392,7 @@ function renderQuizPane(
                 title: `Xóa Câu ${q.id}`,
                 'aria-label': `Xóa Câu ${q.id}`,
                 onClick: () => {
+                    if (rowBusy) return;
                     void (async () => {
                         if (!canEdit()) return;
                         const ok = await openDashboardConfirmModal({
@@ -311,18 +402,31 @@ function renderQuizPane(
                             danger: true
                         });
                         if (!ok) return;
-                        if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                            await deleteSupabaseQuizItem(q.id);
-                            ctx.refreshAppData('quiz');
-                        } else {
-                            ctx.persisted.addedQuizzes = ctx.persisted.addedQuizzes.filter((x) => x.id !== q.id);
-                            ctx.persisted.deletedQuizIds = [...ctx.persisted.deletedQuizIds, q.id];
-                            ctx.stageEdit('Data_Tracnghiem', `Câu ${q.id}`, 'Xoa_Muc', q.q, '(đã xóa)', q.cat);
-                            await ctx.savePersisted();
+                        rowBusy = true;
+                        editBtn.disabled = true;
+                        deleteBtn.disabled = true;
+                        try {
+                            if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                                await deleteSupabaseQuizItem(q.id);
+                                ctx.setCloudSyncStatus('synced');
+                                ctx.refreshAppData('quiz', { skipPendingCount: true });
+                            } else {
+                                ctx.persisted.addedQuizzes = ctx.persisted.addedQuizzes.filter((x) => x.id !== q.id);
+                                ctx.persisted.deletedQuizIds = [...ctx.persisted.deletedQuizIds, q.id];
+                                ctx.stageEdit('Data_Tracnghiem', `Câu ${q.id}`, 'Xoa_Muc', q.q, '(đã xóa)', q.cat);
+                                await ctx.savePersisted();
+                            }
+                            items = items.filter((x) => x.id !== q.id);
+                            onCountChange(items.length);
+                            ctx.notify(`Đã xóa Câu ${q.id}.`, 'info');
+                            renderList();
+                        } catch (err: unknown) {
+                            ctx.notify(err instanceof Error ? err.message : 'Không thể xóa câu hỏi lúc này.', 'error');
+                        } finally {
+                            rowBusy = false;
+                            editBtn.disabled = false;
+                            deleteBtn.disabled = false;
                         }
-                        items = items.filter((x) => x.id !== q.id);
-                        ctx.notify(`Đã xóa Câu ${q.id}.`, 'info');
-                        renderList();
                     })();
                 }
             }, [iconNode('trash-2', 14)]);
@@ -418,7 +522,8 @@ function renderGamePane(
     host: HTMLElement,
     baseItems: GameReviewItem[],
     ctx: DashboardContext,
-    canEdit: () => boolean
+    canEdit: () => boolean,
+    onCountChange: (nextCount: number) => void
 ): void {
     const deletedSet = new Set(ctx.persisted.deletedGameIds);
     let items: GameReviewItem[] = [
@@ -427,10 +532,12 @@ function renderGamePane(
             .filter((item) => !deletedSet.has(item.id))
             .map((item) => ctx.persisted.gameEdits[item.id] || item)
     ];
+    onCountChange(items.length);
 
     const searchInput = el('input', {
         className: 'dash-input',
         type: 'search',
+        'aria-label': 'Tìm kiếm thẻ trò chơi',
         placeholder: 'Tìm câu hỏi, đáp án Xơ Đăng hoặc chế độ...'
     });
     searchInput.value = ctx.state.gameSearch;
@@ -440,13 +547,17 @@ function renderGamePane(
         className: 'dash-btn dash-btn-primary'
     }, [iconNode('plus', 15), el('span', { textContent: 'Thêm thẻ trò chơi' })]);
 
-    const chipRow = el('div', { className: 'dash-subtabs' });
+    const chipRow = el('div', { className: 'dash-subtabs', role: 'group', 'aria-label': 'Lọc thẻ trò chơi' });
     const resultsHost = el('div');
 
     const openGameEditor = (mode: 'create' | 'edit', existing?: GameReviewItem): void => {
         if (!canEdit()) return;
+        const suggestedId = getNextSafeNumericId([
+            ...items.map((x) => x.id),
+            ...ctx.persisted.deletedGameIds
+        ]);
         const idInput = el('input', { className: 'dash-input', type: 'text', placeholder: 'Mã thẻ...' });
-        idInput.value = existing?.id || String(items.length + 1);
+        idInput.value = existing?.id || suggestedId;
         idInput.readOnly = mode === 'edit';
 
         const gameModeInput = el('input', { className: 'dash-input', type: 'text', placeholder: 'Tên trò chơi / chế độ...' });
@@ -480,11 +591,10 @@ function renderGamePane(
                 const promptVal = normalizeOrthography(promptInput.value).trim();
                 const answerVal = normalizeOrthography(answerInput.value).trim();
                 if (!promptVal || !answerVal) {
-                    ctx.notify('Vui lòng nhập đầy đủ câu hỏi tiếng Việt và đáp án Xơ Đăng.', 'warning');
-                    throw new Error('Validation failed');
+                    throw new Error('Vui lòng nhập đầy đủ câu hỏi tiếng Việt và đáp án Xơ Đăng.');
                 }
                 const nextItem: GameReviewItem = {
-                    id: idInput.value.trim() || String(Date.now()),
+                    id: idInput.value.trim() || suggestedId,
                     mode: normalizeOrthography(gameModeInput.value).trim() || 'Thẻ ôn tập',
                     prompt: promptVal,
                     missingPrompt: false,
@@ -493,17 +603,33 @@ function renderGamePane(
                     cat: normalizeOrthography(catInput.value).trim() || 'Chung',
                     status: 'OK_DA_CHUAN_HOA_NFC'
                 };
+                if (mode === 'create' && items.some((x) => x.id === nextItem.id)) {
+                    throw new Error(`Mã thẻ "${nextItem.id}" đã tồn tại. Vui lòng đổi mã thẻ khác để không ghi đè thẻ cũ.`);
+                }
+
                 if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                    await upsertSupabaseGameItem({
-                        id: nextItem.id,
-                        mode: nextItem.mode,
-                        prompt: nextItem.prompt,
-                        answer: nextItem.answer,
-                        block: nextItem.block,
-                        category: nextItem.cat,
-                        status: nextItem.status
-                    });
-                    ctx.refreshAppData('all');
+                    if (mode === 'create') {
+                        await createSupabaseGameItem({
+                            id: nextItem.id,
+                            mode: nextItem.mode,
+                            prompt: nextItem.prompt,
+                            answer: nextItem.answer,
+                            block: nextItem.block,
+                            category: nextItem.cat,
+                            status: nextItem.status
+                        });
+                    } else {
+                        await updateSupabaseGameItem(nextItem.id, {
+                            mode: nextItem.mode,
+                            prompt: nextItem.prompt,
+                            answer: nextItem.answer,
+                            block: nextItem.block,
+                            category: nextItem.cat,
+                            status: nextItem.status
+                        });
+                    }
+                    ctx.setCloudSyncStatus('synced');
+                    ctx.refreshAppData('all', { skipPendingCount: true });
                 } else {
                     if (mode === 'create') {
                         ctx.persisted.addedGames = [nextItem, ...ctx.persisted.addedGames];
@@ -520,6 +646,7 @@ function renderGamePane(
                 } else {
                     items = items.map((x) => (x.id === nextItem.id ? nextItem : x));
                 }
+                onCountChange(items.length);
                 ctx.notify(`Đã lưu Thẻ ${nextItem.id}.`, 'success');
                 renderList();
             }
@@ -536,10 +663,12 @@ function renderGamePane(
         chipRow.replaceChildren();
         const activeFilter = ctx.state.gameFilter || 'ALL';
         for (const def of filterDefs) {
+            const isActive = def.key === activeFilter;
             chipRow.appendChild(
                 el('button', {
                     type: 'button',
-                    className: def.key === activeFilter ? 'dash-subtab active' : 'dash-subtab',
+                    className: isActive ? 'dash-subtab active' : 'dash-subtab',
+                    'aria-pressed': String(isActive),
                     textContent: def.label,
                     onClick: () => {
                         ctx.state.gameFilter = def.key;
@@ -569,11 +698,14 @@ function renderGamePane(
 
         const tbody = el('tbody');
         for (const item of paged.items) {
+            let rowBusy = false;
             const missing = isMissingPromptItem(item);
             const editBtn = el('button', {
                 type: 'button',
                 className: missing ? 'dash-btn dash-btn-primary dash-btn-sm' : 'dash-btn dash-btn-secondary dash-btn-sm',
-                onClick: () => openGameEditor('edit', item)
+                onClick: () => {
+                    if (!rowBusy) openGameEditor('edit', item);
+                }
             }, [iconNode('edit-3', 13), el('span', { textContent: missing ? 'Bổ sung' : 'Sửa' })]);
 
             const deleteBtn = el('button', {
@@ -582,6 +714,7 @@ function renderGamePane(
                 title: `Xóa Thẻ ${item.id}`,
                 'aria-label': `Xóa Thẻ ${item.id}`,
                 onClick: () => {
+                    if (rowBusy) return;
                     void (async () => {
                         if (!canEdit()) return;
                         const ok = await openDashboardConfirmModal({
@@ -591,18 +724,31 @@ function renderGamePane(
                             danger: true
                         });
                         if (!ok) return;
-                        if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                            await deleteSupabaseGameItem(item.id);
-                            ctx.refreshAppData('all');
-                        } else {
-                            ctx.persisted.addedGames = ctx.persisted.addedGames.filter((x) => x.id !== item.id);
-                            ctx.persisted.deletedGameIds = [...ctx.persisted.deletedGameIds, item.id];
-                            ctx.stageEdit('Game', `Thẻ ${item.id}`, 'Xoa_Muc', item.answer, '(đã xóa)', item.mode);
-                            await ctx.savePersisted();
+                        rowBusy = true;
+                        editBtn.disabled = true;
+                        deleteBtn.disabled = true;
+                        try {
+                            if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                                await deleteSupabaseGameItem(item.id);
+                                ctx.setCloudSyncStatus('synced');
+                                ctx.refreshAppData('all', { skipPendingCount: true });
+                            } else {
+                                ctx.persisted.addedGames = ctx.persisted.addedGames.filter((x) => x.id !== item.id);
+                                ctx.persisted.deletedGameIds = [...ctx.persisted.deletedGameIds, item.id];
+                                ctx.stageEdit('Game', `Thẻ ${item.id}`, 'Xoa_Muc', item.answer, '(đã xóa)', item.mode);
+                                await ctx.savePersisted();
+                            }
+                            items = items.filter((x) => x.id !== item.id);
+                            onCountChange(items.length);
+                            ctx.notify(`Đã xóa Thẻ ${item.id}.`, 'info');
+                            renderList();
+                        } catch (err: unknown) {
+                            ctx.notify(err instanceof Error ? err.message : 'Không thể xóa thẻ trò chơi lúc này.', 'error');
+                        } finally {
+                            rowBusy = false;
+                            editBtn.disabled = false;
+                            deleteBtn.disabled = false;
                         }
-                        items = items.filter((x) => x.id !== item.id);
-                        ctx.notify(`Đã xóa Thẻ ${item.id}.`, 'info');
-                        renderList();
                     })();
                 }
             }, [iconNode('trash-2', 14)]);
@@ -683,7 +829,8 @@ function renderChatPane(
     host: HTMLElement,
     baseItems: ChatReviewItem[],
     ctx: DashboardContext,
-    canEdit: () => boolean
+    canEdit: () => boolean,
+    onCountChange: (nextCount: number) => void
 ): void {
     const deletedSet = new Set(ctx.persisted.deletedChatIds);
     let items: ChatReviewItem[] = [
@@ -692,10 +839,12 @@ function renderChatPane(
             .filter((item) => !deletedSet.has(item.id))
             .map((item) => ctx.persisted.chatEdits[item.id] || item)
     ];
+    onCountChange(items.length);
 
     const checkInput = el('input', {
         className: 'dash-input',
         type: 'text',
+        'aria-label': 'Kiểm tra nhanh dấu chữ Xơ Đăng',
         placeholder: 'Kiểm tra nhanh dấu chữ Xơ Đăng (nhập từ cần rà)...'
     });
     const diagHost = el('div');
@@ -731,6 +880,7 @@ function renderChatPane(
     const searchInput = el('input', {
         className: 'dash-input',
         type: 'search',
+        'aria-label': 'Tìm kiếm cặp hỏi đáp',
         placeholder: 'Tìm câu hỏi mẫu hoặc câu trả lời...'
     });
     searchInput.value = ctx.state.chatSearch;
@@ -745,7 +895,7 @@ function renderChatPane(
         aInput.value = existing?.a || '';
 
         openFormModal({
-            title: mode === 'create' ? 'Thêm cặp hỏi đáp mới' : `Chỉnh sửa câu hỏi #${existing?.id || ''}`,
+            title: mode === 'create' ? 'Thêm cặp hỏi đáp mới' : 'Chỉnh sửa cặp hỏi đáp',
             submitLabel: mode === 'create' ? 'Thêm hỏi đáp' : 'Lưu thay đổi',
             fields: [
                 { label: 'Câu hỏi mẫu', input: qInput, full: true },
@@ -756,8 +906,7 @@ function renderChatPane(
                 const nextQ = normalizeOrthography(qInput.value).trim();
                 const nextA = normalizeOrthography(aInput.value).trim();
                 if (!nextQ || !nextA) {
-                    ctx.notify('Vui lòng nhập đầy đủ cả câu hỏi mẫu và câu trả lời.', 'warning');
-                    throw new Error('Validation failed');
+                    throw new Error('Vui lòng nhập đầy đủ cả câu hỏi mẫu và câu trả lời.');
                 }
                 if (isSupabaseConfigured() && isAdminAuthenticated()) {
                     if (mode === 'create') {
@@ -767,7 +916,8 @@ function renderChatPane(
                         await updateSupabaseChatFaq(existing.id, { question: nextQ, answer: nextA });
                         items = items.map((x) => (x.id === existing.id ? { ...x, q: nextQ, a: nextA } : x));
                     }
-                    ctx.refreshAppData('chat');
+                    ctx.setCloudSyncStatus('synced');
+                    ctx.refreshAppData('chat', { skipPendingCount: true });
                 } else {
                     if (mode === 'create') {
                         const newItem: ChatReviewItem = { id: -Math.floor(Date.now() % 1_000_000_000), q: nextQ, a: nextA };
@@ -781,6 +931,7 @@ function renderChatPane(
                     ctx.stageEdit('Data_Chat', nextQ, 'Cap_Nhat_Hoc_Lieu', existing?.a || '(mới)', nextA);
                     await ctx.savePersisted();
                 }
+                onCountChange(items.length);
                 ctx.notify('Đã lưu cặp hỏi đáp.', 'success');
                 renderTable();
             }
@@ -802,11 +953,15 @@ function renderChatPane(
         ctx.state.chatPage = paged.page;
 
         const tbody = el('tbody');
-        for (const row of paged.items) {
+        paged.items.forEach((row, idx) => {
+            let rowBusy = false;
+            const sttNum = (paged.page - 1) * paged.pageSize + idx + 1;
             const editBtn = el('button', {
                 type: 'button',
                 className: 'dash-btn dash-btn-secondary dash-btn-sm',
-                onClick: () => openChatEditor('edit', row)
+                onClick: () => {
+                    if (!rowBusy) openChatEditor('edit', row);
+                }
             }, [iconNode('edit-3', 13), el('span', { textContent: 'Sửa' })]);
 
             const deleteBtn = el('button', {
@@ -815,6 +970,7 @@ function renderChatPane(
                 title: 'Xóa câu hỏi đáp',
                 'aria-label': `Xóa câu hỏi ${row.q}`,
                 onClick: () => {
+                    if (rowBusy) return;
                     void (async () => {
                         if (!canEdit()) return;
                         const ok = await openDashboardConfirmModal({
@@ -824,25 +980,38 @@ function renderChatPane(
                             danger: true
                         });
                         if (!ok) return;
-                        if (isSupabaseConfigured() && isAdminAuthenticated()) {
-                            await deleteSupabaseChatFaq(row.id);
-                            ctx.refreshAppData('chat');
-                        } else {
-                            ctx.persisted.addedChats = ctx.persisted.addedChats.filter((x) => x.id !== row.id);
-                            ctx.persisted.deletedChatIds = [...ctx.persisted.deletedChatIds, row.id];
-                            ctx.stageEdit('Data_Chat', row.q, 'Xoa_Muc', row.a, '(đã xóa)');
-                            await ctx.savePersisted();
+                        rowBusy = true;
+                        editBtn.disabled = true;
+                        deleteBtn.disabled = true;
+                        try {
+                            if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                                await deleteSupabaseChatFaq(row.id);
+                                ctx.setCloudSyncStatus('synced');
+                                ctx.refreshAppData('chat', { skipPendingCount: true });
+                            } else {
+                                ctx.persisted.addedChats = ctx.persisted.addedChats.filter((x) => x.id !== row.id);
+                                ctx.persisted.deletedChatIds = [...ctx.persisted.deletedChatIds, row.id];
+                                ctx.stageEdit('Data_Chat', row.q, 'Xoa_Muc', row.a, '(đã xóa)');
+                                await ctx.savePersisted();
+                            }
+                            items = items.filter((x) => x.id !== row.id);
+                            onCountChange(items.length);
+                            ctx.notify('Đã xóa cặp hỏi đáp.', 'info');
+                            renderTable();
+                        } catch (err: unknown) {
+                            ctx.notify(err instanceof Error ? err.message : 'Không thể xóa cặp hỏi đáp lúc này.', 'error');
+                        } finally {
+                            rowBusy = false;
+                            editBtn.disabled = false;
+                            deleteBtn.disabled = false;
                         }
-                        items = items.filter((x) => x.id !== row.id);
-                        ctx.notify('Đã xóa cặp hỏi đáp.', 'info');
-                        renderTable();
                     })();
                 }
             }, [iconNode('trash-2', 14)]);
 
             tbody.appendChild(
                 el('tr', null, [
-                    el('td', { className: 'dash-td-muted', textContent: String(Math.abs(row.id)) }),
+                    el('td', { className: 'dash-td-muted', textContent: String(sttNum) }),
                     el('td', { className: 'dash-td-strong', textContent: row.q }),
                     el('td', null, [el('span', { textContent: row.a })]),
                     el('td', { className: 'dash-td-actions' }, [
@@ -850,7 +1019,7 @@ function renderChatPane(
                     ])
                 ])
             );
-        }
+        });
 
         const table = el('table', { className: 'dash-table dash-table-chat' }, [
             el('thead', null, [
@@ -903,17 +1072,22 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
     container.replaceChildren(createLoadingBox('Đang tải dữ liệu Quiz, Trò chơi và Hỏi đáp...'));
 
     let data: DashboardP0QaData;
+    const failedDatasets: string[] = [];
     try {
-        const [baseData, sbQuizzes, sbGames, sbChats] = await Promise.all([
-            loadP0QaData(),
-            isSupabaseConfigured() ? fetchSupabaseQuizItems().catch(() => []) : Promise.resolve([]),
-            isSupabaseConfigured() ? fetchSupabaseGameItems().catch(() => []) : Promise.resolve([]),
-            isSupabaseConfigured() ? fetchSupabaseChatFaqs().catch(() => []) : Promise.resolve([])
-        ]);
-        data = {
-            ...baseData,
-            quiz: sbQuizzes.length > 0
-                ? sbQuizzes.map((q) => ({
+        const baseData = await loadP0QaData();
+        let sbQuizzes: QuizReviewItem[] | null = null;
+        let sbGames: GameReviewItem[] | null = null;
+        let sbChats: ChatReviewItem[] | null = null;
+
+        if (isSupabaseConfigured()) {
+            const [quizRes, gameRes, chatRes] = await Promise.allSettled([
+                fetchSupabaseQuizItems(),
+                fetchSupabaseGameItems(),
+                fetchSupabaseChatFaqs()
+            ]);
+
+            if (quizRes.status === 'fulfilled') {
+                sbQuizzes = quizRes.value.map((q) => ({
                     id: String(q.id),
                     q: q.question,
                     a: q.option_a,
@@ -923,10 +1097,13 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
                     ans: q.correct_answer,
                     cat: q.category || 'Chung',
                     note: q.note || ''
-                }))
-                : baseData.quiz,
-            game: sbGames.length > 0
-                ? sbGames.map((g) => ({
+                }));
+            } else {
+                failedDatasets.push('Trắc nghiệm');
+            }
+
+            if (gameRes.status === 'fulfilled') {
+                sbGames = gameRes.value.map((g) => ({
                     id: String(g.id),
                     mode: g.mode,
                     prompt: g.prompt,
@@ -935,11 +1112,36 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
                     block: g.block,
                     cat: g.category || '',
                     status: g.status
-                }))
-                : baseData.game,
-            chat: sbChats.length > 0
-                ? sbChats.map((c) => ({ id: c.id, q: c.question, a: c.answer }))
-                : baseData.chat
+                }));
+            } else {
+                failedDatasets.push('Trò chơi');
+            }
+
+            if (chatRes.status === 'fulfilled') {
+                sbChats = chatRes.value.map((c) => ({
+                    id: c.id,
+                    q: c.question,
+                    a: c.answer
+                }));
+            } else {
+                failedDatasets.push('Hỏi đáp');
+            }
+
+            if (failedDatasets.length > 0) {
+                ctx.setCloudSyncStatus(
+                    'fallback',
+                    `Không thể tải ${failedDatasets.join(', ')} từ máy chủ; đang dùng dữ liệu dự phòng.`
+                );
+            } else {
+                ctx.setCloudSyncStatus('synced');
+            }
+        }
+
+        data = {
+            ...baseData,
+            quiz: sbQuizzes && sbQuizzes.length > 0 ? sbQuizzes : baseData.quiz,
+            game: sbGames && sbGames.length > 0 ? sbGames : baseData.game,
+            chat: sbChats && sbChats.length > 0 ? sbChats : baseData.chat
         };
     } catch {
         if (ctx.state.activeTab !== 'content' || !container.isConnected) return;
@@ -977,46 +1179,96 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
         return true;
     };
 
-    const subtabDefs: Array<{ id: ContentSubTabId; label: string }> = [
-        { id: 'quiz', label: `Trắc nghiệm (${formatNumber(data.quiz.length)})` },
-        { id: 'game', label: `Trò chơi (${formatNumber(data.game.length)})` },
-        { id: 'chat', label: `Trợ lý hỏi đáp (${formatNumber(data.chat.length)})` }
+    const deletedQuizSet = new Set(ctx.persisted.deletedQuizIds);
+    const deletedGameSet = new Set(ctx.persisted.deletedGameIds);
+    const deletedChatSet = new Set(ctx.persisted.deletedChatIds);
+
+    const subtabCounts: Record<ContentSubTabId, number> = {
+        quiz: ctx.persisted.addedQuizzes.length + data.quiz.filter((x) => !deletedQuizSet.has(x.id)).length,
+        game: ctx.persisted.addedGames.length + data.game.filter((x) => !deletedGameSet.has(x.id)).length,
+        chat: ctx.persisted.addedChats.length + data.chat.filter((x) => !deletedChatSet.has(x.id)).length
+    };
+
+    const subtabDefs: Array<{ id: ContentSubTabId; title: string }> = [
+        { id: 'quiz', title: 'Trắc nghiệm' },
+        { id: 'game', title: 'Trò chơi' },
+        { id: 'chat', title: 'Trợ lý hỏi đáp' }
     ];
 
-    const subtabsBar = el('div', { className: 'dash-subtabs' });
-    const subtabHost = el('div', { className: 'dash-stack-md' });
+    const subtabsBar = el('div', {
+        className: 'dash-subtabs',
+        role: 'tablist',
+        'aria-label': 'Phân mục học liệu tương tác'
+    });
+    const subtabHost = el('div', {
+        id: 'dashContentTabPanel',
+        className: 'dash-stack-md',
+        role: 'tabpanel',
+        'aria-labelledby': `dashContentTab-${ctx.state.contentSubTab}`
+    });
+
+    const tabButtons = new Map<ContentSubTabId, HTMLButtonElement>();
+
+    const updateSubtabCount = (id: ContentSubTabId, count: number): void => {
+        subtabCounts[id] = count;
+        const btn = tabButtons.get(id);
+        const def = subtabDefs.find((d) => d.id === id);
+        if (btn && def) {
+            btn.textContent = `${def.title} (${formatNumber(count)})`;
+        }
+    };
 
     const renderActiveSubtab = (): void => {
-        Array.from(subtabsBar.children).forEach((btn, idx) => {
-            btn.className = subtabDefs[idx].id === ctx.state.contentSubTab
-                ? 'dash-subtab active'
-                : 'dash-subtab';
+        subtabDefs.forEach((def) => {
+            const btn = tabButtons.get(def.id);
+            if (!btn) return;
+            const isActive = def.id === ctx.state.contentSubTab;
+            btn.className = isActive ? 'dash-subtab active' : 'dash-subtab';
+            btn.setAttribute('aria-selected', String(isActive));
+            btn.tabIndex = isActive ? 0 : -1;
         });
+        subtabHost.setAttribute('aria-labelledby', `dashContentTab-${ctx.state.contentSubTab}`);
 
         if (ctx.state.contentSubTab === 'game') {
-            renderGamePane(subtabHost, data.game, ctx, canEdit);
+            renderGamePane(subtabHost, data.game, ctx, canEdit, (n) => updateSubtabCount('game', n));
             return;
         }
         if (ctx.state.contentSubTab === 'chat') {
-            renderChatPane(subtabHost, data.chat, ctx, canEdit);
+            renderChatPane(subtabHost, data.chat, ctx, canEdit, (n) => updateSubtabCount('chat', n));
             return;
         }
-        renderQuizPane(subtabHost, data.quiz, ctx, canEdit);
+        renderQuizPane(subtabHost, data.quiz, ctx, canEdit, (n) => updateSubtabCount('quiz', n));
     };
 
     for (const def of subtabDefs) {
-        subtabsBar.appendChild(
-            el('button', {
-                className: 'dash-subtab',
-                type: 'button',
-                textContent: def.label,
-                onClick: () => {
+        const isActive = def.id === ctx.state.contentSubTab;
+        const btn = el('button', {
+            id: `dashContentTab-${def.id}`,
+            className: isActive ? 'dash-subtab active' : 'dash-subtab',
+            type: 'button',
+            role: 'tab',
+            'aria-selected': String(isActive),
+            'aria-controls': 'dashContentTabPanel',
+            tabIndex: isActive ? 0 : -1,
+            textContent: `${def.title} (${formatNumber(subtabCounts[def.id])})`,
+            onClick: () => {
+                if (ctx.state.contentSubTab !== def.id) {
                     ctx.state.contentSubTab = def.id;
                     renderActiveSubtab();
                 }
-            })
-        );
+            }
+        });
+        tabButtons.set(def.id, btn);
+        subtabsBar.appendChild(btn);
     }
+
+    wireSubtabListKeyboard(subtabsBar, (idx) => {
+        const def = subtabDefs[idx];
+        if (def && ctx.state.contentSubTab !== def.id) {
+            ctx.state.contentSubTab = def.id;
+            renderActiveSubtab();
+        }
+    });
 
     const header = el('div', { className: 'dash-view-head' }, [
         el('div', null, [
@@ -1028,6 +1280,27 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
         ])
     ]);
 
-    container.replaceChildren(header, subtabsBar, subtabHost);
+    const fallbackBanner = failedDatasets.length > 0
+        ? el('div', { className: 'dash-warn-banner dash-fallback-banner' }, [
+            iconNode('alert-triangle', 16),
+            el('span', {
+                textContent: `Không thể đồng bộ ${failedDatasets.join(', ')} từ máy chủ. Đang hiển thị dữ liệu dự phòng trên máy.`
+            }),
+            el('button', {
+                type: 'button',
+                className: 'dash-btn dash-btn-sm',
+                onClick: () => {
+                    void renderContentTab(container, ctx);
+                }
+            }, [iconNode('refresh-cw', 13), el('span', { textContent: 'Thử tải lại' })])
+        ])
+        : null;
+
+    container.replaceChildren(
+        header,
+        ...(fallbackBanner ? [fallbackBanner] : []),
+        subtabsBar,
+        subtabHost
+    );
     renderActiveSubtab();
 }

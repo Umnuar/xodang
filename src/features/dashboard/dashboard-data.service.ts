@@ -1,5 +1,8 @@
 import { APP_CONFIG } from '../../shared/constants/config';
 import type {
+    SupabaseDictionaryPageResult
+} from '@/services/supabase.service';
+import type {
     DashboardDatasetName,
     DashboardOverviewData,
     DashboardP0QaData,
@@ -29,11 +32,42 @@ const ELLIPSIS_PATTERN = /\.\.\.|\u2026/;
 let cacheEpoch = 0;
 const dataCache = new Map<DashboardDatasetName, unknown>();
 const inflightCache = new Map<DashboardDatasetName, Promise<unknown>>();
+const cloudDictionaryPageCache = new Map<string, SupabaseDictionaryPageResult>();
+
+export function invalidateCloudDictionaryCache(): void {
+    cloudDictionaryPageCache.clear();
+}
+
+export function getCachedCloudDictionaryPage(cacheKey: string): SupabaseDictionaryPageResult | null {
+    return cloudDictionaryPageCache.get(cacheKey) ?? null;
+}
+
+export function setCachedCloudDictionaryPage(
+    cacheKey: string,
+    result: SupabaseDictionaryPageResult
+): void {
+    if (cloudDictionaryPageCache.size >= 40) {
+        const oldestKey = cloudDictionaryPageCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            cloudDictionaryPageCache.delete(oldestKey);
+        }
+    }
+    cloudDictionaryPageCache.set(cacheKey, result);
+}
+
+export function getCachedKwicData(): KwicRow[] | null {
+    return (dataCache.get('kwic') as KwicRow[] | undefined) ?? null;
+}
+
+export function getCachedP0QaData(): DashboardP0QaData | null {
+    return (dataCache.get('p0-qa') as DashboardP0QaData | undefined) ?? null;
+}
 
 export function clearDashboardDataCache(): void {
     cacheEpoch += 1;
     dataCache.clear();
     inflightCache.clear();
+    cloudDictionaryPageCache.clear();
 }
 
 export function normalizeOrthography(text: string): string {

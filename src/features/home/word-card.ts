@@ -25,6 +25,17 @@ function getMatchTypeMeta(matchType?: string): { label: string; className: strin
     }
 }
 
+function detectAudioMimeType(url: string): string | undefined {
+    const clean = url.split(/[?#]/)[0].toLowerCase();
+    if (clean.endsWith('.mp3')) return 'audio/mpeg';
+    if (clean.endsWith('.m4a') || clean.endsWith('.mp4')) return 'audio/mp4';
+    if (clean.endsWith('.ogg') || clean.endsWith('.oga')) return 'audio/ogg';
+    if (clean.endsWith('.wav')) return 'audio/wav';
+    if (clean.endsWith('.aac')) return 'audio/aac';
+    if (clean.endsWith('.webm')) return 'audio/webm';
+    return undefined;
+}
+
 export function createWordCard(entry: DictionaryEntry, direction: SearchDirection): HTMLElement {
     const isVietToEthnic = direction === 'viet_to_ethnic';
 
@@ -123,10 +134,11 @@ export function createWordCard(entry: DictionaryEntry, direction: SearchDirectio
         audioElem.style.width = '100%';
         audioElem.style.borderRadius = '8px';
 
-        const sourceElem = document.createElement('source');
-        sourceElem.src = audioSrc;
-        sourceElem.type = 'audio/webm';
-        audioElem.appendChild(sourceElem);
+        const source = document.createElement('source');
+        const mimeType = detectAudioMimeType(audioSrc);
+        source.src = audioSrc;
+        if (mimeType) source.type = mimeType;
+        audioElem.appendChild(source);
 
         const fallbackText = document.createTextNode('Trình duyệt không hỗ trợ phát âm thanh.');
         audioElem.appendChild(fallbackText);
@@ -142,10 +154,10 @@ export function createWordCard(entry: DictionaryEntry, direction: SearchDirectio
             note.setAttribute('role', 'status');
             note.textContent = typeof navigator !== 'undefined' && navigator.onLine === false
                 ? 'Chưa có âm thanh ngoại tuyến cho từ này. Hãy tải Gói phát âm ngoại tuyến khi có mạng.'
-                : 'Không thể phát âm thanh (tệp chưa sẵn sàng hoặc trình duyệt Safari cũ chưa hỗ trợ định dạng WebM).';
+                : 'Không thể phát âm thanh (tệp chưa sẵn sàng hoặc trình duyệt chưa hỗ trợ định dạng âm thanh này).';
             audioContainer.appendChild(note);
         };
-        sourceElem.addEventListener('error', handleAudioError);
+        source.addEventListener('error', handleAudioError);
         audioElem.addEventListener('error', handleAudioError);
 
         audioContainer.appendChild(audioTitle);

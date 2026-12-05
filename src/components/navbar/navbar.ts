@@ -1,8 +1,23 @@
 import { eventBus } from '@/utils/event-bus';
-import { isDarkMode, setDarkMode } from '@/services/storage.service';
+import { getRawStorageItem, setDarkMode } from '@/services/storage.service';
+import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { router } from '@/router';
 import { getLucideIcon } from '@/utils/icons';
 import { openOnboarding } from '@/features/onboarding/onboarding';
+
+function resolveInitialDarkMode(): boolean {
+    const stored = getRawStorageItem(STORAGE_KEYS.DARK_MODE);
+    if (stored !== null) {
+        return stored === 'true';
+    }
+    if (document.documentElement.classList.contains('dark-mode')) {
+        return true;
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return false;
+}
 
 export function setActiveNavLink(sectionId: string): void {
     document.querySelectorAll('.menu-link').forEach(link => {
@@ -90,9 +105,30 @@ export function initNavbar(): void {
         openOnboarding();
     });
 
+    const mainEl = document.querySelector<HTMLElement>('main');
+    if (mainEl) {
+        if (!mainEl.id) mainEl.id = 'mainContent';
+        if (!mainEl.hasAttribute('tabindex')) mainEl.setAttribute('tabindex', '-1');
+    }
+
+    const skipLink = document.getElementById('skipToMainLink');
+    if (skipLink && !skipLink.dataset.boundSkipLink) {
+        skipLink.dataset.boundSkipLink = 'true';
+        skipLink.addEventListener('click', (e: Event) => {
+            e.preventDefault();
+            const targetMain = document.querySelector<HTMLElement>('main');
+            if (!targetMain) return;
+            if (!targetMain.hasAttribute('tabindex')) targetMain.setAttribute('tabindex', '-1');
+            targetMain.focus();
+            if (typeof targetMain.scrollIntoView === 'function') {
+                targetMain.scrollIntoView({ behavior: 'auto', block: 'start' });
+            }
+        });
+    }
+
     const darkModeToggle = document.getElementById('darkModeToggle');
     if (darkModeToggle) {
-        applyThemeUI(darkModeToggle, isDarkMode());
+        applyThemeUI(darkModeToggle, resolveInitialDarkMode());
 
         darkModeToggle.addEventListener('click', () => {
             const nextDark = !document.documentElement.classList.contains('dark-mode');

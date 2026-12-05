@@ -13,6 +13,7 @@ import { showToast } from '@/components/toast';
 import { showLoading, hideLoading } from '@/components/loading-overlay';
 import { eventBus } from '@/utils/event-bus';
 import { getLucideIcon } from '@/utils/icons';
+import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 
 let allQuestions: QuizQuestion[] = [];
 let topicsMap = new Map<string, QuizQuestion[]>();
@@ -66,8 +67,30 @@ export async function initQuiz(): Promise<void> {
     const retryQuizBtn = document.getElementById('retryQuizBtn');
     const newTopicBtn = document.getElementById('newTopicBtn');
     const shareResultBtn = document.getElementById('shareResultBtn');
+    const quizExitConfirmModal = document.getElementById('quizExitConfirmModal');
+    const btnCancelQuizExit = document.getElementById('btnCancelQuizExit');
+    const btnConfirmQuizExit = document.getElementById('btnConfirmQuizExit');
 
     const flashcardManager = new FlashcardManager();
+
+    function closeQuizExitConfirm(): void {
+        if (!quizExitConfirmModal) return;
+        quizExitConfirmModal.style.display = 'none';
+        closeAccessibleModal(quizExitConfirmModal);
+    }
+
+    function openQuizExitConfirm(): void {
+        if (!quizExitConfirmModal) {
+            returnToTopicSelection();
+            return;
+        }
+        quizExitConfirmModal.style.display = 'flex';
+        openAccessibleModal(quizExitConfirmModal, {
+            onClose: closeQuizExitConfirm,
+            initialFocus: btnCancelQuizExit ?? btnConfirmQuizExit ?? undefined,
+            labelledById: 'quizExitModalTitle'
+        });
+    }
 
     stopTimer();
 
@@ -80,6 +103,7 @@ export async function initQuiz(): Promise<void> {
             }
         } else {
             stopTimer();
+            closeQuizExitConfirm();
         }
     });
 
@@ -166,6 +190,7 @@ export async function initQuiz(): Promise<void> {
     }
 
     function returnToTopicSelection(): void {
+        closeQuizExitConfirm();
         isQuizActive = false;
         stopTimer();
         if (studyInterface) studyInterface.style.display = 'none';
@@ -252,9 +277,28 @@ export async function initQuiz(): Promise<void> {
     }
     if (backToTopicsFromQuizBtn) {
         backToTopicsFromQuizBtn.addEventListener('click', () => {
-            returnToTopicSelection();
+            const hasAnswered = isQuizActive && userAnswers.some((ans) => ans !== null);
+            if (hasAnswered) {
+                openQuizExitConfirm();
+            } else {
+                returnToTopicSelection();
+            }
         });
     }
+
+    btnCancelQuizExit?.addEventListener('click', () => {
+        closeQuizExitConfirm();
+    });
+
+    btnConfirmQuizExit?.addEventListener('click', () => {
+        returnToTopicSelection();
+    });
+
+    quizExitConfirmModal?.addEventListener('click', (e) => {
+        if (e.target === quizExitConfirmModal) {
+            closeQuizExitConfirm();
+        }
+    });
 
     if (startQuizBtn) {
         startQuizBtn.addEventListener('click', () => {

@@ -1,6 +1,9 @@
 (function () {
     try {
-        if (localStorage.getItem('darkMode') === 'false') {
+        var storedTheme = localStorage.getItem('darkMode');
+        var prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var useDark = storedTheme !== null ? storedTheme === 'true' : prefersDark;
+        if (!useDark) {
             document.documentElement.classList.add('light-mode');
         }
     } catch (_e) {

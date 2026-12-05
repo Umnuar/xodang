@@ -1,5 +1,31 @@
+.skip-link {
+    position: fixed;
+    top: -100px;
+    left: 12px;
+    z-index: calc(var(--z-toast) + 10);
+    min-height: var(--tap-target-min);
+    padding: 0.6rem 1rem;
+    background: var(--color-primary);
+    color: var(--text-inverse);
+    border-radius: var(--radius-md);
+    font-weight: 600;
+    font-size: 0.92rem;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    box-shadow: var(--shadow-lg);
+    transition: top var(--transition-fast);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+    top: max(12px, env(safe-area-inset-top, 0px));
+    outline: 2px solid var(--text-inverse);
+    outline-offset: 2px;
+}
+
 .error {
-    color: #b91c1c;
+    color: var(--color-danger-text);
     padding: 1rem;
     background: var(--color-danger-light);
     border-radius: var(--radius-lg);
@@ -12,7 +38,7 @@
 :root.dark-mode .error,
 body.dark-mode .error {
     background: var(--color-danger-light);
-    color: var(--color-danger);
+    color: var(--color-danger-text);
     border-left-color: var(--color-danger);
 }
 
@@ -98,22 +124,22 @@ body.dark-mode .error {
 }
 
 .toast.success {
-    background: #15803d;
+    background: var(--toast-success-bg);
     color: #ffffff;
 }
 
 .toast.error {
-    background: #b91c1c;
+    background: var(--toast-error-bg);
     color: #ffffff;
 }
 
 .toast.warning {
-    background: #b45309;
+    background: var(--toast-warning-bg);
     color: #ffffff;
 }
 
 .toast.info {
-    background: #0369a1;
+    background: var(--toast-info-bg);
     color: #ffffff;
 }
 
@@ -144,7 +170,7 @@ body.dark-mode .error {
     top: calc(72px + env(safe-area-inset-top, 0px));
     right: 15px;
     z-index: var(--z-offline);
-    background: #b45309;
+    background: var(--toast-warning-bg);
     color: #ffffff;
     border-radius: var(--radius-full);
     padding: 6px 12px;
@@ -162,7 +188,7 @@ body.dark-mode .error {
 }
 
 .offline-indicator.online {
-    background: #15803d;
+    background: var(--toast-success-bg);
     color: #ffffff;
 }
 

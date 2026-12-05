@@ -6,7 +6,7 @@ import { showToast } from '@/components/toast';
 import { eventBus } from '@/utils/event-bus';
 import { getLucideIcon, createLucideIconElement } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
-import { getQuestionsForLevel, type GameWordPair } from './game-data';
+import { getQuestionsForLevel, type GameQuestion, type GameWordPair } from './game-data';
 import { soundEffects } from './sound-effects';
 import { Game1Memory } from './game1-memory';
 import { Game2Catcher } from './game2-catcher';
@@ -46,6 +46,7 @@ export interface DestroyableGame {
     pause?(): void;
     resume?(): void;
     getMistakes?(): GameWordPair[];
+    getQuestions?(): readonly GameQuestion[];
 }
 
 const DEFAULT_USER_NAME = 'Người học Xơ Đăng';
@@ -237,6 +238,8 @@ export function initGames(): void {
             const fullscreenBtn = document.getElementById('btnFullscreenGame') as HTMLButtonElement | null;
             syncFullscreenButtonUI(fullscreenBtn);
         });
+        window.addEventListener('online', syncGameOfflineHud);
+        window.addEventListener('offline', syncGameOfflineHud);
         document.addEventListener('keydown', (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return;
             if (!document.body.classList.contains('game-focus-mode') || !activeGame) return;
@@ -333,6 +336,13 @@ function stopWordAudio(): void {
     }
 }
 
+function syncGameOfflineHud(): void {
+    const badge = document.getElementById('gameOfflineBadge');
+    if (!badge) return;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    badge.hidden = !isOffline;
+}
+
 export function playGameWordAudio(driveId: string): void {
     const url = getAudioUrl(driveId);
     if (!url) return;
@@ -342,15 +352,44 @@ export function playGameWordAudio(driveId: string): void {
 
     const audio = new Audio(url);
     activeWordAudio = audio;
-    audio.onerror = () => {
-        showToast('Chưa có tệp phát âm cho từ này khi ngoại tuyến.', 'warning');
+    let errorNotified = false;
+
+    const notifyAudioLoadError = () => {
+        if (errorNotified) return;
+        errorNotified = true;
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        showToast(
+            isOffline
+                ? 'Đang ngoại tuyến — chưa có tệp phát âm đã lưu cho từ này.'
+                : 'Không thể tải hoặc phát tệp âm thanh cho từ này.',
+            'warning'
+        );
     };
+
+    audio.onerror = notifyAudioLoadError;
     audio.onended = () => {
         if (activeWordAudio === audio) {
             activeWordAudio = null;
         }
     };
-    void audio.play().catch(() => {});
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+        void playPromise.catch((err: unknown) => {
+            if (activeWordAudio !== audio) return;
+            const errName = err && typeof err === 'object' && 'name' in err
+                ? String((err as { name?: unknown }).name)
+                : '';
+            if (errName === 'AbortError') return;
+            if (errName === 'NotAllowedError') {
+                if (!errorNotified) {
+                    errorNotified = true;
+                    showToast('Trình duyệt đang chặn tự động phát âm thanh. Hãy nhấn nút Nghe để phát.', 'info');
+                }
+                return;
+            }
+            notifyAudioLoadError();
+        });
+    }
 }
 
 function addMistake(pair: GameWordPair): void {
@@ -399,7 +438,7 @@ function updateTargetAudioHud(target: GameTargetInfo | null): void {
     }
 }
 
-function populateVocabPreview(level: number): void {
+function populateVocabPreview(level: number, preloadedQuestions?: readonly GameQuestion[]): void {
     const panel = document.getElementById('vocabPreviewPanel');
     const levelEl = document.getElementById('vocabPreviewLevel');
     const listEl = document.getElementById('vocabPreviewList');
@@ -407,7 +446,9 @@ function populateVocabPreview(level: number): void {
 
     if (levelEl) levelEl.textContent = String(level);
 
-    const questions = getQuestionsForLevel(level, 5);
+    const questions = preloadedQuestions && preloadedQuestions.length > 0
+        ? preloadedQuestions
+        : getQuestionsForLevel(level, 5);
     const seen = new Set<string>();
     const previewPairs: Array<{ ethnic: string; viet: string; pronunciation?: string; driveId?: string }> = [];
 
@@ -427,7 +468,7 @@ function populateVocabPreview(level: number): void {
     }
 
     if (previewPairs.length === 0) {
-        panel.style.display = 'none';
+        hideVocabPreview();
         return;
     }
 
@@ -472,6 +513,12 @@ function populateVocabPreview(level: number): void {
     });
 
     panel.style.display = 'flex';
+    const startBtn = document.getElementById('btnStartFromPreview');
+    openAccessibleModal(panel, {
+        labelledById: 'vocabPreviewTitle',
+        initialFocus: startBtn,
+        onClose: () => dismissVocabPreview()
+    });
     activeGame?.pause?.();
 }
 
@@ -479,16 +526,23 @@ function dismissVocabPreview(): void {
     const panel = document.getElementById('vocabPreviewPanel');
     if (panel) {
         panel.style.display = 'none';
+        closeAccessibleModal(panel);
     }
     if (!isPaused) {
         activeGame?.resume?.();
     }
+    const focusTarget =
+        document.querySelector<HTMLElement>('#gameStage canvas, #gameStage button')
+        ?? document.getElementById('btnPauseGame')
+        ?? document.getElementById('btnExitGame');
+    focusTarget?.focus();
 }
 
 function hideVocabPreview(): void {
     const panel = document.getElementById('vocabPreviewPanel');
     if (panel) {
         panel.style.display = 'none';
+        closeAccessibleModal(panel);
     }
 }
 
@@ -637,9 +691,10 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
     }
 
     syncFullscreenButtonUI(fullscreenBtn);
+    syncGameOfflineHud();
 
     if (gameId === 'game2' || gameId === 'game3') {
-        populateVocabPreview(level);
+        populateVocabPreview(level, activeGame?.getQuestions?.());
     }
 }
 

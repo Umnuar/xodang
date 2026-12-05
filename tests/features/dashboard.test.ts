@@ -17,6 +17,8 @@ import {
     setLocalPreviewUnlocked
 } from '@/features/dashboard/dashboard-store';
 import { initDashboard } from '@/features/dashboard/dashboard';
+import { XODANG_DIACRITIC_KEYS } from '@/features/dashboard/dashboard-shared';
+import { signInAdmin } from '@/services/supabase.service';
 import { eventBus } from '@/utils/event-bus';
 
 function installMemoryStorage(): void {
@@ -404,5 +406,466 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         expect(joined).not.toContain('todroang-neo-ai-pole-pola-thoi-su-xa-hoi');
         expect(joined).not.toContain('iva-suc-khoe');
         expect(joined).not.toContain('[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]');
+    });
+
+    it('uses safe maxId+1 insert, blocks duplicate quiz IDs and empty correct options, and uses PATCH on edit (ADM-03 / CDX-02)', async () => {
+        const originalUrl = APP_CONFIG.SUPABASE_URL;
+        const originalKey = APP_CONFIG.SUPABASE_ANON_KEY;
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const fixtures = makeFixtures();
+        const requests: Array<{ url: string; method: string; headers?: Record<string, string> }> = [];
+        let rejectInsertConflict = false;
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+                const headers = (init?.headers || {}) as Record<string, string>;
+                requests.push({ url, method, headers });
+
+                if (url.includes('/auth/v1/token')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            access_token: 'admin-token',
+                            expires_in: 3600,
+                            user: { email: 'admin@xodang.edu.vn' }
+                        })
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/admin_users')) {
+                    return { ok: true, json: async () => [{ email: 'admin@xodang.edu.vn' }] } as Response;
+                }
+                if (url.includes('/rest/v1/contributions') && method === 'HEAD') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        headers: new Headers({ 'Content-Range': '0-0/2' }),
+                        text: async () => ''
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/p0_reviews') || url.includes('/rest/v1/kwic_decisions')) {
+                    return { ok: true, text: async () => '[]' } as Response;
+                }
+                if (url.includes('/rest/v1/quiz_items') && method === 'GET') {
+                    return {
+                        ok: true,
+                        text: async () => JSON.stringify([
+                            { id: '8', question: 'Q8', option_a: 'A8', option_b: 'B8', option_c: 'C8', option_d: '', correct_answer: 'B', category: 'Chung', note: '' },
+                            { id: '9', question: 'Q9', option_a: 'A9', option_b: 'B9', option_c: '', option_d: '', correct_answer: 'A', category: 'Chung', note: '' }
+                        ])
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/quiz_items') && method === 'POST') {
+                    if (rejectInsertConflict) {
+                        return {
+                            ok: false,
+                            status: 409,
+                            text: async () => JSON.stringify({ code: '23505', message: 'duplicate key value violates unique constraint' })
+                        } as Response;
+                    }
+                    return { ok: true, text: async () => JSON.stringify([JSON.parse(String(init?.body || '{}'))]) } as Response;
+                }
+                if (url.includes('/rest/v1/quiz_items') && method === 'PATCH') {
+                    return { ok: true, text: async () => JSON.stringify([JSON.parse(String(init?.body || '{}'))]) } as Response;
+                }
+                if (url.includes('/rest/v1/game_items') || url.includes('/rest/v1/chat_faqs')) {
+                    return { ok: true, text: async () => '[]' } as Response;
+                }
+                if (url.endsWith('p0-qa.json')) {
+                    return { ok: true, json: async () => fixtures.p0Qa } as Response;
+                }
+                return { ok: true, json: async () => fixtures.overview } as Response;
+            })
+        );
+
+        try {
+            await signInAdmin('admin@xodang.edu.vn', 'pass');
+            await initDashboard();
+
+            const dashboardEl = document.getElementById('dashboard')!;
+            dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[3].click();
+            await vi.waitFor(() => {
+                expect(dashboardEl.textContent).toContain('Thêm câu trắc nghiệm');
+            });
+
+            const addQuizBtn = Array.from(dashboardEl.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('Thêm câu trắc nghiệm')
+            )!;
+            addQuizBtn.click();
+
+            const modalForm = document.querySelector<HTMLFormElement>('.dash-modal-backdrop.open form')!;
+            const idInput = modalForm.querySelector<HTMLInputElement>('input[type="text"]')!;
+            expect(idInput.value).toBe('10');
+
+            const textarea = modalForm.querySelector<HTMLTextAreaElement>('textarea')!;
+            const textInputs = Array.from(modalForm.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+            const select = modalForm.querySelector<HTMLSelectElement>('select')!;
+
+            textarea.value = 'Câu kiểm tra mới';
+            textInputs[2].value = 'Phương án A';
+            textInputs[3].value = 'Phương án B';
+            textInputs[4].value = '';
+            select.value = 'C';
+            modalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+            await vi.waitFor(() => {
+                const errBanner = modalForm.querySelector('[role="alert"]');
+                expect(errBanner?.textContent).toContain('Đáp án C đang trống');
+            });
+            expect(document.querySelector('.dash-modal-backdrop.open')).not.toBeNull();
+
+            select.value = 'A';
+            rejectInsertConflict = true;
+            modalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+            await vi.waitFor(() => {
+                const errBanner = modalForm.querySelector('[role="alert"]');
+                expect(errBanner?.textContent).toContain('đã tồn tại');
+            });
+            expect(document.querySelector('.dash-modal-backdrop.open')).not.toBeNull();
+
+            const postReq = requests.find((r) => r.url.includes('/rest/v1/quiz_items') && r.method === 'POST')!;
+            expect(postReq.url).not.toContain('on_conflict');
+            expect(postReq.headers?.Prefer || '').not.toContain('merge-duplicates');
+
+            rejectInsertConflict = false;
+            modalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await vi.waitFor(() => {
+                expect(document.querySelector('.dash-modal-backdrop.open')).toBeNull();
+            });
+
+            const editQuizBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-table-quiz button')).find((b) =>
+                b.textContent?.includes('Sửa')
+            )!;
+            editQuizBtn.click();
+
+            const editForm = document.querySelector<HTMLFormElement>('.dash-modal-backdrop.open form')!;
+            editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await vi.waitFor(() => {
+                expect(document.querySelector('.dash-modal-backdrop.open')).toBeNull();
+            });
+
+            const patchReq = requests.find((r) => r.url.includes('/rest/v1/quiz_items') && r.method === 'PATCH');
+            expect(patchReq).toBeDefined();
+        } finally {
+            (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = originalUrl;
+            (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = originalKey;
+        }
+    });
+
+    it('prevents stale filter responses from overwriting newer contribution filters and preserves other drafts on moderation (CDX-03 / ADM-07)', async () => {
+        const originalUrl = APP_CONFIG.SUPABASE_URL;
+        const originalKey = APP_CONFIG.SUPABASE_ANON_KEY;
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const fixtures = makeFixtures();
+        let resolvePendingFirst!: (res: Response) => void;
+        let resolveApprovedSecond!: (res: Response) => void;
+        let pendingCallCount = 0;
+        const pendingIds = ['first', 'second', ...Array.from({ length: 498 }, (_, idx) => `pending-${idx}`)];
+        const pendingRows = pendingIds.map((id) => ({
+            id,
+            type: 'vocab',
+            entry_kind: 'word',
+            vietnamese: id,
+            xodang: 'Kơbố',
+            status: 'pending',
+            created_at: '2026-12-04T00:00:00Z'
+        }));
+
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+
+                if (url.includes('/auth/v1/token')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            access_token: 'admin-token',
+                            expires_in: 3600,
+                            user: { email: 'admin@xodang.edu.vn' }
+                        })
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/admin_users')) {
+                    return { ok: true, json: async () => [{ email: 'admin@xodang.edu.vn' }] } as Response;
+                }
+                if (url.includes('/rest/v1/contributions') && method === 'HEAD') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        headers: new Headers({ 'Content-Range': '0-0/501' }),
+                        text: async () => ''
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/contributions') && method === 'PATCH') {
+                    return new Response(null, { status: 204 });
+                }
+                if (url.includes('/rest/v1/contributions') && url.includes('status=eq.pending')) {
+                    pendingCallCount += 1;
+                    if (pendingCallCount === 1) {
+                        return new Promise<Response>((resolve) => {
+                            resolvePendingFirst = resolve;
+                        });
+                    }
+                    return { ok: true, text: async () => JSON.stringify(pendingRows) } as Response;
+                }
+                if (url.includes('/rest/v1/contributions') && url.includes('status=eq.approved')) {
+                    return new Promise<Response>((resolve) => {
+                        resolveApprovedSecond = resolve;
+                    });
+                }
+                if (url.includes('/rest/v1/p0_reviews') || url.includes('/rest/v1/kwic_decisions')) {
+                    return { ok: true, text: async () => '[]' } as Response;
+                }
+                return { ok: true, json: async () => fixtures.overview } as Response;
+            })
+        );
+
+        try {
+            await signInAdmin('admin@xodang.edu.vn', 'pass');
+            await initDashboard();
+
+            const dashboardEl = document.getElementById('dashboard')!;
+            dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[1].click();
+
+            await vi.waitFor(() => {
+                expect(resolvePendingFirst).toBeTypeOf('function');
+            });
+
+            const approvedBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-subtab')).find((b) =>
+                b.textContent === 'Đã duyệt'
+            )!;
+            approvedBtn.click();
+
+            await vi.waitFor(() => {
+                expect(resolveApprovedSecond).toBeTypeOf('function');
+            });
+
+            resolveApprovedSecond({
+                ok: true,
+                text: async () => JSON.stringify([
+                    {
+                        id: 'c-approved',
+                        type: 'vocab',
+                        entry_kind: 'word',
+                        vietnamese: 'Mục đã duyệt mới nhất',
+                        xodang: 'Bơ rơ ha',
+                        pronunciation: '',
+                        reading_content: '',
+                        contributor_name: 'Cô Lan',
+                        audio_path: '',
+                        audio_url: '',
+                        status: 'approved',
+                        review_note: '',
+                        approved_entry_id: 100,
+                        reviewed_by: 'admin@xodang.edu.vn',
+                        reviewed_at: '2026-12-05T00:00:00Z',
+                        created_at: '2026-12-05T00:00:00Z'
+                    }
+                ])
+            } as Response);
+
+            await vi.waitFor(() => {
+                const inputs = Array.from(dashboardEl.querySelectorAll<HTMLInputElement>('.dash-contrib-list input'));
+                expect(inputs.some((i) => i.value === 'Mục đã duyệt mới nhất')).toBe(true);
+            });
+
+            resolvePendingFirst({
+                ok: true,
+                text: async () => JSON.stringify([
+                    {
+                        id: 'c-stale-1',
+                        type: 'vocab',
+                        entry_kind: 'word',
+                        vietnamese: 'Mục cũ trả về trễ',
+                        xodang: 'Kơbố',
+                        pronunciation: '',
+                        reading_content: '',
+                        contributor_name: 'Người cũ',
+                        audio_path: '',
+                        audio_url: '',
+                        status: 'pending',
+                        review_note: '',
+                        approved_entry_id: null,
+                        reviewed_by: null,
+                        reviewed_at: null,
+                        created_at: '2026-12-04T00:00:00Z'
+                    },
+                    {
+                        id: 'c-stale-2',
+                        type: 'vocab',
+                        entry_kind: 'word',
+                        vietnamese: 'Mục cũ thứ hai',
+                        xodang: 'Pơlê',
+                        pronunciation: '',
+                        reading_content: '',
+                        contributor_name: 'Người cũ',
+                        audio_path: '',
+                        audio_url: '',
+                        status: 'pending',
+                        review_note: '',
+                        approved_entry_id: null,
+                        reviewed_by: null,
+                        reviewed_at: null,
+                        created_at: '2026-12-04T00:00:00Z'
+                    }
+                ])
+            } as Response);
+
+            await new Promise((r) => setTimeout(r, 20));
+            const inputsAfter = Array.from(dashboardEl.querySelectorAll<HTMLInputElement>('.dash-contrib-list input'));
+            expect(inputsAfter.some((i) => i.value === 'Mục đã duyệt mới nhất')).toBe(true);
+            expect(inputsAfter.some((i) => i.value === 'Mục cũ trả về trễ')).toBe(false);
+
+            const contribNavBadge = dashboardEl.querySelectorAll('.dash-rail-item')[1].querySelector('.dash-pill');
+            expect(contribNavBadge?.textContent).toBe('501 chờ');
+
+            const pendingTab = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-subtab')).find((b) =>
+                b.textContent === 'Chờ duyệt'
+            )!;
+            pendingTab.click();
+            const firstCard = await vi.waitFor(() => {
+                const card = dashboardEl.querySelector<HTMLElement>('[data-contrib-id="first"]');
+                expect(card).not.toBeNull();
+                return card!;
+            });
+            const secondCard = dashboardEl.querySelector<HTMLElement>('[data-contrib-id="second"]')!;
+            const currentContribBadge = () => dashboardEl.querySelectorAll('.dash-rail-item')[1].querySelector('.dash-pill');
+            expect(currentContribBadge()?.textContent).toBe('501 chờ');
+            const draftInput = secondCard.querySelector<HTMLInputElement>('input')!;
+            draftInput.value = 'Đang sửa';
+            const reject = Array.from(firstCard.querySelectorAll('button')).find((b) => b.textContent === 'Từ chối')!;
+            reject.click();
+
+            await vi.waitFor(() => {
+                expect(firstCard.isConnected).toBe(false);
+                expect(draftInput.isConnected).toBe(true);
+                expect(draftInput.value).toBe('Đang sửa');
+                expect(document.activeElement).toBe(secondCard);
+                expect(currentContribBadge()?.textContent).toBe('500 chờ');
+            });
+
+        } finally {
+            (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = originalUrl;
+            (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = originalKey;
+        }
+    });
+
+    it('requires confirmation before clearing Queue Drawer and handles inert + single-layer Escape stack (ADM-08 / ADM-11 / PUB-13 / ADM-09)', async () => {
+        const fixtures = makeFixtures();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.endsWith('p0-qa.json')) return { ok: true, json: async () => fixtures.p0Qa } as Response;
+                if (url.endsWith('kwic.json')) return { ok: true, json: async () => fixtures.kwic } as Response;
+                if (url.endsWith('tudien.json')) return { ok: true, json: async () => fixtures.tudien } as Response;
+                return { ok: true, json: async () => fixtures.overview } as Response;
+            })
+        );
+
+        const initialState = createEmptyPersistedState();
+        initialState.queue = [
+            {
+                id: 'q-1',
+                sheet: 'Tu_Dien',
+                sheetLabel: 'Từ điển chính',
+                rowId: 'ai',
+                fieldKey: 'Tu_Xo_Dang',
+                fieldLabel: 'Từ Xơ Đăng sửa lại',
+                oldVal: 'cu',
+                newVal: 'Kơbố',
+                note: '',
+                ts: '09:00:00'
+            }
+        ];
+        await saveDashboardState(initialState);
+
+        Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true, writable: true });
+        setLocalPreviewUnlocked(true);
+        await initDashboard();
+
+        const dashboardEl = document.getElementById('dashboard')!;
+        const sidebar = document.getElementById('dashSidebar')!;
+        const menuBtn = dashboardEl.querySelector<HTMLButtonElement>('.dash-mobile-menu-btn')!;
+        const drawerBackdrop = dashboardEl.querySelector<HTMLElement>('.dash-drawer-backdrop')!;
+
+        expect(sidebar.hasAttribute('inert')).toBe(true);
+        expect(drawerBackdrop.hasAttribute('inert')).toBe(true);
+        expect(menuBtn.getAttribute('aria-expanded')).toBe('false');
+
+        menuBtn.click();
+        expect(sidebar.classList.contains('open')).toBe(true);
+        expect(sidebar.hasAttribute('inert')).toBe(false);
+        expect(menuBtn.getAttribute('aria-expanded')).toBe('true');
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(sidebar.classList.contains('open')).toBe(false);
+        expect(sidebar.hasAttribute('inert')).toBe(true);
+        expect(menuBtn.getAttribute('aria-expanded')).toBe('false');
+
+        const queueBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-topbar-actions button')).find((b) =>
+            b.textContent?.includes('Nhật ký')
+        )!;
+        queueBtn.click();
+        expect(drawerBackdrop.classList.contains('open')).toBe(true);
+        expect(drawerBackdrop.hasAttribute('inert')).toBe(false);
+
+        const clearBtn = Array.from(drawerBackdrop.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent === 'Xóa danh sách'
+        )!;
+        clearBtn.click();
+
+        const confirmDialog = document.querySelector<HTMLElement>('body > .dash-modal-backdrop.open')!;
+        expect(confirmDialog).not.toBeNull();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(document.querySelector('body > .dash-modal-backdrop.open')).toBeNull();
+        expect(drawerBackdrop.classList.contains('open')).toBe(true);
+        expect((await loadDashboardState()).queue.length).toBe(1);
+
+        clearBtn.click();
+        const confirmBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('body > .dash-modal-backdrop.open button')).find((b) =>
+            b.textContent === 'Xóa danh sách'
+        )!;
+        confirmBtn.click();
+
+        await vi.waitFor(async () => {
+            expect((await loadDashboardState()).queue.length).toBe(0);
+        });
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(drawerBackdrop.classList.contains('open')).toBe(false);
+        expect(drawerBackdrop.hasAttribute('inert')).toBe(true);
+
+        const skipLink = dashboardEl.querySelector<HTMLAnchorElement>('.dash-skip-link')!;
+        const dashMain = document.getElementById('dashMain')!;
+        expect(dashMain.tagName).toBe('MAIN');
+        const hashBefore = window.location.hash;
+        skipLink.click();
+        expect(document.activeElement).toBe(dashMain);
+        expect(window.location.hash).toBe(hashBefore);
+
+        for (const ch of ['ƀ', 'ê̆', 'ô̆', 'ơ̆', 'â̆', 'ư̆']) {
+            expect(XODANG_DIACRITIC_KEYS).toContain(ch);
+        }
+
+        const donutSlices = dashboardEl.querySelectorAll('.dash-donut-slice');
+        donutSlices.forEach((slice) => {
+            expect(slice.hasAttribute('tabindex')).toBe(false);
+        });
+        const firstLegendBtn = dashboardEl.querySelector<HTMLButtonElement>('.dash-legend-trigger')!;
+        const firstKey = firstLegendBtn.dataset.donutKey!;
+        firstLegendBtn.click();
+        expect((document.activeElement as HTMLElement | null)?.dataset.donutKey).toBe(firstKey);
     });
 });

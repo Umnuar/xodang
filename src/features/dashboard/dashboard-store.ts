@@ -389,27 +389,40 @@ export function exportQueueAsCsv(
     };
 }
 
+export function reconcileSyncedQueue(
+    currentQueue: DashboardEditItem[],
+    sentIds: ReadonlySet<string>
+): DashboardEditItem[] {
+    if (sentIds.size === 0) return currentQueue;
+    return currentQueue.filter((item) => !sentIds.has(item.id));
+}
+
 export async function syncQueueToGoogleSheet(
     items: DashboardEditItem[]
 ): Promise<{
     mode: 'remote' | 'local';
     syncedCount: number;
+    syncedIds: string[];
     message: string;
 }> {
     if (items.length === 0) {
         return {
             mode: 'local',
             syncedCount: 0,
+            syncedIds: [],
             message: 'Không có thay đổi nào cần gửi.'
         };
     }
 
+    const batch = [...items];
+    const batchIds = batch.map((item) => item.id);
     const syncUrl = APP_CONFIG.DASHBOARD_SYNC_URL;
     if (!syncUrl) {
         return {
             mode: 'local',
-            syncedCount: items.length,
-            message: `Đã lưu cục bộ ${items.length} mục. Có thể tải bảng Excel (.csv) để lưu trữ.`
+            syncedCount: batch.length,
+            syncedIds: [],
+            message: `Đã lưu cục bộ ${batch.length} mục. Có thể tải bảng Excel (.csv) để lưu trữ.`
         };
     }
 
@@ -428,7 +441,7 @@ export async function syncQueueToGoogleSheet(
             },
             body: JSON.stringify({
                 action: 'dashboardBatchSync',
-                items
+                items: batch
             }),
             signal: controller.signal
         });
@@ -437,16 +450,55 @@ export async function syncQueueToGoogleSheet(
             throw new Error('Không thể gửi dữ liệu dự phòng. Vui lòng tải tệp Excel (.csv).');
         }
 
+        const invalidResponse = 'Máy chủ dự phòng trả về phản hồi không hợp lệ. Hàng chờ vẫn được giữ nguyên.';
+        const rawText = await response.text();
+        let confirmation: {
+            ok?: unknown;
+            success?: unknown;
+            error?: unknown;
+            syncedCount?: unknown;
+            syncedIds?: unknown;
+        } | null;
+        try {
+            confirmation = JSON.parse(rawText);
+        } catch {
+            throw new Error(invalidResponse);
+        }
+        if (!confirmation || typeof confirmation !== 'object' || Array.isArray(confirmation)) {
+            throw new Error(invalidResponse);
+        }
+        if (confirmation.ok === false || confirmation.success === false || confirmation.error) {
+            throw new Error('Máy chủ dự phòng từ chối dữ liệu. Hàng chờ vẫn được giữ nguyên.');
+        }
+        if (confirmation.ok !== true && confirmation.success !== true) {
+            throw new Error(invalidResponse);
+        }
+        if (confirmation.syncedCount !== undefined && confirmation.syncedCount !== batch.length) {
+            throw new Error(invalidResponse);
+        }
+        if (confirmation.syncedIds !== undefined) {
+            if (!Array.isArray(confirmation.syncedIds)) throw new Error(invalidResponse);
+            const acknowledged = new Set(confirmation.syncedIds);
+            if (acknowledged.size !== batchIds.length || !batchIds.every((id) => acknowledged.has(id))) {
+                throw new Error(invalidResponse);
+            }
+        }
+
         return {
             mode: 'remote',
-            syncedCount: items.length,
-            message: `Đã gửi thành công ${items.length} mục.`
+            syncedCount: batch.length,
+            syncedIds: batchIds,
+            message: `Đã gửi thành công ${batch.length} mục.`
         };
     } catch (error) {
         if (timedOut) {
             throw new Error('Quá thời gian gửi dữ liệu. Bản chỉnh sửa vẫn được giữ an toàn trên máy.');
         }
-        if (error instanceof Error && error.message.startsWith('Không thể gửi dữ liệu')) {
+        if (
+            error instanceof Error &&
+            (error.message.startsWith('Không thể gửi dữ liệu') ||
+                error.message.startsWith('Máy chủ dự phòng'))
+        ) {
             throw error;
         }
         throw new Error('Không thể kết nối tới máy chủ dự phòng. Vui lòng thử lại hoặc tải tệp Excel (.csv).');

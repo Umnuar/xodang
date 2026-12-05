@@ -17,6 +17,7 @@ import {
     closeAllLeaderboardModals
 } from '@/features/games/leaderboard';
 import { snapshotFallback } from '@snapshot/data';
+import * as sheets from '@/services/sheets.service';
 
 describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
     const originalDictionary = snapshotFallback.dictionary;
@@ -80,6 +81,23 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
 
         const cards = document.querySelectorAll('.memory-card');
         expect(cards.length).toBeGreaterThanOrEqual(8);
+    });
+
+    it('PUB-11: shows the fallback dictionary notice after a deep link enters play mode', async () => {
+        const { bootstrapGamesApp } = await import('@/games-app');
+        const previousUrl = window.location.href;
+        try {
+            window.history.replaceState(null, '', '?play=game1');
+            vi.spyOn(sheets, 'fetchDictionaryData').mockResolvedValue([]);
+            document.body.innerHTML = '<div id="gamesApp"></div>';
+
+            await bootstrapGamesApp();
+
+            expect(getActiveGame()).toBeInstanceOf(Game1Memory);
+            expect(document.querySelector('#toastContainer .toast')?.textContent ?? '').toContain('bộ từ dự phòng');
+        } finally {
+            window.history.replaceState(null, '', previousUrl);
+        }
     });
 
     it('launches Game 2 (Word Catcher) and mounts canvas with loop', () => {
@@ -603,8 +621,6 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
-
-        document.getElementById('btnStartFromPreview')!.click();
         expect(previewPanel.style.display).toBe('none');
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -612,6 +628,44 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('PUB-03, PUB-04, PUB-12: clamps Game 2 word width inside lane, syncs vocab preview with active round, and exposes SR controls', () => {
+        setGameDictionary([
+            { viet: 'Một cụm từ tiếng Việt rất dài để kiểm tra giới hạn làn rơi', ethnic: 'Kơ xơ đăng dài lắm luôn' },
+            { viet: 'Con gà trống lớn', ethnic: 'Í tơ nô' },
+            { viet: 'Con cá suối nhỏ', ethnic: 'Ka đak' },
+            { viet: 'Con chim bay cao', ethnic: 'Chêm pơ' }
+        ]);
+
+        launchGame('game2', 1, 0);
+
+        const activeGame = getActiveGame() as Game2Catcher;
+        const previewWords = Array.from(document.querySelectorAll('#vocabPreviewList .vocab-preview-ethnic'))
+            .map((el) => el.textContent?.trim());
+        const roundWords = activeGame.getQuestions().map((q) => (q.direction === 'viet_to_ethnic' ? q.correct : q.question));
+        expect(previewWords.length).toBeGreaterThan(0);
+        previewWords.forEach((word) => {
+            expect(roundWords).toContain(word);
+        });
+
+        const state = activeGame as unknown as {
+            logicalWidth: number;
+            fallingWords: Array<{ text: string; width: number; height: number; lines?: string[] }>;
+        };
+        const maxLaneWidth = Math.floor(state.logicalWidth / 3 - 12);
+        for (const fw of state.fallingWords) {
+            expect(fw.width).toBeLessThanOrEqual(maxLaneWidth);
+        }
+
+        const srButtons = document.querySelectorAll('#catcherSrOptions button');
+        expect(srButtons.length).toBe(3);
+        expect(document.getElementById('catcherLiveRegion')?.textContent).toBeTruthy();
+
+        launchGame('game3', 1, 0);
+        const shooterSrButtons = document.querySelectorAll('#shooterSrOptions button');
+        expect(shooterSrButtons.length).toBe(3);
+        expect(document.getElementById('shooterLiveRegion')?.textContent).toBeTruthy();
     });
 
     it('links navbar game entries cleanly to standalone games.html without SPA preventDefault', () => {

@@ -73,6 +73,10 @@ describe('OnboardingController', () => {
         expect(dots[2].classList.contains('active')).toBe(true);
         expect(dots[2].getAttribute('aria-selected')).toBe('true');
         expect(dots[0].classList.contains('active')).toBe(false);
+        expect(document.getElementById('onboardingSlideCounter')?.textContent).toBe('3 / 6');
+
+        controller.goToSlide(5);
+        expect(document.getElementById('onboardingSlideCounter')?.textContent).toBe('6 / 6');
     });
 
     it('persists HAS_SEEN_INTRO and hides modal on complete()', () => {

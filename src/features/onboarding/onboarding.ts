@@ -8,6 +8,7 @@ export class OnboardingController {
     private prevBtn: HTMLButtonElement | null = null;
     private nextBtn: HTMLButtonElement | null = null;
     private closeBtn: HTMLButtonElement | null = null;
+    private slideCounterEl: HTMLElement | null = null;
     private currentSlide = 0;
 
     init(): void {
@@ -32,6 +33,7 @@ export class OnboardingController {
         this.prevBtn = this.modal.querySelector<HTMLButtonElement>('#onboardingPrevBtn');
         this.nextBtn = this.modal.querySelector<HTMLButtonElement>('#onboardingNextBtn');
         this.closeBtn = this.modal.querySelector<HTMLButtonElement>('#closeOnboardingBtn');
+        this.slideCounterEl = this.modal.querySelector<HTMLElement>('#onboardingSlideCounter');
         const startBtn = this.modal.querySelector<HTMLButtonElement>('#onboardingStartBtn');
         const overlay = this.modal.querySelector<HTMLElement>('.onboarding-overlay');
 
@@ -184,6 +186,10 @@ export class OnboardingController {
         const activeHeadingId = this.getActiveHeadingId();
         if (this.modal && activeHeadingId) {
             this.modal.setAttribute('aria-labelledby', activeHeadingId);
+        }
+
+        if (this.slideCounterEl && this.slides.length > 0) {
+            this.slideCounterEl.textContent = `${this.currentSlide + 1} / ${this.slides.length}`;
         }
 
         if (this.prevBtn) {

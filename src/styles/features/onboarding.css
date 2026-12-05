@@ -136,6 +136,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: nowrap;
     gap: 4px;
     margin-top: 0.75rem;
 }
@@ -178,8 +179,18 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 0;
+}
+
+.onboarding-slide-counter {
+    display: none;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    min-width: 56px;
+    text-align: center;
 }
 
 .onboarding-dot {
@@ -255,6 +266,21 @@
     .onboarding-features {
         padding: 0.625rem 0.75rem;
         font-size: 0.82rem;
+    }
+
+    .onboarding-dot {
+        width: 34px;
+        min-width: 34px;
+    }
+}
+
+@media (max-width: 400px) {
+    .onboarding-dots {
+        display: none;
+    }
+
+    .onboarding-slide-counter {
+        display: inline-block;
     }
 }
 

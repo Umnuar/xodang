@@ -101,7 +101,7 @@ export class FlashcardManager {
             id: q.id,
             index: idx,
             question: q.question,
-            answer: q.options[q.correctAnswer - 1] ?? q.options[0] ?? ''
+            answer: q.correctAnswer >= 1 && q.correctAnswer <= q.options.length ? q.options[q.correctAnswer - 1] : ''
         }));
 
         const { ids, migrated } = this.resolveTopicStudiedIds(topic, questions);
@@ -120,6 +120,13 @@ export class FlashcardManager {
         this.updateProgress();
     }
 
+    private announce(message: string): void {
+        const liveRegion = document.getElementById('flashcardLiveRegion');
+        if (!liveRegion) return;
+        liveRegion.textContent = '';
+        liveRegion.textContent = message;
+    }
+
     flipCard(): void {
         const flashcard = document.getElementById('flashcard');
         if (!flashcard) return;
@@ -130,6 +137,17 @@ export class FlashcardManager {
         const flipBtn = document.getElementById('flipCardBtn');
         if (flipBtn) {
             flipBtn.setAttribute('aria-pressed', isFlipped ? 'true' : 'false');
+        }
+
+        const currentCard = this.cards[this.currentIndex];
+        if (currentCard) {
+            if (isFlipped) {
+                flashcard.setAttribute('aria-label', `Mặt sau đáp án: ${currentCard.answer}. Nhấn để quay lại mặt trước`);
+                this.announce(`Đáp án: ${currentCard.answer}`);
+            } else {
+                flashcard.setAttribute('aria-label', `Mặt trước câu hỏi: ${currentCard.question}. Nhấn để lật xem đáp án`);
+                this.announce(`Câu hỏi: ${currentCard.question}`);
+            }
         }
 
         if (isFlipped) {
@@ -211,6 +229,7 @@ export class FlashcardManager {
                 flashcard.classList.remove('flipped');
             }
             flashcard.setAttribute('aria-pressed', 'false');
+            flashcard.setAttribute('aria-label', `Thẻ ${num}/${total}. Câu hỏi: ${card.question}. Nhấn để lật xem đáp án`);
         }
         if (flipBtn) {
             flipBtn.setAttribute('aria-pressed', 'false');
@@ -223,6 +242,8 @@ export class FlashcardManager {
         if (questionText) questionText.textContent = card.question;
         if (questionFull) questionFull.textContent = card.question;
         if (answerText) answerText.textContent = card.answer;
+
+        this.announce(`Thẻ ${num}/${total}. Câu hỏi: ${card.question}`);
 
         if (frontTick) {
             frontTick.classList.toggle('visible', isStudied);

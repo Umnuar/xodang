@@ -8,12 +8,29 @@ import { initGames, launchGame, type GameId } from '@/features/games/games';
 import { setGameDictionary } from '@/features/games/game-data';
 import { fetchDictionaryData, onDictionaryUpdated } from '@/services/sheets.service';
 import type { DictionaryEntry } from '@/services/dictionary.service';
-import { isDarkMode, setDarkMode } from '@/services/storage.service';
+import { getRawStorageItem, setDarkMode } from '@/services/storage.service';
+import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { initOfflineIndicator } from '@/components/offline-indicator';
+import { showToast } from '@/components/toast';
 import { getLucideIcon } from '@/utils/icons';
 
 const VALID_GAME_IDS = new Set<GameId>(['game1', 'game2', 'game3', 'game4']);
+const DICT_DEEP_LINK_TIMEOUT_MS = 2500;
 let unsubscribeDictionary: (() => void) | undefined;
+
+function resolveInitialDarkMode(): boolean {
+    const stored = getRawStorageItem(STORAGE_KEYS.DARK_MODE);
+    if (stored !== null) {
+        return stored === 'true';
+    }
+    if (document.documentElement.classList.contains('dark-mode')) {
+        return true;
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return false;
+}
 
 function applyGamesThemeUI(toggleBtn: HTMLElement | null, isDark: boolean): void {
     document.documentElement.classList.toggle('dark-mode', isDark);
@@ -57,14 +74,26 @@ export async function bootstrapGamesApp(): Promise<void> {
                 </div>
             </div>
         </header>
-        <main class="games-main">
+        <main id="gamesMainContent" class="games-main" tabindex="-1">
             ${gamesHtml}
         </main>
     `;
 
+    const skipLink = document.getElementById('skipToMainLink');
+    const mainEl = document.getElementById('gamesMainContent');
+    if (skipLink && mainEl) {
+        skipLink.addEventListener('click', (e: Event) => {
+            e.preventDefault();
+            mainEl.focus();
+            if (typeof mainEl.scrollIntoView === 'function') {
+                mainEl.scrollIntoView({ behavior: 'auto', block: 'start' });
+            }
+        });
+    }
+
     const themeToggleBtn = document.getElementById('gamesThemeToggle');
     if (themeToggleBtn) {
-        applyGamesThemeUI(themeToggleBtn, isDarkMode());
+        applyGamesThemeUI(themeToggleBtn, resolveInitialDarkMode());
         themeToggleBtn.addEventListener('click', () => {
             const nextDark = !document.documentElement.classList.contains('dark-mode');
             setDarkMode(nextDark);
@@ -74,11 +103,6 @@ export async function bootstrapGamesApp(): Promise<void> {
 
     initOfflineIndicator();
     initGames();
-
-    const playParam = new URLSearchParams(window.location.search).get('play')?.trim().toLowerCase() as GameId | undefined;
-    if (playParam && VALID_GAME_IDS.has(playParam)) {
-        launchGame(playParam, 1, 0);
-    }
 
     if ('serviceWorker' in navigator) {
         const registerSw = () => {
@@ -92,13 +116,15 @@ export async function bootstrapGamesApp(): Promise<void> {
     }
 
     const statusEl = root.querySelector('#gamesVocabStatus');
-    const applyDictionary = (entries: DictionaryEntry[]): void => {
-        if (entries.length >= 4) {
+    const applyDictionary = (entries: DictionaryEntry[]): boolean => {
+        if (Array.isArray(entries) && entries.length >= 4) {
             setGameDictionary(entries);
             if (statusEl) {
                 statusEl.textContent = `${entries.length.toLocaleString('vi-VN')} từ vựng`;
             }
+            return true;
         }
+        return false;
     };
     let receivedCorpusUpdate = false;
     unsubscribeDictionary?.();
@@ -107,11 +133,44 @@ export async function bootstrapGamesApp(): Promise<void> {
         applyDictionary(entries);
     });
     unsubscribeDictionary = unsubscribe;
-    try {
-        const entries = await fetchDictionaryData();
-        if (!receivedCorpusUpdate && unsubscribeDictionary === unsubscribe) applyDictionary(entries);
-    } catch {
+
+    const dictPromise = fetchDictionaryData()
+        .then((entries) => {
+            if (!receivedCorpusUpdate && unsubscribeDictionary === unsubscribe) {
+                return applyDictionary(entries);
+            }
+            return receivedCorpusUpdate;
+        })
+        .catch(() => false);
+
+    const playParam = new URLSearchParams(window.location.search).get('play')?.trim().toLowerCase() as GameId | undefined;
+    if (playParam && VALID_GAME_IDS.has(playParam)) {
+        if (statusEl) {
+            statusEl.textContent = 'Đang tải kho từ...';
+        }
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        const loadedInTime = await Promise.race([
+            dictPromise,
+            new Promise<boolean>((resolve) => {
+                timeoutId = setTimeout(() => resolve(false), DICT_DEEP_LINK_TIMEOUT_MS);
+            })
+        ]);
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+        }
+        if (!loadedInTime && statusEl) {
+            statusEl.textContent = 'Đang dùng bộ từ dự phòng';
+        }
+        if (!document.body.classList.contains('game-focus-mode')) {
+            launchGame(playParam, 1, 0);
+            if (!loadedInTime) {
+                showToast('Ván này đang dùng bộ từ dự phòng.', 'info');
+            }
+        }
+        return;
     }
+
+    await dictPromise;
 }
 
 if (document.getElementById('gamesApp') || document.readyState === 'loading') {

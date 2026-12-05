@@ -34,7 +34,7 @@ body.games-standalone-body {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    min-height: 40px;
+    min-height: var(--tap-target-min);
     padding: 0.4rem 0.85rem;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-default);
@@ -78,7 +78,7 @@ body.games-standalone-body {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
-    min-height: 40px;
+    min-height: var(--tap-target-min);
     padding: 0.4rem 0.85rem;
     border-radius: var(--radius-full);
     background: var(--bg-surface-elevated);
@@ -188,8 +188,9 @@ body.games-standalone-body {
     background: var(--bg-surface-elevated);
     border: 1px solid var(--border-default);
     color: var(--text-secondary);
-    min-height: 36px;
-    padding: 0.25rem 0.6rem;
+    min-height: var(--tap-target-min);
+    min-width: var(--tap-target-min);
+    padding: 0.25rem 0.65rem;
     border-radius: var(--radius-sm);
     font-size: 0.78rem;
     font-weight: 600;
@@ -453,7 +454,7 @@ body.game-focus-mode #offlineIndicator {
 body.game-focus-mode .game-active-view {
     position: fixed;
     inset: 0;
-    z-index: 500;
+    z-index: var(--z-game-focus);
     width: 100%;
     max-width: none;
     height: 100vh;
@@ -544,8 +545,8 @@ body.game-focus-mode .game-active-view {
     gap: 5px;
     padding: 5px 11px;
     border-radius: var(--radius-full);
-    background: #fef3c7;
-    color: #92400e;
+    background: var(--color-warning-light);
+    color: var(--color-warning-text);
     font-weight: 700;
     font-size: 0.88rem;
     white-space: nowrap;
@@ -556,8 +557,14 @@ body.game-focus-mode .game-active-view {
 }
 
 .stat-pill.lives-pill {
-    background: #fee2e2;
-    color: #991b1b;
+    background: var(--color-danger-light);
+    color: var(--color-danger-text);
+}
+
+.stat-pill.offline-pill {
+    background: var(--color-warning-light);
+    color: var(--color-warning-text);
+    border: 1px solid var(--color-warning);
 }
 
 .stat-pill.progress-pill {
@@ -846,9 +853,9 @@ body.game-focus-mode .game-stage {
 }
 
 .memory-card.matched .memory-card-back {
-    background: #166534;
-    color: #ffffff;
-    border-color: #166534;
+    background: var(--color-primary-hover);
+    color: var(--text-inverse);
+    border-color: var(--color-primary-hover);
 }
 
 .memory-card-lang {
@@ -857,7 +864,7 @@ body.game-focus-mode .game-stage {
 }
 
 .memory-card.matched .memory-card-lang {
-    color: #ffffff;
+    color: var(--text-inverse);
 }
 
 .catcher-prompt,
@@ -883,7 +890,11 @@ body.game-focus-mode .game-stage {
 .shooter-canvas-wrap {
     display: flex;
     justify-content: center;
+    align-items: center;
     width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .catcher-hint,
@@ -1324,7 +1335,7 @@ body.game-focus-mode .game-stage {
 }
 
 .rank-col.rank-top-1 {
-    color: #b45309;
+    color: var(--color-warning-text);
 }
 
 .rank-col.rank-top-2 {
@@ -1332,7 +1343,7 @@ body.game-focus-mode .game-stage {
 }
 
 .rank-col.rank-top-3 {
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
 }
 
 .info-col {
@@ -1504,8 +1515,8 @@ body.game-focus-mode .game-stage {
 }
 
 .cert-card-item {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
+    background: var(--color-warning-light);
+    border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     padding: 16px;
     display: flex;
@@ -1519,8 +1530,8 @@ body.game-focus-mode .game-stage {
     width: 48px;
     height: 48px;
     border-radius: var(--radius-full);
-    background: #fef3c7;
-    color: #92400e;
+    background: var(--color-secondary-light);
+    color: var(--color-warning-text);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1530,25 +1541,25 @@ body.game-focus-mode .game-stage {
 .cert-card-details h4 {
     margin: 0 0 4px 0;
     font-size: 1.02rem;
-    color: #78350f;
+    color: var(--color-secondary-text);
 }
 
 .cert-card-owner {
     font-size: 0.84rem;
     font-weight: 600;
-    color: #78350f;
+    color: var(--color-secondary-text);
     overflow-wrap: anywhere;
 }
 
 .cert-card-meta {
     font-size: 0.84rem;
     font-weight: 600;
-    color: #92400e;
+    color: var(--color-warning-text);
 }
 
 .cert-card-date {
     font-size: 0.78rem;
-    color: #78350f;
+    color: var(--text-secondary);
     margin-top: 2px;
     margin-bottom: 8px;
 }
@@ -1617,13 +1628,13 @@ body.dark-mode .leaderboard-item.is-current-user:hover {
 :root.dark-mode .stat-pill,
 body.dark-mode .stat-pill {
     background: var(--color-secondary-light);
-    color: var(--color-secondary);
+    color: var(--color-warning-text);
 }
 
 :root.dark-mode .stat-pill.lives-pill,
 body.dark-mode .stat-pill.lives-pill {
     background: var(--color-danger-light);
-    color: var(--color-danger);
+    color: var(--color-danger-text);
 }
 
 :root.dark-mode .stat-pill.progress-pill,
@@ -1652,7 +1663,7 @@ body.dark-mode .memory-card.matched .memory-card-lang {
 
 :root.dark-mode .rank-col.rank-top-1,
 body.dark-mode .rank-col.rank-top-1 {
-    color: var(--color-secondary);
+    color: var(--color-warning-text);
 }
 
 :root.dark-mode .cert-card-item,

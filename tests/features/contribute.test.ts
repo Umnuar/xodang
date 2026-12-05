@@ -3,6 +3,7 @@ import contributeHtml from '@/features/contribute/contribute.html?raw';
 import { initContribute, isValidAudioFile, MAX_AUDIO_FILE_SIZE, getAudioExtensionFromMime } from '@/features/contribute/contribute';
 import { BatchQueueManager } from '@/features/contribute/batch-queue';
 import { AudioRecorder } from '@/features/contribute/recorder';
+import * as outboxService from '@/services/contribution-outbox.service';
 import { eventBus } from '@/utils/event-bus';
 
 vi.mock(import('@/shared/constants/config'), async (importOriginal) => {
@@ -313,5 +314,106 @@ describe('Contribute Feature & Deletion Workflow Tests (Lô 4)', () => {
         expect(deleteModal.style.display).toBe('flex');
         eventBus.emit('tab:change', 'home');
         expect(deleteModal.style.display).toBe('none');
+    });
+
+    it('CDX-04: locks single submit before offline outbox branch to prevent duplicate offline records', async () => {
+        Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:offline-single');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+        let resolveEnqueue!: () => void;
+        const enqueueSpy = vi.spyOn(outboxService, 'enqueueContribution').mockImplementation(
+            () => new Promise<void>((resolve) => {
+                resolveEnqueue = resolve;
+            })
+        );
+
+        const fileInput = document.getElementById('audioFileInput') as HTMLInputElement;
+        const vietInput = document.getElementById('vietnameseWord') as HTMLInputElement;
+        const xodangInput = document.getElementById('xodangWord') as HTMLInputElement;
+        const submitBtn = document.getElementById('submitSingleBtn') as HTMLButtonElement;
+
+        const file = new File([new Uint8Array([1, 2, 3])], 'offline.webm', { type: 'audio/webm' });
+        Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+        fileInput.dispatchEvent(new Event('change'));
+
+        vietInput.value = 'Rừng';
+        xodangInput.value = 'Bri';
+
+        submitBtn.click();
+        expect(submitBtn.disabled).toBe(true);
+        submitBtn.click();
+        expect(enqueueSpy).toHaveBeenCalledTimes(1);
+
+        resolveEnqueue();
+        await vi.waitFor(() => {
+            expect(submitBtn.disabled).toBe(false);
+            expect(vietInput.value).toBe('');
+        });
+    });
+
+    it('N3: BatchQueueManager addMany and removeMany emit a single render notification per batch', () => {
+        const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const onStateChange = vi.fn();
+        const queue = new BatchQueueManager(onStateChange);
+        const dummyBlob = new Blob(['x'], { type: 'audio/webm' });
+
+        queue.addMany([
+            { name: 'f1.webm', blob: dummyBlob, size: '1 KB', type: 'upload', audioUrl: 'blob:1' },
+            { name: 'f2.webm', blob: dummyBlob, size: '1 KB', type: 'upload', audioUrl: 'blob:2' },
+            { name: 'f3.webm', blob: dummyBlob, size: '1 KB', type: 'upload', audioUrl: 'blob:3' }
+        ]);
+        expect(onStateChange).toHaveBeenCalledTimes(1);
+        expect(queue.length).toBe(3);
+
+        const removed = queue.removeMany([0, 2]);
+        expect(onStateChange).toHaveBeenCalledTimes(2);
+        expect(removed.map((item) => item.name)).toEqual(['f1.webm', 'f3.webm']);
+        expect(queue.getItems().map((item) => item.name)).toEqual(['f2.webm']);
+        expect(revokeSpy).toHaveBeenCalledWith('blob:1');
+        expect(revokeSpy).toHaveBeenCalledWith('blob:3');
+    });
+
+    it('PUB-02 & PUB-09: includes ê̆/ẽ/ĩ keys, supports batch keypad, shows persistent inline validation errors, and handles tab arrow keys', () => {
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:keypad-test');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+        const singleChars = Array.from(document.querySelectorAll('#singleTab .contribute-diacritic-btn'))
+            .map((btn) => (btn as HTMLElement).dataset.char);
+        expect(singleChars).toContain('ê̆');
+        expect(singleChars).toContain('ẽ');
+        expect(singleChars).toContain('ĩ');
+
+        const vietInput = document.getElementById('vietnameseWord') as HTMLInputElement;
+        const submitSingleBtn = document.getElementById('submitSingleBtn') as HTMLButtonElement;
+        submitSingleBtn.click();
+        expect(vietInput.getAttribute('aria-invalid')).toBe('true');
+        expect(vietInput.getAttribute('aria-describedby')).toBe('vietnameseWordError');
+        expect(document.getElementById('vietnameseWordError')?.hidden).toBe(false);
+
+        vietInput.value = 'Nước';
+        vietInput.dispatchEvent(new Event('input', { bubbles: true }));
+        expect(vietInput.getAttribute('aria-invalid')).toBeNull();
+        expect(document.getElementById('vietnameseWordError')?.hidden).toBe(true);
+
+        const tabSingle = document.getElementById('tabSingle') as HTMLButtonElement;
+        const tabBatch = document.getElementById('tabBatch') as HTMLButtonElement;
+        expect(tabSingle.getAttribute('aria-controls')).toBe('singleTab');
+        expect(tabBatch.getAttribute('aria-controls')).toBe('batchTab');
+
+        tabSingle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        expect(tabBatch.getAttribute('aria-selected')).toBe('true');
+        expect(document.getElementById('batchTab')?.style.display).toBe('block');
+
+        const batchInput = document.getElementById('batchAudioInput') as HTMLInputElement;
+        const file = new File([new Uint8Array([1, 2, 3])], 'k.webm', { type: 'audio/webm' });
+        Object.defineProperty(batchInput, 'files', { value: [file], configurable: true });
+        batchInput.dispatchEvent(new Event('change'));
+
+        const batchXodangInput = document.querySelector<HTMLInputElement>('.queue-xodang-input')!;
+        batchXodangInput.focus();
+        const batchKey = document.querySelector<HTMLButtonElement>('.batch-diacritic-btn[data-char="ê̆"]')!;
+        batchKey.click();
+        expect(batchXodangInput.value).toBe('ê̆');
     });
 });

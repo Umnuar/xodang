@@ -1,5 +1,5 @@
 .navbar {
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--bg-topbar);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     box-shadow: var(--shadow-sm);
@@ -165,8 +165,8 @@
 }
 
 @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 .footer {
@@ -278,7 +278,7 @@
 
 :root.dark-mode .navbar,
 body.dark-mode .navbar {
-    background: rgba(23, 24, 27, 0.95);
+    background: var(--bg-topbar);
     border-bottom: 1px solid var(--border-subtle);
 }
 
