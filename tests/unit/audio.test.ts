@@ -146,21 +146,24 @@ describe('Audio & Filename Utility Tests', () => {
         })).rejects.toThrow('magic bytes');
     });
 
-    it('preserves Apps Script no-cors Base64 JSON fallback for legacy endpoint', async () => {
-        const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    it('requires a readable acknowledgment from legacy Apps Script endpoints', async () => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(new Response('<html>Error</html>'))
+            .mockResolvedValueOnce(new Response('{"ok":true}'));
         vi.stubGlobal('fetch', fetchMock);
 
         const blob = new Blob(['test-audio'], { type: 'audio/webm' });
-        await sendContribution({
-            type: 'voice',
+        const submission = {
+            type: 'voice' as const,
             readingContent: 'Test',
             blob,
             endpointUrl: 'https://script.google.com/macros/s/test/exec'
-        });
+        };
+        await expect(sendContribution(submission)).rejects.toThrow('chưa xác nhận');
+        await expect(sendContribution(submission)).resolves.toMatchObject({ success: true });
 
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
         const [, init] = fetchMock.mock.calls[0];
-        expect(init.mode).toBe('no-cors');
+        expect(init.mode).toBeUndefined();
         expect(init.headers['Content-Type']).toBe('text/plain;charset=utf-8');
         const payload = JSON.parse(init.body as string);
         expect(payload.readingContent).toBe('Test');

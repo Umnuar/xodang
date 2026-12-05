@@ -1,4 +1,33 @@
 pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_TYPE_CHARS: usize = 32;
+pub const MAX_VIETNAMESE_CHARS: usize = 240;
+pub const MAX_XODANG_CHARS: usize = 240;
+pub const MAX_READING_CONTENT_CHARS: usize = 400;
+pub const MAX_CONTRIBUTOR_NAME_CHARS: usize = 120;
+pub const MAX_PRONUNCIATION_CHARS: usize = 240;
+pub const MAX_FILENAME_CHARS: usize = 120;
+
+pub fn max_chars_for_field(field_name: &str) -> Option<usize> {
+    match field_name {
+        "type" => Some(MAX_TYPE_CHARS),
+        "vietnamese" => Some(MAX_VIETNAMESE_CHARS),
+        "xodang" => Some(MAX_XODANG_CHARS),
+        "readingContent" => Some(MAX_READING_CONTENT_CHARS),
+        "contributorName" => Some(MAX_CONTRIBUTOR_NAME_CHARS),
+        "pronunciation" => Some(MAX_PRONUNCIATION_CHARS),
+        "filename" => Some(MAX_FILENAME_CHARS),
+        _ => None,
+    }
+}
+
+pub fn validate_field_length(field_name: &str, value: &str) -> Result<(), &'static str> {
+    if let Some(limit) = max_chars_for_field(field_name) {
+        if value.chars().count() > limit {
+            return Err("Field exceeds maximum allowed length");
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DetectedAudio {
@@ -91,6 +120,9 @@ pub fn validate_contribution_fields(
     vietnamese: &str,
     xodang: &str,
 ) -> Result<(), &'static str> {
+    validate_field_length("type", kind)?;
+    validate_field_length("vietnamese", vietnamese)?;
+    validate_field_length("xodang", xodang)?;
     match kind.trim() {
         "vocab" => {
             if vietnamese.trim().is_empty() || xodang.trim().is_empty() {
@@ -173,5 +205,21 @@ mod tests {
         assert!(validate_contribution_fields("vocab", "Nhà", "").is_err());
         assert!(validate_contribution_fields("voice", "", "").is_ok());
         assert!(validate_contribution_fields("other", "a", "b").is_err());
+    }
+
+    #[test]
+    fn enforces_per_field_length_limits() {
+        assert!(validate_field_length("vietnamese", &"a".repeat(240)).is_ok());
+        assert!(validate_field_length("vietnamese", &"a".repeat(241)).is_err());
+        assert!(validate_field_length("xodang", &"b".repeat(240)).is_ok());
+        assert!(validate_field_length("xodang", &"b".repeat(241)).is_err());
+        assert!(validate_field_length("readingContent", &"c".repeat(400)).is_ok());
+        assert!(validate_field_length("readingContent", &"c".repeat(401)).is_err());
+        assert!(validate_field_length("contributorName", &"d".repeat(120)).is_ok());
+        assert!(validate_field_length("contributorName", &"d".repeat(121)).is_err());
+        assert!(validate_field_length("pronunciation", &"e".repeat(240)).is_ok());
+        assert!(validate_field_length("pronunciation", &"e".repeat(241)).is_err());
+        assert!(validate_field_length("filename", &"f".repeat(120)).is_ok());
+        assert!(validate_field_length("filename", &"f".repeat(121)).is_err());
     }
 }

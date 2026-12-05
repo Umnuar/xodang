@@ -8,6 +8,7 @@ export interface SupabaseAdminSession {
     refreshToken: string;
     expiresAt: number;
     email: string;
+    userId?: string;
 }
 
 export interface SupabaseDictionaryRow {
@@ -105,12 +106,36 @@ export interface SupabaseKwicDecisionRow {
 
 const SESSION_STORAGE_KEY = 'xd_sb_admin_session_v1';
 const STORAGE_BUCKET = 'contributions-audio';
+const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
+const ALLOWED_AUDIO_MIME_TO_EXT: Record<string, string> = {
+    'audio/webm': 'webm',
+    'audio/ogg': 'ogg',
+    'audio/mpeg': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/wav': 'wav',
+    'audio/flac': 'flac'
+};
+const ALLOWED_AUDIO_EXTENSIONS = new Set<string>(['webm', 'ogg', 'mp3', 'm4a', 'wav', 'flac']);
+const SAFE_UPLOAD_OBJECT_PATH_REGEX = /^uploads\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/[a-zA-Z0-9._-]+\.(webm|ogg|mp3|m4a|wav|flac)$/;
+const SAFE_DELETE_OBJECT_PATH_REGEX = /^uploads\/[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/;
+
+let inFlightRefreshPromise: Promise<SupabaseAdminSession | null> | null = null;
+let sessionEpoch = 0;
+let volatileAdminSession: SupabaseAdminSession | null = null;
+const sharedPagesOrigin = typeof location !== 'undefined' && location.hostname.endsWith('.github.io');
 
 function getSessionStorageSafely(): Storage | null {
     try {
         return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
     } catch {
         return null;
+    }
+}
+
+if (sharedPagesOrigin) {
+    try {
+        getSessionStorageSafely()?.removeItem(SESSION_STORAGE_KEY);
+    } catch {
     }
 }
 
@@ -127,6 +152,7 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function getStoredAdminSession(): SupabaseAdminSession | null {
+    if (sharedPagesOrigin) return volatileAdminSession;
     const storage = getSessionStorageSafely();
     if (!storage) return null;
     try {
@@ -139,8 +165,9 @@ export function getStoredAdminSession(): SupabaseAdminSession | null {
         return {
             accessToken: parsed.accessToken,
             refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : '',
-            expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0,
-            email: parsed.email
+            expiresAt: typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : 0,
+            email: parsed.email,
+            userId: typeof parsed.userId === 'string' ? parsed.userId : undefined
         };
     } catch {
         return null;
@@ -148,6 +175,10 @@ export function getStoredAdminSession(): SupabaseAdminSession | null {
 }
 
 function saveAdminSession(session: SupabaseAdminSession | null): void {
+    if (sharedPagesOrigin) {
+        volatileAdminSession = session;
+        return;
+    }
     const storage = getSessionStorageSafely();
     if (!storage) return;
     try {
@@ -163,10 +194,13 @@ function saveAdminSession(session: SupabaseAdminSession | null): void {
 
 export function isAdminAuthenticated(): boolean {
     const session = getStoredAdminSession();
-    return Boolean(session && session.accessToken && session.email);
+    if (!session || !session.accessToken || !session.email) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    return Number.isFinite(session.expiresAt) && session.expiresAt > nowSec;
 }
 
 export function getCurrentAdminEmail(): string | null {
+    if (!isAdminAuthenticated()) return null;
     return getStoredAdminSession()?.email || null;
 }
 
@@ -196,58 +230,141 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
     }
 }
 
-export async function refreshAdminSessionIfNeeded(): Promise<SupabaseAdminSession | null> {
-    if (!isSupabaseConfigured()) return null;
-    const current = getStoredAdminSession();
-    if (!current) return null;
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (!current.expiresAt || current.expiresAt > nowSec + 60) {
-        return current;
-    }
-    if (!current.refreshToken) {
-        saveAdminSession(null);
-        return null;
-    }
-
+async function revokeSupabaseToken(accessToken: string): Promise<boolean> {
+    if (!accessToken || !isSupabaseConfigured()) return false;
     const { url, anonKey } = getBaseConfig();
     try {
         const res = await fetchWithTimeout(
-            `${url}/auth/v1/token?grant_type=refresh_token`,
+            `${url}/auth/v1/logout?scope=local`,
             {
                 method: 'POST',
                 headers: {
                     apikey: anonKey,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ refresh_token: current.refreshToken })
+                    Authorization: `Bearer ${accessToken}`
+                }
             },
             APP_CONFIG.REQUEST_TIMEOUT_MS
         );
         if (!res.ok) {
-            saveAdminSession(null);
-            return null;
+            console.warn(`[Supabase] Logout failed with status ${res.status}`);
+            return false;
         }
-        const data = (await res.json()) as {
-            access_token?: string;
-            refresh_token?: string;
-            expires_in?: number;
-            user?: { email?: string };
-        };
-        if (!data.access_token) {
-            saveAdminSession(null);
-            return null;
-        }
-        const next: SupabaseAdminSession = {
-            accessToken: data.access_token,
-            refreshToken: data.refresh_token || current.refreshToken,
-            expiresAt: Math.floor(Date.now() / 1000) + (Number(data.expires_in) || 3600),
-            email: data.user?.email || current.email
-        };
-        saveAdminSession(next);
-        return next;
+        return true;
     } catch {
+        console.warn('[Supabase] Logout request failed');
+        return false;
+    }
+}
+
+async function hasAdminAccess(token: string, userId: string): Promise<boolean> {
+    const { url, anonKey } = getBaseConfig();
+    const res = await fetchWithTimeout(
+        `${url}/rest/v1/admin_users?user_id=eq.${encodeURIComponent(userId)}&select=user_id,email,display_name&limit=1`,
+        { headers: { apikey: anonKey, Authorization: `Bearer ${token}` } },
+        APP_CONFIG.REQUEST_TIMEOUT_MS
+    );
+    if (!res.ok) throw new Error('Không thể xác minh quyền quản trị viên.');
+    const rows = (await res.json()) as Array<{ user_id?: string }>;
+    return Array.isArray(rows) && rows.some((row) => row?.user_id === userId);
+}
+
+export async function refreshAdminSessionIfNeeded(): Promise<SupabaseAdminSession | null> {
+    if (!isSupabaseConfigured()) return null;
+    const current = getStoredAdminSession();
+    if (!current || !current.accessToken) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Number.isFinite(current.expiresAt) && current.expiresAt > nowSec + 60) {
         return current;
     }
+    if (!current.refreshToken) {
+        if (!Number.isFinite(current.expiresAt) || current.expiresAt <= nowSec) {
+            saveAdminSession(null);
+            return null;
+        }
+        return current;
+    }
+
+    if (inFlightRefreshPromise) {
+        return inFlightRefreshPromise;
+    }
+
+    const startEpoch = sessionEpoch;
+    const refreshToken = current.refreshToken;
+    const { url, anonKey } = getBaseConfig();
+
+    const pending = (async (): Promise<SupabaseAdminSession | null> => {
+        let issuedToken = '';
+        try {
+            const res = await fetchWithTimeout(
+                `${url}/auth/v1/token?grant_type=refresh_token`,
+                {
+                    method: 'POST',
+                    headers: {
+                        apikey: anonKey,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ refresh_token: refreshToken })
+                },
+                APP_CONFIG.REQUEST_TIMEOUT_MS
+            );
+            if (!res.ok) {
+                if (startEpoch === sessionEpoch) saveAdminSession(null);
+                return null;
+            }
+            const data = (await res.json()) as {
+                access_token?: string;
+                refresh_token?: string;
+                expires_in?: number;
+                user?: { id?: string; email?: string };
+            };
+            issuedToken = data.access_token || '';
+            if (startEpoch !== sessionEpoch) {
+                if (issuedToken) await revokeSupabaseToken(issuedToken);
+                return null;
+            }
+            const expiresIn = Number(data.expires_in);
+            const userId = data.user?.id || current.userId;
+            if (!issuedToken || !userId || !Number.isFinite(expiresIn) || expiresIn <= 0
+                || !(await hasAdminAccess(issuedToken, userId))) {
+                if (startEpoch === sessionEpoch) saveAdminSession(null);
+                if (issuedToken) await revokeSupabaseToken(issuedToken);
+                return null;
+            }
+            if (startEpoch !== sessionEpoch) {
+                await revokeSupabaseToken(issuedToken);
+                return null;
+            }
+            const next: SupabaseAdminSession = {
+                accessToken: issuedToken,
+                refreshToken: data.refresh_token || refreshToken,
+                expiresAt: Math.floor(Date.now() / 1000) + expiresIn,
+                email: data.user?.email || current.email,
+                userId
+            };
+            saveAdminSession(next);
+            return next;
+        } catch {
+            if (issuedToken) {
+                if (startEpoch === sessionEpoch) saveAdminSession(null);
+                await revokeSupabaseToken(issuedToken);
+                return null;
+            }
+            if (startEpoch !== sessionEpoch) {
+                return null;
+            }
+            const nowAfter = Math.floor(Date.now() / 1000);
+            if (!Number.isFinite(current.expiresAt) || current.expiresAt <= nowAfter) {
+                saveAdminSession(null);
+                return null;
+            }
+            return current;
+        }
+    })().finally(() => {
+        if (inFlightRefreshPromise === pending) inFlightRefreshPromise = null;
+    });
+
+    inFlightRefreshPromise = pending;
+    return pending;
 }
 
 async function getAdminBearerToken(): Promise<string> {
@@ -264,6 +381,9 @@ export async function signInAdmin(email: string, password: string): Promise<Supa
     }
     const cleanEmail = email.trim().toLowerCase();
     const { url, anonKey } = getBaseConfig();
+    const startEpoch = ++sessionEpoch;
+    inFlightRefreshPromise = null;
+    saveAdminSession(null);
 
     const authRes = await fetchWithTimeout(
         `${url}/auth/v1/token?grant_type=password`,
@@ -287,64 +407,70 @@ export async function signInAdmin(email: string, password: string): Promise<Supa
         access_token?: string;
         refresh_token?: string;
         expires_in?: number;
-        user?: { email?: string };
+        user?: { id?: string; email?: string };
     };
     const token = authPayload.access_token || '';
+    const userId = (authPayload.user?.id || '').trim();
     const resolvedEmail = (authPayload.user?.email || cleanEmail).toLowerCase();
-    if (!token) {
+    const expiresIn = Number(authPayload.expires_in);
+    if (!token || !userId || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+        if (token) {
+            await revokeSupabaseToken(token);
+        }
         throw new Error('Không nhận được phiên đăng nhập hợp lệ.');
     }
 
-    const adminCheckRes = await fetchWithTimeout(
-        `${url}/rest/v1/admin_users?email=eq.${encodeURIComponent(resolvedEmail)}&select=email,display_name&limit=1`,
-        {
-            method: 'GET',
-            headers: {
-                apikey: anonKey,
-                Authorization: `Bearer ${token}`
-            }
-        },
-        APP_CONFIG.REQUEST_TIMEOUT_MS
-    );
-
-    if (!adminCheckRes.ok) {
+    let isAdmin: boolean;
+    try {
+        isAdmin = await hasAdminAccess(token, userId);
+    } catch {
+        await revokeSupabaseToken(token);
         throw new Error('Không thể xác minh quyền quản trị viên.');
     }
-
-    const adminRows = (await adminCheckRes.json()) as Array<{ email: string }>;
-    if (!Array.isArray(adminRows) || adminRows.length === 0) {
-        throw new Error('Tài khoản này chưa được cấp quyền quản trị (admin_users).');
+    if (!isAdmin || startEpoch !== sessionEpoch) {
+        await revokeSupabaseToken(token);
+        throw new Error(isAdmin ? 'Yêu cầu đăng nhập đã bị hủy.' : 'Tài khoản này chưa được cấp quyền quản trị.');
     }
 
     const session: SupabaseAdminSession = {
         accessToken: token,
         refreshToken: authPayload.refresh_token || '',
-        expiresAt: Math.floor(Date.now() / 1000) + (Number(authPayload.expires_in) || 3600),
-        email: resolvedEmail
+        expiresAt: Math.floor(Date.now() / 1000) + expiresIn,
+        email: resolvedEmail,
+        userId
     };
     saveAdminSession(session);
     return session;
 }
 
 export async function signOutAdmin(): Promise<void> {
+    const pending = inFlightRefreshPromise;
+    sessionEpoch += 1;
+    inFlightRefreshPromise = null;
     const session = getStoredAdminSession();
     saveAdminSession(null);
-    if (!session || !isSupabaseConfigured()) return;
+    if (!session || !session.accessToken || !isSupabaseConfigured()) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (session.expiresAt > nowSec) {
+        await revokeSupabaseToken(session.accessToken);
+        return;
+    }
+    if (pending || !session.refreshToken) return;
     const { url, anonKey } = getBaseConfig();
     try {
-        await fetchWithTimeout(
-            `${url}/auth/v1/logout`,
+        const res = await fetchWithTimeout(
+            `${url}/auth/v1/token?grant_type=refresh_token`,
             {
                 method: 'POST',
-                headers: {
-                    apikey: anonKey,
-                    Authorization: `Bearer ${session.accessToken}`
-                }
+                headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refresh_token: session.refreshToken })
             },
             APP_CONFIG.REQUEST_TIMEOUT_MS
         );
+        const data = res.ok ? await res.json() as { access_token?: string } : null;
+        if (data?.access_token) await revokeSupabaseToken(data.access_token);
     } catch {
-        return;
+        console.warn('[Supabase] Failed to refresh the expired session for logout');
     }
 }
 
@@ -383,7 +509,7 @@ async function restRequest<T>(
     );
 
     if (!res.ok) {
-        if (res.status === 401 && options.requireAdmin) {
+        if (res.status === 401 && options.requireAdmin && getStoredAdminSession()?.accessToken === token) {
             saveAdminSession(null);
         }
         const msg = await parseErrorMessage(res, `Lỗi kết nối cơ sở dữ liệu (${res.status})`);
@@ -397,17 +523,31 @@ async function restRequest<T>(
     return JSON.parse(text) as T;
 }
 
-function cleanAudioObjectName(filename: string): string {
-    const base = (filename || 'audio')
+function cleanAudioObjectName(filename: string, contentType: string): string {
+    const normalized = (filename || 'audio')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/đ/g, 'd')
         .replace(/Đ/g, 'D')
         .replace(/[^a-zA-Z0-9._-]+/g, '_')
-        .replace(/^_+|_+$/g, '');
-    const safeBase = base || 'audio.webm';
+        .replace(/\.{2,}/g, '.')
+        .replace(/^[._]+|[._]+$/g, '');
+    const defaultExt = ALLOWED_AUDIO_MIME_TO_EXT[contentType] || 'webm';
+    const lastDot = normalized.lastIndexOf('.');
+    const rawExt = lastDot > 0 ? normalized.slice(lastDot + 1).toLowerCase() : '';
+    const hasAllowedExt = ALLOWED_AUDIO_EXTENSIONS.has(rawExt);
+    const stemRaw = hasAllowedExt ? normalized.slice(0, lastDot) : normalized;
+    const stem = (stemRaw.replace(/\.+/g, '_').replace(/^_+|_+$/g, '') || 'audio').slice(0, 100);
+    const ext = hasAllowedExt ? rawExt : defaultExt;
+    const datePrefix = new Date().toISOString().slice(0, 10);
     const rand = Math.random().toString(36).slice(2, 8);
-    return `uploads/${Date.now()}_${rand}_${safeBase}`;
+    return `uploads/${datePrefix}/${Date.now()}_${rand}_${stem}.${ext}`;
+}
+
+function isSafeAudioStoragePath(pathValue: string): boolean {
+    if (!pathValue || pathValue.length > 500) return false;
+    if (pathValue.includes('..') || pathValue.includes('\\') || pathValue.startsWith('/')) return false;
+    return SAFE_DELETE_OBJECT_PATH_REGEX.test(pathValue);
 }
 
 export async function uploadContributionAudio(
@@ -419,11 +559,20 @@ export async function uploadContributionAudio(
     if (!url || !anonKey) {
         throw new Error('Chưa cấu hình Supabase Storage.');
     }
-    const objectPath = cleanAudioObjectName(filename);
+    const contentType = (blob.type || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+    if (!(contentType in ALLOWED_AUDIO_MIME_TO_EXT)) {
+        throw new Error('Định dạng âm thanh không được hỗ trợ.');
+    }
+    if (blob.size > MAX_AUDIO_UPLOAD_BYTES) {
+        throw new Error('Tệp âm thanh vượt quá giới hạn cho phép.');
+    }
+    const objectPath = cleanAudioObjectName(filename, contentType);
+    if (!SAFE_UPLOAD_OBJECT_PATH_REGEX.test(objectPath) || objectPath.includes('..')) {
+        throw new Error('Tên tệp âm thanh không hợp lệ.');
+    }
     const token = useAdminToken ? await getAdminBearerToken() : anonKey;
     const uploadUrl = `${url}/storage/v1/object/${STORAGE_BUCKET}/${objectPath}`;
 
-    const contentType = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
     const res = await fetchWithTimeout(
         uploadUrl,
         {
@@ -544,14 +693,37 @@ export async function fetchSupabaseChatFaqs(): Promise<SupabaseChatFaqRow[]> {
 }
 
 export async function listSupabaseContributions(
-    status: ContributionStatusOption | 'all' = 'pending'
+    status: ContributionStatusOption | 'all' = 'pending',
+    options: { pageSize?: number; maxPages?: number; offset?: number } = {}
 ): Promise<SupabaseContributionRow[]> {
     const filter = status === 'all' ? '' : `&status=eq.${encodeURIComponent(status)}`;
-    const rows = await restRequest<SupabaseContributionRow[]>(
-        `contributions?select=*${filter}&order=created_at.desc&limit=500`,
-        { requireAdmin: true }
-    );
-    return Array.isArray(rows) ? rows : [];
+    const pageSize = Math.min(Math.max(Math.trunc(options.pageSize ?? 200), 1), 500);
+    const maxPages = Math.min(Math.max(Math.trunc(options.maxPages ?? 25), 1), 50);
+    const baseOffset = Math.max(Math.trunc(options.offset ?? 0), 0);
+    const all: SupabaseContributionRow[] = [];
+
+    for (let page = 0; page < maxPages; page++) {
+        const start = baseOffset + page * pageSize;
+        const end = start + pageSize - 1;
+        const chunk = await restRequest<SupabaseContributionRow[]>(
+            `contributions?select=*${filter}&order=created_at.desc,id.desc`,
+            {
+                requireAdmin: true,
+                headers: {
+                    Range: `${start}-${end}`
+                }
+            }
+        );
+        if (!Array.isArray(chunk) || chunk.length === 0) {
+            break;
+        }
+        all.push(...chunk);
+        if (chunk.length < pageSize) {
+            break;
+        }
+    }
+
+    return all;
 }
 
 export async function approveSupabaseContribution(payload: {
@@ -591,30 +763,60 @@ export async function rejectSupabaseContribution(
     contributionId: string,
     reviewNote: string
 ): Promise<void> {
-    const email = getCurrentAdminEmail() || '';
-    await restRequest<unknown>(
-        `contributions?id=eq.${encodeURIComponent(contributionId)}`,
-        {
-            method: 'PATCH',
-            requireAdmin: true,
-            body: {
-                status: 'rejected',
-                review_note: reviewNote.normalize('NFC').trim(),
-                reviewed_by: email,
-                reviewed_at: new Date().toISOString()
-            }
+    await restRequest<unknown>('rpc/reject_contribution', {
+        method: 'POST',
+        requireAdmin: true,
+        body: {
+            p_id: contributionId,
+            p_note: reviewNote.normalize('NFC').trim().slice(0, 500)
         }
-    );
+    });
 }
 
-export async function deleteSupabaseContribution(contributionId: string): Promise<void> {
-    await restRequest<unknown>(
-        `contributions?id=eq.${encodeURIComponent(contributionId)}`,
+async function deleteContributionAudioBestEffort(audioPath: string): Promise<void> {
+    const trimmed = audioPath.trim();
+    if (!isSafeAudioStoragePath(trimmed) || !isSupabaseConfigured()) return;
+    const { url, anonKey } = getBaseConfig();
+    try {
+        const token = await getAdminBearerToken();
+        const encodedPath = trimmed
+            .split('/')
+            .map((segment) => encodeURIComponent(segment))
+            .join('/');
+        const res = await fetchWithTimeout(
+            `${url}/storage/v1/object/${STORAGE_BUCKET}/${encodedPath}`,
+            {
+                method: 'DELETE',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+        if (!res.ok && res.status !== 404) {
+            console.warn(`[Supabase] Storage cleanup returned status ${res.status}`);
+        }
+    } catch {
+        console.warn('[Supabase] Storage cleanup request failed');
+    }
+}
+
+export async function deleteSupabaseContribution(
+    contributionId: string
+): Promise<void> {
+    const deletedRows = await restRequest<Array<{ audio_path?: string }> | undefined>(
+        `contributions?id=eq.${encodeURIComponent(contributionId)}&select=audio_path`,
         {
             method: 'DELETE',
-            requireAdmin: true
+            requireAdmin: true,
+            headers: { Prefer: 'return=representation' }
         }
     );
+    const resolvedPath = deletedRows?.[0]?.audio_path?.trim();
+    if (resolvedPath) {
+        await deleteContributionAudioBestEffort(resolvedPath);
+    }
 }
 
 export async function createSupabaseDictionaryEntry(

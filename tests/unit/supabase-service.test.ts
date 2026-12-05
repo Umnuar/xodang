@@ -2,14 +2,21 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { APP_CONFIG } from '@/shared/constants/config';
 import {
     approveSupabaseContribution,
+    deleteSupabaseContribution,
     getCurrentAdminEmail,
     isAdminAuthenticated,
     isSupabaseConfigured,
+    listSupabaseContributions,
+    refreshAdminSessionIfNeeded,
+    rejectSupabaseContribution,
     signInAdmin,
     signOutAdmin,
-    submitSupabaseContribution
+    submitSupabaseContribution,
+    uploadContributionAudio
 } from '@/services/supabase.service';
 import { getAudioUrl } from '@/services/offline-sync.service';
+
+const SESSION_KEY = 'xd_sb_admin_session_v1';
 
 function installSessionStorage(): void {
     const map = new Map<string, string>();
@@ -58,14 +65,18 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         expect(getAudioUrl('1tcpFIJQTq2gakySDg-us78wkyi7SzQkj')).toBe(
             './audio/1tcpFIJQTq2gakySDg-us78wkyi7SzQkj.webm'
         );
+        expect(getAudioUrl('https://other.example/storage/v1/object/public/contributions-audio/test.webm')).toBe('');
+        expect(getAudioUrl('https://demo-xodang.supabase.co/storage/v1/object/public/other/test.webm')).toBe('');
 
         (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = '';
         expect(isSupabaseConfigured()).toBe(false);
     });
 
-    it('authenticates verified admin users against GoTrue and admin_users table and rejects non-admins', async () => {
+    it('authenticates verified admin users by user_id and revokes tokens when non-admin login fails', async () => {
+        const calls: string[] = [];
         const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
             const url = String(input);
+            calls.push(url);
             if (url.includes('/auth/v1/token')) {
                 return {
                     ok: true,
@@ -73,14 +84,14 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
                         access_token: 'jwt-admin-token',
                         refresh_token: 'refresh-admin-token',
                         expires_in: 3600,
-                        user: { email: 'teacher@xodang.edu.vn' }
+                        user: { id: 'uid-admin-1', email: 'teacher@xodang.edu.vn' }
                     })
                 } as Response;
             }
             if (url.includes('/rest/v1/admin_users')) {
                 return {
                     ok: true,
-                    json: async () => [{ email: 'teacher@xodang.edu.vn', display_name: 'Cô Hà' }]
+                    json: async () => [{ user_id: 'uid-admin-1', email: 'teacher@xodang.edu.vn', display_name: 'Cô Hà' }]
                 } as Response;
             }
             return { ok: true, json: async () => ({}) } as Response;
@@ -90,32 +101,159 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         expect(isAdminAuthenticated()).toBe(false);
         const session = await signInAdmin('teacher@xodang.edu.vn', 'secret-pass');
         expect(session.email).toBe('teacher@xodang.edu.vn');
+        expect(session.userId).toBe('uid-admin-1');
         expect(isAdminAuthenticated()).toBe(true);
         expect(getCurrentAdminEmail()).toBe('teacher@xodang.edu.vn');
+        expect(calls.some((u) => u.includes('/rest/v1/admin_users?user_id=eq.uid-admin-1'))).toBe(true);
 
         await signOutAdmin();
         expect(isAdminAuthenticated()).toBe(false);
+        expect(calls.some((u) => u.includes('/auth/v1/logout'))).toBe(true);
 
+        const nonAdminCalls: string[] = [];
         vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
             const url = String(input);
+            nonAdminCalls.push(url);
             if (url.includes('/auth/v1/token')) {
                 return {
                     ok: true,
                     json: async () => ({
                         access_token: 'jwt-student',
                         expires_in: 3600,
-                        user: { email: 'student@example.com' }
+                        user: { id: 'uid-student-1', email: 'student@example.com' }
                     })
                 } as Response;
             }
-            return { ok: true, json: async () => [] } as Response;
+            if (url.includes('/rest/v1/admin_users')) {
+                return { ok: true, json: async () => [] } as Response;
+            }
+            return { ok: true, json: async () => ({}) } as Response;
         }));
 
         await expect(signInAdmin('student@example.com', 'pass')).rejects.toThrow('quyền quản trị');
         expect(isAdminAuthenticated()).toBe(false);
+        expect(nonAdminCalls.some((u) => u.includes('/auth/v1/logout'))).toBe(true);
     });
 
-    it('uploads contribution audio to Storage, inserts pending record, and calls approve_contribution RPC', async () => {
+    it('rejects expired or zero-expiry sessions in isAdminAuthenticated and refreshAdminSessionIfNeeded', async () => {
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'stale-token',
+                refreshToken: 'stale-refresh',
+                expiresAt: 0,
+                email: 'admin@xodang.edu.vn'
+            })
+        );
+        expect(isAdminAuthenticated()).toBe(false);
+        expect(getCurrentAdminEmail()).toBeNull();
+
+        vi.stubGlobal('fetch', vi.fn(async () => {
+            throw new Error('network down');
+        }));
+        const refreshed = await refreshAdminSessionIfNeeded();
+        expect(refreshed).toBeNull();
+        expect(window.sessionStorage.getItem(SESSION_KEY)).toBeNull();
+
+        const pastExpiry = Math.floor(Date.now() / 1000) - 30;
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'expired-token',
+                refreshToken: 'expired-refresh',
+                expiresAt: pastExpiry,
+                email: 'admin@xodang.edu.vn'
+            })
+        );
+        expect(isAdminAuthenticated()).toBe(false);
+        const refreshedExpired = await refreshAdminSessionIfNeeded();
+        expect(refreshedExpired).toBeNull();
+        expect(window.sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    });
+
+    it('coalesces concurrent session refreshes and prevents signOut race from restoring session', async () => {
+        const soonExpiry = Math.floor(Date.now() / 1000) + 10;
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'expiring-token',
+                refreshToken: 'refresh-1',
+                expiresAt: soonExpiry,
+                email: 'admin@xodang.edu.vn',
+                userId: 'uid-admin-1'
+            })
+        );
+
+        let refreshCount = 0;
+        let resolveRefresh!: (res: Response) => void;
+        vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('grant_type=refresh_token')) {
+                refreshCount += 1;
+                return new Promise<Response>((resolve) => {
+                    resolveRefresh = resolve;
+                });
+            }
+            return Promise.resolve({ ok: true, json: async () => [{ user_id: 'uid-admin-1' }] } as Response);
+        }));
+
+        const p1 = refreshAdminSessionIfNeeded();
+        const p2 = refreshAdminSessionIfNeeded();
+        expect(refreshCount).toBe(1);
+
+        resolveRefresh({
+            ok: true,
+            json: async () => ({
+                access_token: 'fresh-token',
+                refresh_token: 'refresh-2',
+                expires_in: 3600,
+                user: { id: 'uid-admin-1', email: 'admin@xodang.edu.vn' }
+            })
+        } as Response);
+
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(r1?.accessToken).toBe('fresh-token');
+        expect(r2?.accessToken).toBe('fresh-token');
+
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'expiring-token-2',
+                refreshToken: 'refresh-2',
+                expiresAt: Math.floor(Date.now() / 1000) + 10,
+                email: 'admin@xodang.edu.vn',
+                userId: 'uid-admin-1'
+            })
+        );
+
+        let resolveRaceRefresh!: (res: Response) => void;
+        vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('grant_type=refresh_token')) {
+                return new Promise<Response>((resolve) => {
+                    resolveRaceRefresh = resolve;
+                });
+            }
+            return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+        }));
+
+        const inFlight = refreshAdminSessionIfNeeded();
+        await signOutAdmin();
+        resolveRaceRefresh({
+            ok: true,
+            json: async () => ({
+                access_token: 'zombie-token',
+                refresh_token: 'zombie-refresh',
+                expires_in: 3600,
+                user: { id: 'uid-admin-1', email: 'admin@xodang.edu.vn' }
+            })
+        } as Response);
+
+        expect(await inFlight).toBeNull();
+        expect(isAdminAuthenticated()).toBe(false);
+    });
+
+    it('uploads contribution audio with safe dated path, validates MIME, inserts pending record, and calls approve/reject RPCs', async () => {
         const calls: Array<{ url: string; method: string; headers?: Record<string, string>; body?: unknown }> = [];
         vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
@@ -133,14 +271,14 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
                     json: async () => ({
                         access_token: 'admin-bearer-1',
                         expires_in: 3600,
-                        user: { email: 'admin@xodang.edu.vn' }
+                        user: { id: 'uid-admin-2', email: 'admin@xodang.edu.vn' }
                     })
                 } as Response;
             }
             if (url.includes('/rest/v1/admin_users')) {
                 return {
                     ok: true,
-                    json: async () => [{ email: 'admin@xodang.edu.vn' }]
+                    json: async () => [{ user_id: 'uid-admin-2', email: 'admin@xodang.edu.vn' }]
                 } as Response;
             }
             if (url.includes('/storage/v1/object/contributions-audio/')) {
@@ -158,8 +296,17 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
                     text: async () => '9204'
                 } as Response;
             }
+            if (url.includes('/rest/v1/rpc/reject_contribution')) {
+                return {
+                    ok: true,
+                    text: async () => ''
+                } as Response;
+            }
             return { ok: true, text: async () => '' } as Response;
         }));
+
+        const badBlob = new Blob(['<script>alert(1)</script>'], { type: 'text/html' });
+        await expect(uploadContributionAudio(badBlob, 'evil.html', false)).rejects.toThrow('không được hỗ trợ');
 
         const blob = new Blob(['audio-data'], { type: 'audio/webm;codecs=opus' });
         const submitted = await submitSupabaseContribution({
@@ -167,11 +314,14 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
             entryKind: 'phrase',
             vietnamese: 'Xin chào cả nhà',
             xodang: 'Bơ rơ ha hngêi',
-            filename: 'xin-chao',
+            filename: '../xin-chao',
             blob
         });
 
-        expect(submitted.audioUrl).toContain('contributions-audio');
+        expect(submitted.audioUrl).toMatch(
+            /\/storage\/v1\/object\/public\/contributions-audio\/uploads\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/[a-zA-Z0-9._-]+\.webm$/
+        );
+        expect(submitted.audioUrl).not.toContain('..');
         const uploadCall = calls.find((c) => c.url.includes('/storage/v1/object/contributions-audio/'));
         expect(uploadCall?.headers?.['Content-Type']).toBe('audio/webm');
         const contribCall = calls.find((c) => c.url.includes('/rest/v1/contributions'));
@@ -188,8 +338,90 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         });
 
         expect(createdEntryId).toBe(9204);
-        const rpcCall = calls.find((c) => c.url.includes('/rest/v1/rpc/approve_contribution'));
-        expect(rpcCall).toBeDefined();
-        expect(rpcCall!.method).toBe('POST');
+        const approveRpc = calls.find((c) => c.url.includes('/rest/v1/rpc/approve_contribution'));
+        expect(approveRpc?.method).toBe('POST');
+
+        await rejectSupabaseContribution('contrib-uuid-2', 'Thiếu phiên âm');
+        const rejectRpc = calls.find((c) => c.url.includes('/rest/v1/rpc/reject_contribution'));
+        expect(rejectRpc?.method).toBe('POST');
+        expect(JSON.parse(String(rejectRpc?.body))).toEqual({
+            p_id: 'contrib-uuid-2',
+            p_note: 'Thiếu phiên âm'
+        });
+    });
+
+    it('cleans up orphan audio on deleteSupabaseContribution and paginates listSupabaseContributions', async () => {
+        const calls: Array<{ url: string; method: string; headers?: Record<string, string> }> = [];
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'admin-token-live',
+                refreshToken: 'refresh-live',
+                expiresAt: Math.floor(Date.now() / 1000) + 3600,
+                email: 'admin@xodang.edu.vn',
+                userId: 'uid-admin-3'
+            })
+        );
+
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            const method = init?.method || 'GET';
+            const headers = init?.headers as Record<string, string> | undefined;
+            calls.push({ url, method, headers });
+
+            if (method === 'DELETE' && url.includes('/rest/v1/contributions?id=eq.del-1')) {
+                return {
+                    ok: true,
+                    text: async () => JSON.stringify([{ audio_path: 'uploads/2026-12-05/123_abc_voice.webm' }])
+                } as Response;
+            }
+            if (method === 'DELETE' && url.includes('/rest/v1/contributions?id=eq.del-traversal')) {
+                return {
+                    ok: true,
+                    text: async () => JSON.stringify([{ audio_path: 'uploads/../../secret.webm' }])
+                } as Response;
+            }
+            if (method === 'DELETE' && url.includes('/storage/v1/object/contributions-audio/')) {
+                return { ok: false, status: 404, text: async () => '' } as Response;
+            }
+            if (method === 'GET' && url.includes('/rest/v1/contributions?select=*')) {
+                if (headers?.Range === '0-1') {
+                    return {
+                        ok: true,
+                        text: async () => JSON.stringify([{ id: 'c1' }, { id: 'c2' }])
+                    } as Response;
+                }
+                if (headers?.Range === '2-3') {
+                    return {
+                        ok: true,
+                        text: async () => JSON.stringify([{ id: 'c3' }])
+                    } as Response;
+                }
+            }
+            return { ok: true, text: async () => '[]' } as Response;
+        }));
+
+        await deleteSupabaseContribution('del-1');
+        expect(
+            calls.some(
+                (c) =>
+                    c.method === 'DELETE' &&
+                    c.url.endsWith('/storage/v1/object/contributions-audio/uploads/2026-12-05/123_abc_voice.webm')
+            )
+        ).toBe(true);
+
+        const storageCallsBefore = calls.filter((c) => c.url.includes('/storage/v1/object/')).length;
+        await deleteSupabaseContribution('del-traversal');
+        const storageCallsAfter = calls.filter((c) => c.url.includes('/storage/v1/object/')).length;
+        expect(storageCallsAfter).toBe(storageCallsBefore);
+
+        const listed = await listSupabaseContributions('pending', { pageSize: 2, maxPages: 5 });
+        expect(listed.map((r) => r.id)).toEqual(['c1', 'c2', 'c3']);
+        const listCalls = calls.filter((c) => c.method === 'GET' && c.url.includes('/rest/v1/contributions'));
+        expect(listCalls).toHaveLength(2);
+        expect(listCalls[0]?.url).not.toContain('limit=500');
+        expect(listCalls[0]?.headers?.Range).toBe('0-1');
+        expect(listCalls[1]?.headers?.Range).toBe('2-3');
+        expect(listCalls[0]?.url).toContain('order=created_at.desc,id.desc');
     });
 });
