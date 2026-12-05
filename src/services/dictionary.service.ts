@@ -56,6 +56,7 @@ interface DictionaryIndex {
 const TOKEN_EXTRACT_REGEX = /[\p{L}\p{N}\p{M}]+/gu;
 const SINGLE_TOKEN_REGEX = /^[\p{L}\p{N}\p{M}]+$/u;
 const WORD_CHAR_REGEX = /[\p{L}\p{N}\p{M}]/u;
+const NON_ASCII_REGEX = /[^\x00-\x7f]/;
 const dictionaryIndexCache = new WeakMap<DictionaryEntry[], DictionaryIndex>();
 
 export function normalizeUnicodeNFC(str: string): string {
@@ -593,6 +594,48 @@ export function searchDictionary(
     dictionary: DictionaryEntry[]
 ): DictionaryEntry[] {
     return runPaginatedSearch(term, direction, dictionary, 0, 50).entries;
+}
+
+export function hasDictionaryMatch(
+    query: string,
+    direction: SearchDirection,
+    dictionary: DictionaryEntry[]
+): boolean {
+    const rawQuery = normalizeUnicodeNFC(query).toLowerCase().trim();
+    if (!rawQuery || rawQuery.length > 100 || dictionary.length === 0) {
+        return false;
+    }
+
+    const foldedQuery = stripDiacritics(rawQuery).trim();
+    const hasDiacriticDiff = foldedQuery !== rawQuery;
+    const isVietToEthnic = direction === 'viet_to_ethnic';
+
+    for (let i = 0; i < dictionary.length; i++) {
+        const rawField = isVietToEthnic ? dictionary[i].viet : dictionary[i].ethnic;
+        if (!rawField) {
+            continue;
+        }
+        if (!NON_ASCII_REGEX.test(rawField)) {
+            const fieldLower = rawField.toLowerCase();
+            if (hasDiacriticDiff) {
+                if (foldedQuery && hasBoundaryMatch(fieldLower, foldedQuery)) {
+                    return true;
+                }
+            } else if (hasBoundaryMatch(fieldLower, rawQuery)) {
+                return true;
+            }
+            continue;
+        }
+        const fieldLower = normalizeUnicodeNFC(rawField).toLowerCase();
+        if (hasBoundaryMatch(fieldLower, rawQuery)) {
+            return true;
+        }
+        if (foldedQuery && hasBoundaryMatch(stripDiacritics(fieldLower), foldedQuery)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 export function getSuggestions(

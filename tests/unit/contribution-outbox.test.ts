@@ -276,4 +276,27 @@ describe('Contribution Outbox IndexedDB Service (UX-12)', () => {
         await expect(removeOutboxItem('any-id')).resolves.toBeUndefined();
         await expect(enqueueContribution(makeItem('no-idb', 100))).rejects.toThrow('IndexedDB');
     });
+
+    it('reuses a singleton IndexedDB connection across outbox operations', async () => {
+        const fakeIdb = createInMemoryIndexedDb();
+        const openSpy = vi.spyOn(fakeIdb, 'open');
+        vi.stubGlobal('indexedDB', fakeIdb);
+
+        await enqueueContribution(makeItem('single-1', 100));
+        await enqueueContribution(makeItem('single-2', 200));
+        expect(await getOutboxCount()).toBe(2);
+        await removeOutboxItem('single-1');
+        expect(await getOutboxCount()).toBe(1);
+        expect(openSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries opening the outbox after a synchronous IndexedDB failure', async () => {
+        const fakeIdb = createInMemoryIndexedDb();
+        vi.spyOn(fakeIdb, 'open').mockImplementationOnce(() => { throw new DOMException('Blocked', 'SecurityError'); });
+        vi.stubGlobal('indexedDB', fakeIdb);
+
+        expect(await getOutboxCount()).toBe(0);
+        await enqueueContribution(makeItem('retry', 100));
+        expect(await getOutboxCount()).toBe(1);
+    });
 });

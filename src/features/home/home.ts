@@ -1,6 +1,7 @@
-import { fetchDictionaryData } from '@/services/sheets.service';
+import { fetchDictionaryData, onDictionaryUpdated } from '@/services/sheets.service';
 import {
     getSuggestions,
+    hasDictionaryMatch,
     searchDictionaryPaginated,
     type DictionaryEntry,
     type PaginatedSearchResult,
@@ -14,7 +15,6 @@ import {
 } from '@/services/search-client.service';
 import { appendWordCards, renderWordCards } from './word-card';
 import { showToast } from '@/components/toast';
-import { showLoading, hideLoading } from '@/components/loading-overlay';
 import {
     startSmartVietnameseSpeech,
     type SmartSpeechHandle,
@@ -23,15 +23,20 @@ import {
 } from '@/services/speech.service';
 import {
     downloadOfflineAudio,
+    fetchAudioPackIndex,
     filterValidDriveIds,
     hasOfflineAudioUpdates,
-    shouldAutoDownloadOfflineAudio
+    type AudioPackIndex
 } from '@/services/offline-sync.service';
 import { getLucideIcon } from '@/utils/icons';
 import { eventBus } from '@/utils/event-bus';
 
 const SEARCH_PAGE_SIZE = 30;
+const SUGGESTIONS_DEBOUNCE_MS = 70;
 let dictionaryData: DictionaryEntry[] = [];
+let cachedEthnicChipsSource: DictionaryEntry[] | null = null;
+let cachedEthnicChipsLength = -1;
+let cachedEthnicChipsResult: QuickChipItem[] = [];
 
 interface QuickChipItem {
     query: string;
@@ -67,10 +72,17 @@ function getEthnicQuickChips(dictionary: DictionaryEntry[]): QuickChipItem[] {
         return DEFAULT_ETHNIC_QUICK_CHIPS;
     }
 
+    if (cachedEthnicChipsSource === dictionary && cachedEthnicChipsLength === dictionary.length) {
+        return cachedEthnicChipsResult;
+    }
+
     const hasDefaultSamples = DEFAULT_ETHNIC_QUICK_CHIPS.some(
-        (chip) => searchDictionaryPaginated(chip.query, 'ethnic_to_viet', dictionary, { offset: 0, limit: 1 }).total > 0
+        (chip) => hasDictionaryMatch(chip.query, 'ethnic_to_viet', dictionary)
     );
     if (hasDefaultSamples) {
+        cachedEthnicChipsSource = dictionary;
+        cachedEthnicChipsLength = dictionary.length;
+        cachedEthnicChipsResult = DEFAULT_ETHNIC_QUICK_CHIPS;
         return DEFAULT_ETHNIC_QUICK_CHIPS;
     }
 
@@ -86,7 +98,11 @@ function getEthnicQuickChips(dictionary: DictionaryEntry[]): QuickChipItem[] {
         if (picked.length >= 6) break;
     }
 
-    return picked.length > 0 ? picked : DEFAULT_ETHNIC_QUICK_CHIPS;
+    const result = picked.length > 0 ? picked : DEFAULT_ETHNIC_QUICK_CHIPS;
+    cachedEthnicChipsSource = dictionary;
+    cachedEthnicChipsLength = dictionary.length;
+    cachedEthnicChipsResult = result;
+    return result;
 }
 
 export function renderNoResult(resultDiv: HTMLElement, keyword: string): void {
@@ -116,7 +132,20 @@ export function renderNoResult(resultDiv: HTMLElement, keyword: string): void {
     resultDiv.replaceChildren(noResultDiv);
 }
 
-export async function initHome(): Promise<void> {
+let mountedHome: HTMLElement | null = null;
+let homeLoad: Promise<void> | undefined;
+let disposeHome: (() => void) | undefined;
+
+export function initHome(): Promise<void> {
+    const home = document.getElementById('home');
+    if (home === mountedHome && homeLoad) return homeLoad;
+    disposeHome?.();
+    mountedHome = home;
+    homeLoad = home ? mountHome() : Promise.resolve();
+    return homeLoad;
+}
+
+async function mountHome(): Promise<void> {
     const searchForm = document.getElementById('searchForm') as HTMLFormElement | null;
     const wordInput = document.getElementById('word') as HTMLInputElement | null;
     const clearSearchBtn = document.getElementById('clearSearchBtn') as HTMLButtonElement | null;
@@ -124,6 +153,7 @@ export async function initHome(): Promise<void> {
     const speechBtn = document.getElementById('speechButton');
     const resultDiv = document.getElementById('result');
     const errorDiv = document.getElementById('error');
+    const inlineLoadingEl = document.getElementById('loading');
     const searchStatus = document.getElementById('searchStatus');
     const suggestionsList = document.getElementById('suggestions') as HTMLUListElement | null;
     const quickChipsList = document.getElementById('quickChipsList') || document.querySelector('.chips-list');
@@ -151,6 +181,10 @@ export async function initHome(): Promise<void> {
 
     let activeSuggestionIndex = -1;
     let currentSuggestionTerms: string[] = [];
+    let latestSearchSeq = 0;
+    let latestSuggestionSeq = 0;
+    let receivedCorpusUpdate = false;
+    let disposed = false;
 
     const syncClearButton = (): void => {
         if (!clearSearchBtn || !wordInput) return;
@@ -158,6 +192,7 @@ export async function initHome(): Promise<void> {
     };
 
     const closeSuggestionsListbox = (): void => {
+        latestSuggestionSeq++;
         activeSuggestionIndex = -1;
         if (suggestionsList) {
             suggestionsList.hidden = true;
@@ -186,9 +221,6 @@ export async function initHome(): Promise<void> {
         wordInput.setAttribute('aria-activedescendant', activeOption.id);
         activeOption.scrollIntoView?.({ block: 'nearest' });
     };
-
-    let latestSearchSeq = 0;
-    let latestSuggestionSeq = 0;
 
     function getEmptyQuerySuggestions(direction: SearchDirection): string[] {
         const unique = new Set<string>();
@@ -236,7 +268,11 @@ export async function initHome(): Promise<void> {
         }
     }
 
-    function updateSuggestions(query: string, direction: SearchDirection, shouldOpen: boolean = false): void {
+    async function updateSuggestions(
+        query: string,
+        direction: SearchDirection,
+        shouldOpen: boolean = false
+    ): Promise<void> {
         if (!suggestionsList || !wordInput) return;
         const trimmed = query.trim();
         const seq = ++latestSuggestionSeq;
@@ -251,10 +287,9 @@ export async function initHome(): Promise<void> {
             return;
         }
 
-        void getSuggestionsAsync(trimmed, direction, dictionaryData, 10).then((terms) => {
-            if (seq !== latestSuggestionSeq) return;
-            renderSuggestionsList(terms, shouldOpen);
-        });
+        const terms = await getSuggestionsAsync(trimmed, direction, dictionaryData, 10);
+        if (seq !== latestSuggestionSeq) return;
+        renderSuggestionsList(terms, shouldOpen);
     }
 
     function renderQuickChips(direction: SearchDirection): void {
@@ -272,6 +307,11 @@ export async function initHome(): Promise<void> {
             fragment.appendChild(btn);
         });
         quickChipsList.replaceChildren(fragment);
+    }
+
+    function setInlineDictionaryLoading(visible: boolean): void {
+        if (!inlineLoadingEl) return;
+        inlineLoadingEl.style.display = visible ? 'flex' : 'none';
     }
 
     function showDictionaryLoadError(): void {
@@ -298,7 +338,7 @@ export async function initHome(): Promise<void> {
         errorDiv.hidden = true;
     }
 
-    function applyLoadedCorpus(entries: DictionaryEntry[]): void {
+    function applyLoadedCorpus(entries: DictionaryEntry[], shouldRefreshActiveSearch: boolean): void {
         dictionaryData = entries;
 
         if (dictCount) dictCount.textContent = `${dictionaryData.length}+ từ vựng chuẩn`;
@@ -316,29 +356,33 @@ export async function initHome(): Promise<void> {
         void setSearchCorpus(dictionaryData);
 
         const currentDir = (directionSelect?.value as SearchDirection) || 'viet_to_ethnic';
-        updateSuggestions(wordInput?.value || '', currentDir, false);
+        const keepSuggestionsOpen = Boolean(suggestionsList && !suggestionsList.hidden);
+        void updateSuggestions(wordInput?.value || '', currentDir, keepSuggestionsOpen);
         renderQuickChips(currentDir);
+
+        if (shouldRefreshActiveSearch && wordInput && wordInput.value.trim().length > 0) {
+            executeSearch(wordInput.value, currentDir);
+        }
     }
 
     async function loadDictionaryData(): Promise<void> {
         try {
-            showLoading('Đang tải dữ liệu từ điển...');
+            setInlineDictionaryLoading(true);
             clearDictionaryError();
-            applyLoadedCorpus(await fetchDictionaryData());
-
-            if (btnDownload && downloadStatus) {
+            const entries = await fetchDictionaryData();
+            if (!disposed && !receivedCorpusUpdate) {
+                applyLoadedCorpus(entries, true);
                 void checkOfflineAudioState();
             }
         } catch (err: unknown) {
+            if (disposed || receivedCorpusUpdate) return;
             console.error('Failed to load dictionary:', err);
             showToast('Không thể tải dữ liệu từ điển từ máy chủ.', 'error');
             showDictionaryLoadError();
         } finally {
-            hideLoading();
+            setInlineDictionaryLoading(false);
         }
     }
-
-    await loadDictionaryData();
 
     function renderPaginatedResults(
         page: PaginatedSearchResult,
@@ -486,7 +530,46 @@ export async function initHome(): Promise<void> {
     };
 
     if (searchForm && wordInput && directionSelect) {
+        let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+        let suggestionDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+        let isComposingInput = false;
+
+        const clearSearchTimers = (): void => {
+            if (debounceTimer !== undefined) {
+                clearTimeout(debounceTimer);
+                debounceTimer = undefined;
+            }
+            if (suggestionDebounceTimer !== undefined) {
+                clearTimeout(suggestionDebounceTimer);
+                suggestionDebounceTimer = undefined;
+            }
+        };
+
+        const handleInputChange = (): void => {
+            clearSearchTimers();
+            closeSuggestionsListbox();
+            syncClearButton();
+            const direction = directionSelect.value as SearchDirection;
+            const trimmed = wordInput.value.trim();
+
+            if (trimmed.length === 0) {
+                void updateSuggestions('', direction, false);
+                executeSearch('', direction);
+                return;
+            }
+
+            suggestionDebounceTimer = setTimeout(() => {
+                suggestionDebounceTimer = undefined;
+                void updateSuggestions(wordInput.value, directionSelect.value as SearchDirection, true);
+            }, SUGGESTIONS_DEBOUNCE_MS);
+            debounceTimer = setTimeout(() => {
+                debounceTimer = undefined;
+                executeSearch(wordInput.value, directionSelect.value as SearchDirection);
+            }, 250);
+        };
+
         const selectSuggestionTerm = (term: string): void => {
+            clearSearchTimers();
             wordInput.value = term;
             syncClearButton();
             closeSuggestionsListbox();
@@ -497,42 +580,55 @@ export async function initHome(): Promise<void> {
 
         searchForm.addEventListener('submit', (e: Event) => {
             e.preventDefault();
+            clearSearchTimers();
             closeSuggestionsListbox();
             hideVoiceFallbackPanel();
             executeSearch(wordInput.value, directionSelect.value as SearchDirection);
         });
 
-        let debounceTimer: ReturnType<typeof setTimeout>;
-        wordInput.addEventListener('input', () => {
-            clearTimeout(debounceTimer);
-            syncClearButton();
-            const direction = directionSelect.value as SearchDirection;
-            const trimmed = wordInput.value.trim();
+        wordInput.addEventListener('compositionstart', () => {
+            isComposingInput = true;
+            clearSearchTimers();
+            closeSuggestionsListbox();
+        });
 
-            if (trimmed.length === 0) {
-                updateSuggestions('', direction, false);
-                executeSearch('', direction);
+        wordInput.addEventListener('compositionend', () => {
+            isComposingInput = false;
+            handleInputChange();
+        });
+
+        wordInput.addEventListener('input', (e: Event) => {
+            if (isComposingInput || (e as InputEvent).isComposing) {
                 return;
             }
-
-            updateSuggestions(wordInput.value, direction, true);
-            debounceTimer = setTimeout(() => {
-                executeSearch(wordInput.value, directionSelect.value as SearchDirection);
-            }, 250);
+            handleInputChange();
         });
 
         wordInput.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.isComposing || isComposingInput) return;
             if (!suggestionsList) return;
             const options = suggestionsList.querySelectorAll<HTMLElement>('[role="option"]');
 
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 if (suggestionsList.hidden) {
-                    updateSuggestions(wordInput.value, directionSelect.value as SearchDirection, true);
-                    const reopened = suggestionsList.querySelectorAll<HTMLElement>('[role="option"]');
-                    if (reopened.length > 0) {
-                        setActiveSuggestion(0);
+                    if (suggestionDebounceTimer !== undefined) {
+                        clearTimeout(suggestionDebounceTimer);
+                        suggestionDebounceTimer = undefined;
                     }
+                    const openPromise = updateSuggestions(
+                        wordInput.value,
+                        directionSelect.value as SearchDirection,
+                        true
+                    );
+                    const seqAtOpen = latestSuggestionSeq;
+                    void openPromise.then(() => {
+                        if (latestSuggestionSeq !== seqAtOpen || suggestionsList.hidden) return;
+                        const reopened = suggestionsList.querySelectorAll<HTMLElement>('[role="option"]');
+                        if (reopened.length > 0) {
+                            setActiveSuggestion(0);
+                        }
+                    });
                     return;
                 }
                 if (options.length > 0) {
@@ -555,14 +651,22 @@ export async function initHome(): Promise<void> {
                     closeSuggestionsListbox();
                 }
             } else if (e.key === 'Escape') {
+                if (suggestionDebounceTimer !== undefined) {
+                    clearTimeout(suggestionDebounceTimer);
+                    suggestionDebounceTimer = undefined;
+                }
                 if (!suggestionsList.hidden) {
                     e.preventDefault();
-                    closeSuggestionsListbox();
                 }
+                closeSuggestionsListbox();
             }
         });
 
         wordInput.addEventListener('blur', () => {
+            if (suggestionDebounceTimer !== undefined) {
+                clearTimeout(suggestionDebounceTimer);
+                suggestionDebounceTimer = undefined;
+            }
             closeSuggestionsListbox();
         });
 
@@ -580,19 +684,23 @@ export async function initHome(): Promise<void> {
 
         if (clearSearchBtn) {
             clearSearchBtn.addEventListener('click', () => {
-                clearTimeout(debounceTimer);
+                clearSearchTimers();
                 wordInput.value = '';
                 syncClearButton();
                 const direction = directionSelect.value as SearchDirection;
-                updateSuggestions('', direction, false);
+                void updateSuggestions('', direction, false);
                 executeSearch('', direction);
                 wordInput.focus();
             });
         }
 
         directionSelect.addEventListener('change', () => {
+            if (suggestionDebounceTimer !== undefined) {
+                clearTimeout(suggestionDebounceTimer);
+                suggestionDebounceTimer = undefined;
+            }
             const direction = directionSelect.value as SearchDirection;
-            updateSuggestions(wordInput.value, direction, false);
+            void updateSuggestions(wordInput.value, direction, false);
             renderQuickChips(direction);
             if (wordInput.value.trim().length > 0) {
                 executeSearch(wordInput.value, direction);
@@ -619,6 +727,7 @@ export async function initHome(): Promise<void> {
             quickChipsList.addEventListener('click', (e: Event) => {
                 const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>('.suggest-chip');
                 if (!chip) return;
+                clearSearchTimers();
                 const query = chip.dataset.query || chip.textContent || '';
                 hideVoiceFallbackPanel();
                 closeSuggestionsListbox();
@@ -669,7 +778,7 @@ export async function initHome(): Promise<void> {
 
         if (directionSelect.value !== 'viet_to_ethnic') {
             directionSelect.value = 'viet_to_ethnic';
-            updateSuggestions(wordInput.value, 'viet_to_ethnic', false);
+            void updateSuggestions(wordInput.value, 'viet_to_ethnic', false);
             renderQuickChips('viet_to_ethnic');
             showToast('Đã chuyển sang chiều Việt → Xơ Đăng cho giọng nói tiếng Việt', 'info');
         }
@@ -839,7 +948,7 @@ export async function initHome(): Promise<void> {
         });
     }
 
-    eventBus.on('tab:change', (sectionId: string) => {
+    const unsubscribeTab = eventBus.on('tab:change', (sectionId: string) => {
         if (sectionId !== 'home') {
             cancelActiveSpeech();
             hideVoiceFallbackPanel();
@@ -852,11 +961,29 @@ export async function initHome(): Promise<void> {
         }
     });
 
-    eventBus.on('dictionary:updated', (updated: DictionaryEntry[]) => {
-        if (Array.isArray(updated) && updated.length > 0) {
-            applyLoadedCorpus(updated);
-        }
+    const unsubscribeDictionary = onDictionaryUpdated((updated: DictionaryEntry[]) => {
+        receivedCorpusUpdate = true;
+        applyLoadedCorpus(updated, true);
+        void checkOfflineAudioState();
     });
+    disposeHome = () => {
+        disposed = true;
+        latestSearchSeq++;
+        closeSuggestionsListbox();
+        unsubscribeTab();
+        unsubscribeDictionary();
+        cancelActiveSpeech();
+    };
+
+    let packIndexPromise: Promise<AudioPackIndex | null> | undefined;
+    let downloadingAudio = false;
+    const getPackIndex = (): Promise<AudioPackIndex | null> => {
+        packIndexPromise ??= fetchAudioPackIndex().then((index) => {
+            if (!index) packIndexPromise = undefined;
+            return index;
+        });
+        return packIndexPromise;
+    };
 
     function setOfflineReadyUI(cached: number, total: number, statusMessage: string): void {
         if (!btnDownload || !downloadStatus || !progressContainer) return;
@@ -871,32 +998,38 @@ export async function initHome(): Promise<void> {
         downloadStatus.textContent = statusMessage;
     }
 
-    async function runOfflineAudioSync(isAuto: boolean): Promise<void> {
+    async function runOfflineAudioSync(): Promise<void> {
         if (!btnDownload || !progressContainer || !progressBar || !progressText || !downloadStatus) return;
+        if (downloadingAudio) return;
 
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             progressContainer.style.display = 'none';
             progressContainer.setAttribute('aria-valuenow', '0');
-            if (!isAuto) {
-                showToast('Đang ngoại tuyến. Vui lòng kết nối mạng để tải gói phát âm.', 'warning');
-            }
+            showToast('Đang ngoại tuyến. Vui lòng kết nối mạng để tải gói phát âm.', 'warning');
             return;
         }
 
+        downloadingAudio = true;
         btnDownload.disabled = true;
         btnDownload.style.opacity = '0.7';
-        btnDownload.innerHTML = `${getLucideIcon('rotate-ccw', 'lucide-icon', 18)} <span>${isAuto ? 'Đang tự động đồng bộ âm thanh...' : 'Đang chuẩn bị dữ liệu...'}</span>`;
+        btnDownload.innerHTML = `${getLucideIcon('rotate-ccw', 'lucide-icon', 18)} <span>Đang chuẩn bị dữ liệu...</span>`;
         progressBar.style.width = '0%';
         progressContainer.setAttribute('aria-valuenow', '0');
         progressContainer.style.display = 'block';
 
-        const driveIds = filterValidDriveIds(dictionaryData.map(d => d.driveId));
+        const corpus = dictionaryData;
+        const driveIds = filterValidDriveIds(corpus.map(d => d.driveId));
         try {
-            const result = await downloadOfflineAudio(driveIds, (loaded: number, total: number, percent: number) => {
-                progressBar.style.width = `${percent}%`;
-                progressContainer.setAttribute('aria-valuenow', String(percent));
-                progressText.textContent = `Đang tải: ${loaded}/${total} (${percent}%)`;
-            });
+            const packIndexToUse = await getPackIndex();
+            const result = await downloadOfflineAudio(
+                driveIds,
+                (loaded: number, total: number, percent: number) => {
+                    progressBar.style.width = `${percent}%`;
+                    progressContainer.setAttribute('aria-valuenow', String(percent));
+                    progressText.textContent = `Đang tải: ${loaded}/${total} (${percent}%)`;
+                },
+                packIndexToUse
+            );
 
             btnDownload.style.opacity = '1';
             if (result.total > 0 && result.cached >= result.total) {
@@ -905,9 +1038,7 @@ export async function initHome(): Promise<void> {
                     result.total,
                     `Đã sẵn sàng offline (${result.cached}/${result.total} tệp âm thanh). Bạn có thể nghe phát âm khi mất mạng.`
                 );
-                if (!isAuto) {
-                    showToast('Tải thành công âm thanh offline!', 'success');
-                }
+                showToast('Tải thành công âm thanh offline!', 'success');
             } else {
                 progressContainer.style.display = 'none';
                 btnDownload.disabled = false;
@@ -916,9 +1047,7 @@ export async function initHome(): Promise<void> {
                 btnDownload.style.borderColor = '';
                 btnDownload.innerHTML = `${getLucideIcon('download', 'lucide-icon', 18)} <span>Thử tải lại (${result.cached}/${result.total})</span>`;
                 downloadStatus.textContent = `Đã tải được ${result.cached}/${result.total} file âm thanh. Vui lòng thử lại khi mạng ổn định.`;
-                if (!isAuto) {
-                    showToast(`Chỉ tải được ${result.cached}/${result.total} file âm thanh.`, 'warning');
-                }
+                showToast(`Chỉ tải được ${result.cached}/${result.total} file âm thanh.`, 'warning');
             }
         } catch {
             progressContainer.style.display = 'none';
@@ -928,16 +1057,24 @@ export async function initHome(): Promise<void> {
             btnDownload.style.color = '';
             btnDownload.style.borderColor = '';
             btnDownload.innerHTML = `${getLucideIcon('download', 'lucide-icon', 18)} <span>Thử tải lại</span>`;
-            if (!isAuto) {
-                showToast('Tải gói âm thanh offline thất bại. Vui lòng thử lại.', 'error');
-            }
+            showToast('Tải gói âm thanh offline thất bại. Vui lòng thử lại.', 'error');
+        } finally {
+            downloadingAudio = false;
+            if (corpus !== dictionaryData) void checkOfflineAudioState();
         }
     }
 
     async function checkOfflineAudioState(): Promise<void> {
         if (!btnDownload || !downloadStatus) return;
-        const driveIds = filterValidDriveIds(dictionaryData.map(d => d.driveId));
-        const status = await hasOfflineAudioUpdates(driveIds);
+        const corpus = dictionaryData;
+        const driveIds = filterValidDriveIds(corpus.map(d => d.driveId));
+        if (typeof window === 'undefined' || !('caches' in window) || driveIds.length === 0) {
+            return;
+        }
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        const packIndex = isOnline ? await getPackIndex() : null;
+        const status = await hasOfflineAudioUpdates(driveIds, packIndex);
+        if (disposed || downloadingAudio || corpus !== dictionaryData) return;
 
         if (status.total > 0 && !status.needsSync) {
             setOfflineReadyUI(
@@ -952,26 +1089,15 @@ export async function initHome(): Promise<void> {
             btnDownload.innerHTML = `${getLucideIcon('download', 'lucide-icon', 18)} <span>Cập nhật âm thanh (${status.cached}/${status.total})</span>`;
             downloadStatus.textContent = `Đã lưu ${status.cached}/${status.total} file âm thanh mới nhất.`;
         }
-
-        if (status.total > 0 && shouldAutoDownloadOfflineAudio()) {
-            const scheduleIdle = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
-            if (typeof scheduleIdle === 'function') {
-                scheduleIdle(() => {
-                    void runOfflineAudioSync(true);
-                });
-            } else {
-                setTimeout(() => {
-                    void runOfflineAudioSync(true);
-                }, 1200);
-            }
-        }
     }
 
     if (btnDownload && progressContainer && progressBar && progressText && downloadStatus) {
         btnDownload.addEventListener('click', () => {
-            void runOfflineAudioSync(false);
+            void runOfflineAudioSync();
         });
     }
+
+    await loadDictionaryData();
 }
 
 export function getLoadedDictionary(): DictionaryEntry[] {

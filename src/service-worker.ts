@@ -1,7 +1,9 @@
 const CACHE_NAME = 'tudien-modular-v10.0.5';
 const AUDIO_CACHE_NAME = 'tudien-audio';
 const STT_RUNTIME_CACHE_NAME = 'tudien-stt-runtime';
+const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 const OFFLINE_URL = './offline.html';
+const NETWORK_FIRST_TIMEOUT_MS = 3500;
 
 const STATIC_PRECACHE = [
     './',
@@ -22,7 +24,7 @@ interface ExtendableEvent extends Event {
     waitUntil(fn: Promise<unknown>): void;
 }
 
-interface FetchEvent extends Event {
+interface FetchEvent extends ExtendableEvent {
     request: Request;
     respondWith(response: Promise<Response> | Response): void;
 }
@@ -38,6 +40,64 @@ const sw = globalThis as unknown as {
     addEventListener(type: string, listener: (event: any) => void): void;
 };
 
+function isManagedAppCache(cacheName: string): boolean {
+    return cacheName.startsWith('tudien-modular-') || /^tudien-\d/.test(cacheName);
+}
+
+function fetchWithDeadline(request: Request, timeoutMs: number): Promise<Response> {
+    const controller = new AbortController();
+    return new Promise<Response>((resolve, reject) => {
+        const timeoutId = setTimeout(() => {
+            controller.abort();
+            reject(new Error('Service worker network timeout'));
+        }, timeoutMs);
+
+        fetch(request, { signal: controller.signal }).then(
+            (response) => {
+                clearTimeout(timeoutId);
+                resolve(response);
+            },
+            (error) => {
+                clearTimeout(timeoutId);
+                reject(error);
+            }
+        );
+    });
+}
+
+let versionedJsonWrite = Promise.resolve();
+
+function putAndCleanupVersionedJson(
+    request: Request,
+    response: Response,
+    requestUrl: URL
+): Promise<void> {
+    const dashboardData = requestUrl.pathname.includes('/data/dashboard/');
+    if (!requestUrl.searchParams.has('v') && !dashboardData) {
+        return caches.open(CACHE_NAME).then((cache) => cache.put(request, response));
+    }
+
+    versionedJsonWrite = versionedJsonWrite.then(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response);
+        const existingKeys = await cache.keys();
+        const deletions: Promise<boolean>[] = [];
+        for (const existingReq of existingKeys) {
+            const existingUrl = new URL(existingReq.url);
+            if (
+                existingUrl.origin === requestUrl.origin &&
+                existingUrl.pathname === requestUrl.pathname &&
+                existingUrl.href !== requestUrl.href &&
+                (dashboardData || existingUrl.searchParams.has('v'))
+            ) {
+                deletions.push(cache.delete(existingReq));
+            }
+        }
+        await Promise.all(deletions);
+    }).catch(() => {});
+    return versionedJsonWrite;
+}
+
 sw.addEventListener('install', (event: ExtendableEvent) => {
     sw.skipWaiting();
     event.waitUntil(
@@ -48,13 +108,18 @@ sw.addEventListener('install', (event: ExtendableEvent) => {
 });
 
 sw.addEventListener('activate', (event: ExtendableEvent) => {
-    const PRESERVED_CACHES = new Set([CACHE_NAME, AUDIO_CACHE_NAME, STT_RUNTIME_CACHE_NAME]);
+    const PRESERVED_CACHES = new Set([
+        CACHE_NAME,
+        AUDIO_CACHE_NAME,
+        STT_RUNTIME_CACHE_NAME,
+        TRANSFORMERS_CACHE_NAME
+    ]);
 
     event.waitUntil(
         caches.keys().then((keys) => {
             return Promise.all(
                 keys.map((key) => {
-                    if (!PRESERVED_CACHES.has(key)) {
+                    if (!PRESERVED_CACHES.has(key) && isManagedAppCache(key)) {
                         return caches.delete(key);
                     }
                     return Promise.resolve(true);
@@ -68,6 +133,11 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
+    if (url.pathname.endsWith('/audio-pack.bin') || url.pathname.endsWith('/audio-pack.index.json')) return;
+    if (event.request.cache === 'no-store') {
+        event.respondWith(fetch(event.request));
+        return;
+    }
 
     if (
         url.origin === 'https://cdn.jsdelivr.net' &&
@@ -81,7 +151,7 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
                 try {
                     const response = await fetch(event.request);
                     if (response.ok) {
-                        sttCache.put(event.request, response.clone());
+                        event.waitUntil(sttCache.put(event.request, response.clone()));
                     }
                     return response;
                 } catch {
@@ -92,20 +162,16 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
         return;
     }
 
-    if (url.pathname.endsWith('/audio-pack.bin') || url.pathname.endsWith('/audio-pack.index.json')) {
-        return;
-    }
-
     if (
         url.pathname.endsWith('/dict-manifest.json') ||
         (url.pathname.includes('/data/') && url.pathname.endsWith('.json'))
     ) {
         event.respondWith(
-            fetch(event.request)
+            fetchWithDeadline(event.request, NETWORK_FIRST_TIMEOUT_MS)
                 .then((response) => {
                     if (response && response.ok && url.origin === sw.location.origin) {
                         const copy = response.clone();
-                        void caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+                        event.waitUntil(putAndCleanupVersionedJson(event.request, copy, url));
                     }
                     return response;
                 })
@@ -123,7 +189,7 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
         return;
     }
 
-    if (url.pathname.includes('/audio/') || url.pathname.endsWith('.webm')) {
+    if (event.request.destination === 'audio' || url.pathname.includes('/audio/') || url.pathname.endsWith('.webm')) {
         event.respondWith(
             caches.open(AUDIO_CACHE_NAME).then(async (audioCache) => {
                 const cached = await audioCache.match(event.request);
@@ -131,8 +197,8 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
 
                 try {
                     const response = await fetch(event.request);
-                    if (response.ok) {
-                        audioCache.put(event.request, response.clone());
+                    if (response.ok && response.status !== 206) {
+                        event.waitUntil(audioCache.put(event.request, response.clone()));
                     }
                     return response;
                 } catch {
@@ -145,11 +211,13 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
 
     if (event.request.mode === 'navigate') {
         event.respondWith(
-            fetch(event.request)
+            fetchWithDeadline(event.request, NETWORK_FIRST_TIMEOUT_MS)
                 .then((networkResponse) => {
                     if (networkResponse.ok) {
                         const copy = networkResponse.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+                        event.waitUntil(
+                            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy))
+                        );
                     }
                     return networkResponse;
                 })
@@ -167,19 +235,24 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
     }
 
     if (url.origin === sw.location.origin) {
+        const networkResponse = fetch(event.request).catch(() => undefined);
+        event.waitUntil(
+            networkResponse.then(async (networkResponse) => {
+                if (networkResponse?.ok && networkResponse.status !== 206) {
+                    const copy = networkResponse.clone();
+                    const cache = await caches.open(CACHE_NAME);
+                    await cache.put(event.request, copy);
+                }
+            }).catch(() => {})
+        );
+
         event.respondWith(
             caches.match(event.request).then(async (cachedResponse) => {
-                const fetchPromise = fetch(event.request).then((networkResponse) => {
-                    if (networkResponse.ok) {
-                        const copy = networkResponse.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-                    }
-                    return networkResponse;
-                }).catch(() => undefined);
-
-                const response = cachedResponse || (await fetchPromise);
+                const response = cachedResponse || (await networkResponse);
                 return response || new Response('', { status: 404 });
             })
         );
     }
 });
+
+export {};

@@ -100,7 +100,8 @@ describe('PWA Service Worker & Cache Preservation Tests (Rule 8 Compliance)', ()
         expect(swSource).toContain("'/audio-pack.bin'");
         expect(swSource).toContain("'/audio-pack.index.json'");
         expect(swSource).toContain("const STT_RUNTIME_CACHE_NAME = 'tudien-stt-runtime';");
-        expect(swSource).toContain('PRESERVED_CACHES = new Set([CACHE_NAME, AUDIO_CACHE_NAME, STT_RUNTIME_CACHE_NAME])');
+        expect(swSource).toContain("const TRANSFORMERS_CACHE_NAME = 'transformers-cache';");
+        expect(swSource).toContain('TRANSFORMERS_CACHE_NAME');
         expect(swSource).toContain("url.origin === 'https://cdn.jsdelivr.net'");
     });
 
@@ -167,5 +168,201 @@ describe('PWA Service Worker & Cache Preservation Tests (Rule 8 Compliance)', ()
         expect(offlineRows[0][0]).toBe('Từ 0');
 
         vi.unstubAllGlobals();
+    });
+
+    it('preserves transformers-cache and external caches on activate, bypasses cache on no-store audio, wraps SWR with waitUntil, prunes stale ?v= JSON, and times out stalled network-first', async () => {
+        const listeners = new Map<string, (event: any) => void>();
+        const cacheStores = new Map<string, Map<string, Response>>();
+
+        const makeCacheFacade = (name: string) => {
+            if (!cacheStores.has(name)) {
+                cacheStores.set(name, new Map());
+            }
+            const map = cacheStores.get(name)!;
+            return {
+                match: vi.fn(async (req: Request | string) => {
+                    const key = typeof req === 'string' ? req : req.url;
+                    return map.get(key);
+                }),
+                put: vi.fn(async (req: Request | string, res: Response) => {
+                    const key = typeof req === 'string' ? req : req.url;
+                    map.set(key, res);
+                }),
+                keys: vi.fn(async () => Array.from(map.keys()).map((url) => ({ url }))),
+                delete: vi.fn(async (req: Request | string) => {
+                    const key = typeof req === 'string' ? req : req.url;
+                    return map.delete(key);
+                }),
+                add: vi.fn(async () => {})
+            };
+        };
+
+        const facades = new Map<string, ReturnType<typeof makeCacheFacade>>();
+        const getFacade = (name: string) => {
+            if (!facades.has(name)) {
+                facades.set(name, makeCacheFacade(name));
+            }
+            return facades.get(name)!;
+        };
+
+        cacheStores.set('tudien-modular-v10.0.4', new Map());
+        cacheStores.set('tudien-10.0.3', new Map());
+        cacheStores.set(APP_CONFIG.APP_CACHE_NAME, new Map());
+        cacheStores.set('tudien-audio', new Map());
+        cacheStores.set('tudien-stt-runtime', new Map());
+        cacheStores.set('transformers-cache', new Map());
+        cacheStores.set('third-party-cache', new Map());
+
+        const deletedCacheNames: string[] = [];
+        vi.stubGlobal('caches', {
+            open: vi.fn(async (name: string) => getFacade(name)),
+            keys: vi.fn(async () => Array.from(cacheStores.keys())),
+            delete: vi.fn(async (name: string) => {
+                deletedCacheNames.push(name);
+                return cacheStores.delete(name);
+            }),
+            match: vi.fn(async (req: Request | string) => {
+                const key = typeof req === 'string' ? req : req.url;
+                for (const map of cacheStores.values()) {
+                    if (map.has(key)) return map.get(key);
+                }
+                return undefined;
+            })
+        });
+
+        const origAddEventListener = globalThis.addEventListener;
+        const origSkipWaiting = (globalThis as Record<string, unknown>).skipWaiting;
+        const origClients = (globalThis as Record<string, unknown>).clients;
+
+        (globalThis as Record<string, unknown>).addEventListener = (type: string, cb: (event: any) => void) => {
+            listeners.set(type, cb);
+        };
+        (globalThis as Record<string, unknown>).skipWaiting = vi.fn(async () => {});
+        (globalThis as Record<string, unknown>).clients = { claim: vi.fn(async () => {}) };
+
+        try {
+            vi.resetModules();
+            await import('@/service-worker');
+
+            const activateHandler = listeners.get('activate')!;
+            const activatePromises: Promise<unknown>[] = [];
+            activateHandler({
+                waitUntil: (p: Promise<unknown>) => activatePromises.push(p)
+            });
+            await Promise.all(activatePromises);
+
+            expect(deletedCacheNames).toContain('tudien-modular-v10.0.4');
+            expect(deletedCacheNames).toContain('tudien-10.0.3');
+            expect(deletedCacheNames).not.toContain(APP_CONFIG.APP_CACHE_NAME);
+            expect(deletedCacheNames).not.toContain('tudien-audio');
+            expect(deletedCacheNames).not.toContain('tudien-stt-runtime');
+            expect(deletedCacheNames).not.toContain('transformers-cache');
+            expect(deletedCacheNames).not.toContain('third-party-cache');
+
+            const fetchHandler = listeners.get('fetch')!;
+
+            const audioCache = getFacade('tudien-audio');
+            audioCache.put.mockClear();
+            audioCache.match.mockClear();
+            const origin = window.location.origin;
+            const noStoreAudioUrl = `${origin}/audio/test-no-store.webm`;
+            cacheStores.get('tudien-audio')!.set(noStoreAudioUrl, new Response('cached-audio', { status: 200 }));
+
+            const fetchMock = vi.fn(async () => new Response('fresh-audio', { status: 200 }));
+            vi.stubGlobal('fetch', fetchMock);
+
+            let noStoreResponsePromise: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: noStoreAudioUrl,
+                    cache: 'no-store',
+                    mode: 'cors'
+                },
+                waitUntil: () => {},
+                respondWith: (p: Promise<Response> | Response) => {
+                    noStoreResponsePromise = p;
+                }
+            });
+            const noStoreRes = await noStoreResponsePromise!;
+            expect(await noStoreRes.text()).toBe('fresh-audio');
+            expect(audioCache.match).not.toHaveBeenCalled();
+            expect(audioCache.put).not.toHaveBeenCalled();
+
+            const oldVersionUrl = `${origin}/data/words.json?v=oldhash`;
+            const newVersionUrl = `${origin}/data/words.json?v=newhash`;
+            cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.set(oldVersionUrl, new Response('["old"]', { status: 200 }));
+
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('["new"]', { status: 200 })));
+            const versionWaitUntil: Promise<unknown>[] = [];
+            let versionResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: newVersionUrl,
+                    cache: 'default',
+                    mode: 'cors'
+                },
+                waitUntil: (p: Promise<unknown>) => versionWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    versionResp = p;
+                }
+            });
+            await versionResp;
+            await Promise.all(versionWaitUntil);
+            expect(cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.has(newVersionUrl)).toBe(true);
+            expect(cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.has(oldVersionUrl)).toBe(false);
+
+            const swrAssetUrl = `${origin}/assets/app.js`;
+            cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.set(swrAssetUrl, new Response('old-js', { status: 200 }));
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('new-js', { status: 200 })));
+            const swrWaitUntil: Promise<unknown>[] = [];
+            let swrResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: swrAssetUrl,
+                    cache: 'default',
+                    mode: 'cors'
+                },
+                waitUntil: (p: Promise<unknown>) => swrWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    swrResp = p;
+                }
+            });
+            expect(swrWaitUntil.length).toBeGreaterThan(0);
+            const immediateSwrRes = await swrResp!;
+            expect(await immediateSwrRes.text()).toBe('old-js');
+            await Promise.all(swrWaitUntil);
+            expect(await cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.get(swrAssetUrl)!.text()).toBe('new-js');
+
+            vi.useFakeTimers();
+            const manifestUrl = `${origin}/data/dict-manifest.json`;
+            cacheStores.get(APP_CONFIG.APP_CACHE_NAME)!.set(manifestUrl, new Response('{"version":1}', { status: 200 }));
+            vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+            let timeoutResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: manifestUrl,
+                    cache: 'default',
+                    mode: 'cors'
+                },
+                waitUntil: () => {},
+                respondWith: (p: Promise<Response> | Response) => {
+                    timeoutResp = p;
+                }
+            });
+            await vi.advanceTimersByTimeAsync(3600);
+            const fallbackManifestRes = await timeoutResp!;
+            expect(await fallbackManifestRes.text()).toBe('{"version":1}');
+            vi.useRealTimers();
+        } finally {
+            (globalThis as Record<string, unknown>).addEventListener = origAddEventListener;
+            (globalThis as Record<string, unknown>).skipWaiting = origSkipWaiting;
+            (globalThis as Record<string, unknown>).clients = origClients;
+            vi.useRealTimers();
+            vi.unstubAllGlobals();
+        }
     });
 });

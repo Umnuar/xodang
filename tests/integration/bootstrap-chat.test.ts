@@ -10,9 +10,6 @@ describe('Bootstrap Chat Toggle Race Regression Tests (UX-14)', () => {
         vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
             { viet: 'Nhà', ethnic: 'Hngêi' }
         ]);
-        vi.spyOn(sheetsService, 'fetchChatData').mockResolvedValue([
-            ['Xin chào?', 'Bơ rơ ha']
-        ]);
     });
 
     afterEach(() => {
@@ -21,21 +18,30 @@ describe('Bootstrap Chat Toggle Race Regression Tests (UX-14)', () => {
         vi.unstubAllGlobals();
     });
 
-    it('opens chat even when clicked while idle preload is in flight and supports repeated toggles', async () => {
-        let idleCb: (() => void) | null = null;
+    it('defers chat loading until user click, handles double-click while load is in flight, and supports repeated toggles', async () => {
+        const fetchChatSpy = vi.spyOn(sheetsService, 'fetchChatData').mockResolvedValue([
+            ['Xin chào?', 'Bơ rơ ha']
+        ]);
+        const idleCallbacks: Array<() => void> = [];
         vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
-            idleCb = cb;
-            return 1;
+            idleCallbacks.push(cb);
+            return idleCallbacks.length;
         });
 
         await import('@/main');
 
         await vi.waitFor(() => {
-            expect(idleCb).not.toBeNull();
+            expect(document.getElementById('chatToggleBtn')).not.toBeNull();
         }, { timeout: 5000 });
 
-        idleCb!();
+        expect(document.getElementById('app-loading')!.style.display).toBe('none');
+        idleCallbacks.forEach((cb) => cb());
+        await Promise.resolve();
+        expect(fetchChatSpy).not.toHaveBeenCalled();
+        expect(document.getElementById('chatWindow')).toBeNull();
+
         const stubBtn = document.getElementById('chatToggleBtn')!;
+        stubBtn.click();
         stubBtn.click();
 
         await vi.waitFor(() => {

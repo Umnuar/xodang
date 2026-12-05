@@ -1,4 +1,3 @@
-import { getLoadedDictionary } from '@/features/home/home';
 import { classifyEntryKind, type DictionaryEntry, type EntryKind } from '@/services/dictionary.service';
 import { getStorageItem } from '@/services/storage.service';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
@@ -232,19 +231,6 @@ export function getAllGameVocab(): GameWordPair[] {
         if (standaloneMapped.length >= 4) {
             loadedGameVocabCache.set(standaloneDictionary, standaloneMapped);
             return standaloneMapped;
-        }
-    }
-
-    const dict = getLoadedDictionary();
-    if (Array.isArray(dict) && dict.length >= 4) {
-        const cached = loadedGameVocabCache.get(dict);
-        if (cached) {
-            return cached;
-        }
-        const dictMapped = normalizeAndDeduplicateList(dict);
-        if (dictMapped.length >= 4) {
-            loadedGameVocabCache.set(dict, dictMapped);
-            return dictMapped;
         }
     }
 

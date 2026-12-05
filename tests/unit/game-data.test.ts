@@ -4,7 +4,8 @@ import path from 'path';
 import {
     getAllGameVocab,
     getMemoryCardPairs,
-    getQuestionsForLevel
+    getQuestionsForLevel,
+    setGameDictionary
 } from '@/features/games/game-data';
 import { snapshotFallback } from '@snapshot/data';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
@@ -29,10 +30,12 @@ describe('Game Data & Snapshot Consistency Regression Tests (GM-01, GM-07, GM-12
             });
         }
         window.localStorage.clear();
+        setGameDictionary([]);
         snapshotFallback.dictionary = originalDictionary;
     });
 
     afterEach(() => {
+        setGameDictionary([]);
         snapshotFallback.dictionary = originalDictionary;
     });
 
@@ -168,5 +171,35 @@ describe('Game Data & Snapshot Consistency Regression Tests (GM-01, GM-07, GM-12
         expect(ngoQuestion).toBeDefined();
         expect(ngoQuestion!.wrongs).not.toContain('Núi');
         expect(ngoQuestion!.wrongs).not.toContain('Núi cao');
+    });
+
+    it('A1-4: game-data has no static dependency on home.ts and works before and after setGameDictionary', () => {
+        const gameDataSource = fs.readFileSync(
+            path.resolve(__dirname, '../../src/features/games/game-data.ts'),
+            'utf-8'
+        );
+        expect(gameDataSource).not.toContain('@/features/home/home');
+        expect(gameDataSource).not.toContain('getLoadedDictionary');
+
+        const fallbackVocab = getAllGameVocab();
+        expect(fallbackVocab.length).toBeGreaterThanOrEqual(4);
+        expect(fallbackVocab.some((v) => v.viet === 'Bố' && v.ethnic === 'Pa')).toBe(true);
+
+        const customEntries = [
+            { viet: 'Mặt trời', ethnic: 'Măt hơ ri', pronunciation: 'măt-hơ-ri' },
+            { viet: 'Mặt trăng', ethnic: 'Khế', pronunciation: 'khế' },
+            { viet: 'Ngôi sao', ethnic: 'Sơ măng', pronunciation: 'sơ-măng' },
+            { viet: 'Con cá', ethnic: 'Ka', pronunciation: 'ka' },
+            { viet: 'mặt trời', ethnic: 'măt hơ ri' }
+        ];
+        setGameDictionary(customEntries);
+
+        const loadedVocab = getAllGameVocab();
+        expect(loadedVocab).toHaveLength(4);
+        expect(loadedVocab.map((v) => v.viet)).toEqual(['Mặt trời', 'Mặt trăng', 'Ngôi sao', 'Con cá']);
+        expect(getAllGameVocab()).toBe(loadedVocab);
+
+        setGameDictionary([]);
+        expect(getAllGameVocab().some((v) => v.viet === 'Bố' && v.ethnic === 'Pa')).toBe(true);
     });
 });

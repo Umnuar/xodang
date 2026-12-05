@@ -15,10 +15,12 @@ import {
     clearDictionaryStore,
     isDictionaryStoreSupported,
     readStoredChunk,
+    readStoredCloudDictionary,
     readStoredManifest,
     requestPersistentStorage,
     unpackVocabTuples,
     writeStoredChunk,
+    writeStoredCloudDictionary,
     writeStoredManifest,
     type ChunkKey,
     type StaticChunkMeta,
@@ -49,7 +51,22 @@ let dictionaryMemoryCache: DictionaryEntry[] | null = null;
 let inFlightDictionaryPromise: Promise<DictionaryEntry[]> | null = null;
 let inFlightManifestPromise: Promise<StaticDictManifest | null> | null = null;
 let inFlightDeltaSyncPromise: Promise<boolean> | null = null;
+let inFlightSupabaseSyncPromise: Promise<boolean> | null = null;
 let hasTriggeredBackgroundSync = false;
+let hasCloudOverlayInMemory = false;
+let cacheGeneration = 0;
+
+export function onDictionaryUpdated(listener: (entries: DictionaryEntry[]) => void): () => void {
+    return eventBus.on<DictionaryEntry[]>('dictionary:updated', (entries) => {
+        if (Array.isArray(entries) && entries.length > 0) {
+            listener(entries);
+        }
+    });
+}
+
+function notifyDictionaryUpdated(entries: DictionaryEntry[]): void {
+    eventBus.emit('dictionary:updated', entries);
+}
 
 function readPersistentCache(range: string): string[][] | null {
     const parsed = getStorageItemByKey<PersistedSheetCache | null>(
@@ -143,14 +160,15 @@ async function fetchStaticManifest(): Promise<StaticDictManifest | null> {
     if (inFlightManifestPromise) {
         return inFlightManifestPromise;
     }
-    inFlightManifestPromise = (async () => {
+    const manifestPromise = (async () => {
         const parsed = await fetchStaticJson<unknown>('dict-manifest.json');
         return isValidManifest(parsed) ? parsed : null;
     })();
+    inFlightManifestPromise = manifestPromise;
     try {
-        return await inFlightManifestPromise;
+        return await manifestPromise;
     } finally {
-        inFlightManifestPromise = null;
+        if (inFlightManifestPromise === manifestPromise) inFlightManifestPromise = null;
     }
 }
 
@@ -200,9 +218,10 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
     if (inFlightDeltaSyncPromise) {
         return inFlightDeltaSyncPromise;
     }
-    inFlightDeltaSyncPromise = (async () => {
+    const generation = cacheGeneration;
+    const deltaSyncPromise = (async () => {
         const remoteManifest = await fetchStaticManifest();
-        if (!remoteManifest) {
+        if (!remoteManifest || generation !== cacheGeneration) {
             return false;
         }
         const [storedManifest, storedWords, storedPhrases] = await Promise.all([
@@ -213,6 +232,7 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
 
         const wordsDirty = !storedWords || storedWords.sha256 !== remoteManifest.chunks.words.sha256;
         const phrasesDirty = !storedPhrases || storedPhrases.sha256 !== remoteManifest.chunks.phrases.sha256;
+        if (generation !== cacheGeneration) return false;
 
         if (!wordsDirty && !phrasesDirty) {
             if (!storedManifest || storedManifest.generatedAt !== remoteManifest.generatedAt) {
@@ -226,7 +246,7 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
             phrasesDirty ? fetchStaticChunkRows(remoteManifest.chunks.phrases) : Promise.resolve(storedPhrases.data)
         ]);
 
-        if (!nextWordsRows || !nextPhrasesRows) {
+        if (!nextWordsRows || !nextPhrasesRows || generation !== cacheGeneration) {
             return false;
         }
 
@@ -240,16 +260,43 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
         writes.push(writeStoredManifest(remoteManifest));
         await Promise.all(writes);
 
+        if (generation !== cacheGeneration) {
+            return false;
+        }
+
         const updatedEntries = unpackDictionaryChunks(nextWordsRows, nextPhrasesRows);
-        dictionaryMemoryCache = updatedEntries;
-        eventBus.emit('dictionary:updated', updatedEntries);
+        const storedCloud = await readStoredCloudDictionary();
+        if (generation !== cacheGeneration) {
+            return false;
+        }
+
+        if (hasCloudOverlayInMemory || storedCloud) {
+            if (!dictionaryMemoryCache && storedCloud) {
+                dictionaryMemoryCache = storedCloud.entries;
+            }
+        } else {
+            dictionaryMemoryCache = updatedEntries;
+            notifyDictionaryUpdated(updatedEntries);
+        }
+
+        if (isSupabaseConfigured()) {
+            const refresh = () => generation === cacheGeneration
+                ? triggerBackgroundSupabaseRefresh(updatedEntries)
+                : false;
+            if (inFlightSupabaseSyncPromise) {
+                void inFlightSupabaseSyncPromise.then(refresh).catch(() => {});
+            } else {
+                void refresh();
+            }
+        }
         return true;
     })();
 
+    inFlightDeltaSyncPromise = deltaSyncPromise;
     try {
-        return await inFlightDeltaSyncPromise;
+        return await deltaSyncPromise;
     } finally {
-        inFlightDeltaSyncPromise = null;
+        if (inFlightDeltaSyncPromise === deltaSyncPromise) inFlightDeltaSyncPromise = null;
     }
 }
 
@@ -370,12 +417,15 @@ async function fetchStaticRowChunkWithCache(
 }
 
 export function clearSheetsCache(clearPersistent: boolean = false): void {
+    cacheGeneration++;
     memoryCache.clear();
     dictionaryMemoryCache = null;
     inFlightDictionaryPromise = null;
     inFlightManifestPromise = null;
     inFlightDeltaSyncPromise = null;
+    inFlightSupabaseSyncPromise = null;
     hasTriggeredBackgroundSync = false;
+    hasCloudOverlayInMemory = false;
     if (clearPersistent) {
         removeStorageKeysByPrefix(STORAGE_KEYS.SHEETS_CACHE_PREFIX);
         void clearDictionaryStore();
@@ -402,17 +452,18 @@ function mapSupabaseDictRow(row: SupabaseDictionaryRow): DictionaryEntry {
     return entry;
 }
 
-function mergeSupabaseDictionaryRows(
+export function mergeSupabaseDictionaryRows(
     baseEntries: DictionaryEntry[],
     sbRows: SupabaseDictionaryRow[]
 ): DictionaryEntry[] {
-    if (sbRows.length >= Math.max(100, Math.floor(baseEntries.length * 0.5))) {
-        const added = sbRows
-            .filter((row) => !row.is_hidden && row.source_index === null)
+    const visibleRows = sbRows.filter((row) => !row.is_hidden);
+    if (visibleRows.length >= Math.max(100, Math.floor(baseEntries.length * 0.5))) {
+        const added = visibleRows
+            .filter((row) => row.source_index === null)
             .sort((a, b) => b.id - a.id)
             .map(mapSupabaseDictRow);
-        const core = sbRows
-            .filter((row) => !row.is_hidden && row.source_index !== null)
+        const core = visibleRows
+            .filter((row) => row.source_index !== null)
             .map(mapSupabaseDictRow);
         return [...added, ...core];
     }
@@ -450,22 +501,67 @@ function mergeSupabaseDictionaryRows(
     return [...extraAdded.reverse(), ...merged];
 }
 
-async function overlaySupabaseDictionaryIfConfigured(baseEntries: DictionaryEntry[]): Promise<DictionaryEntry[]> {
+function triggerBackgroundSupabaseRefresh(
+    knownStaticBase?: DictionaryEntry[]
+): Promise<boolean> {
     if (!isSupabaseConfigured()) {
-        return baseEntries;
+        return Promise.resolve(false);
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return baseEntries;
+        return Promise.resolve(false);
     }
-    try {
-        const sbRows = await fetchSupabaseDictionaryEntries();
-        if (!Array.isArray(sbRows) || sbRows.length === 0) {
-            return baseEntries;
+    if (inFlightSupabaseSyncPromise) {
+        return inFlightSupabaseSyncPromise;
+    }
+
+    const generation = cacheGeneration;
+    let syncPromise: Promise<boolean> | null = null;
+    syncPromise = (async (): Promise<boolean> => {
+        try {
+            const sbRows = await fetchSupabaseDictionaryEntries();
+            if (generation !== cacheGeneration || !Array.isArray(sbRows) || sbRows.length === 0) {
+                return false;
+            }
+
+            let baseEntries = knownStaticBase;
+            if (!baseEntries?.length) {
+                const [storedWords, storedPhrases] = await Promise.all([
+                    readStoredChunk<string[][]>('words'),
+                    readStoredChunk<string[][]>('phrases')
+                ]);
+                if (storedWords && storedPhrases) {
+                    const unpackedStatic = unpackDictionaryChunks(storedWords.data, storedPhrases.data);
+                    if (unpackedStatic.length > 0) {
+                        baseEntries = unpackedStatic;
+                    }
+                }
+            }
+
+            const merged = mergeSupabaseDictionaryRows(baseEntries ?? mapSnapshotDictionaryFallback(), sbRows);
+            if (generation !== cacheGeneration || merged.length === 0) {
+                return false;
+            }
+
+            dictionaryMemoryCache = merged;
+            hasCloudOverlayInMemory = true;
+            await writeStoredCloudDictionary(merged);
+            if (generation !== cacheGeneration) {
+                return false;
+            }
+
+            notifyDictionaryUpdated(merged);
+            return true;
+        } catch {
+            return false;
+        } finally {
+            if (inFlightSupabaseSyncPromise === syncPromise) {
+                inFlightSupabaseSyncPromise = null;
+            }
         }
-        return mergeSupabaseDictionaryRows(baseEntries, sbRows);
-    } catch {
-        return baseEntries;
-    }
+    })();
+
+    inFlightSupabaseSyncPromise = syncPromise;
+    return syncPromise;
 }
 
 export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
@@ -477,22 +573,39 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
         return inFlightDictionaryPromise;
     }
 
-    inFlightDictionaryPromise = (async (): Promise<DictionaryEntry[]> => {
-        const [storedWords, storedPhrases] = await Promise.all([
+    const generation = cacheGeneration;
+    const dictionaryPromise = (async (): Promise<DictionaryEntry[]> => {
+        const [storedWords, storedPhrases, storedCloud] = await Promise.all([
             readStoredChunk<string[][]>('words'),
-            readStoredChunk<string[][]>('phrases')
+            readStoredChunk<string[][]>('phrases'),
+            readStoredCloudDictionary()
         ]);
 
-        if (storedWords && storedPhrases) {
-            const baseEntries = unpackDictionaryChunks(storedWords.data, storedPhrases.data);
-            if (baseEntries.length > 0) {
-                const entries = await overlaySupabaseDictionaryIfConfigured(baseEntries);
-                dictionaryMemoryCache = entries;
+        if (storedCloud && storedCloud.entries.length > 0) {
+            if (generation === cacheGeneration) {
+                dictionaryMemoryCache = storedCloud.entries;
+                hasCloudOverlayInMemory = true;
+                void triggerBackgroundSupabaseRefresh().catch(() => {});
                 if (!hasTriggeredBackgroundSync) {
                     hasTriggeredBackgroundSync = true;
                     void syncStaticCorpusDelta().catch(() => {});
                 }
-                return entries;
+            }
+            return storedCloud.entries;
+        }
+
+        if (storedWords && storedPhrases) {
+            const baseEntries = unpackDictionaryChunks(storedWords.data, storedPhrases.data);
+            if (baseEntries.length > 0) {
+                if (generation === cacheGeneration) {
+                    dictionaryMemoryCache = baseEntries;
+                    void triggerBackgroundSupabaseRefresh(baseEntries).catch(() => {});
+                    if (!hasTriggeredBackgroundSync) {
+                        hasTriggeredBackgroundSync = true;
+                        void syncStaticCorpusDelta().catch(() => {});
+                    }
+                }
+                return baseEntries;
             }
         }
 
@@ -509,7 +622,7 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
 
             if (wordsRows && phrasesRows) {
                 const baseEntries = unpackDictionaryChunks(wordsRows, phrasesRows);
-                if (isDictionaryStoreSupported()) {
+                if (generation === cacheGeneration && isDictionaryStoreSupported()) {
                     await Promise.all([
                         persistManifestChunk('words', wordsRows, manifest.chunks.words.sha256),
                         persistManifestChunk('phrases', phrasesRows, manifest.chunks.phrases.sha256),
@@ -517,23 +630,31 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
                     ]);
                     void requestPersistentStorage();
                 }
-                const entries = await overlaySupabaseDictionaryIfConfigured(baseEntries);
-                dictionaryMemoryCache = entries;
-                return entries;
+                if (generation === cacheGeneration) {
+                    dictionaryMemoryCache = baseEntries;
+                    void triggerBackgroundSupabaseRefresh(baseEntries).catch(() => {});
+                }
+                return baseEntries;
             }
         }
 
-        const fallback = await overlaySupabaseDictionaryIfConfigured(mapSnapshotDictionaryFallback());
-        if (fallback.length > 0) {
-            dictionaryMemoryCache = fallback;
+        const fallback = mapSnapshotDictionaryFallback();
+        if (generation === cacheGeneration) {
+            if (fallback.length > 0) {
+                dictionaryMemoryCache = fallback;
+            }
+            void triggerBackgroundSupabaseRefresh(fallback).catch(() => {});
         }
         return fallback;
     })();
 
+    inFlightDictionaryPromise = dictionaryPromise;
     try {
-        return await inFlightDictionaryPromise;
+        return await dictionaryPromise;
     } finally {
-        inFlightDictionaryPromise = null;
+        if (inFlightDictionaryPromise === dictionaryPromise) {
+            inFlightDictionaryPromise = null;
+        }
     }
 }
 

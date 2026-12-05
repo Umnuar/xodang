@@ -223,7 +223,11 @@ export function startSpeechRecognition(
 export async function startSmartVietnameseSpeech(callbacks: SmartSpeechCallbacks): Promise<SmartSpeechHandle> {
     let activeTier: SpeechTier = 'keyboard';
     let currentState: SpeechState = 'starting';
+    const sessionAbortController = new AbortController();
     let cancelled = Boolean(callbacks.signal?.aborted);
+    if (cancelled) {
+        sessionAbortController.abort();
+    }
     let stopped = cancelled;
     let activeStop: () => void = () => {};
     let activeCancel: () => void = () => {};
@@ -237,10 +241,21 @@ export async function startSmartVietnameseSpeech(callbacks: SmartSpeechCallbacks
 
     const isCancelled = (): boolean => cancelled || Boolean(callbacks.signal?.aborted);
 
+    const cleanupAbort = (): void => {
+        callbacks.signal?.removeEventListener('abort', onAbort);
+    };
+
     const performCancel = (): void => {
+        if (cancelled && sessionAbortController.signal.aborted) {
+            return;
+        }
         cancelled = true;
         stopped = true;
+        if (!sessionAbortController.signal.aborted) {
+            sessionAbortController.abort();
+        }
         setState('idle');
+        cleanupAbort();
         activeCancel();
     };
 
@@ -248,10 +263,6 @@ export async function startSmartVietnameseSpeech(callbacks: SmartSpeechCallbacks
         performCancel();
     };
     callbacks.signal?.addEventListener('abort', onAbort, { once: true });
-
-    const cleanupAbort = (): void => {
-        callbacks.signal?.removeEventListener('abort', onAbort);
-    };
 
     const createHandle = (): SmartSpeechHandle => ({
         get tier() {
@@ -305,7 +316,7 @@ export async function startSmartVietnameseSpeech(callbacks: SmartSpeechCallbacks
                 return;
             }
             const session = await startWasmVoiceCapture({
-                signal: callbacks.signal,
+                signal: sessionAbortController.signal,
                 onStart: () => {
                     if (isCancelled()) return;
                     setState('listening');

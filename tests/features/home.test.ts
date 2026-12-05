@@ -3,6 +3,7 @@ import homeHtml from '@/features/home/home.html?raw';
 import { initHome } from '@/features/home/home';
 import * as sheetsService from '@/services/sheets.service';
 import * as speechService from '@/services/speech.service';
+import * as offlineSyncService from '@/services/offline-sync.service';
 import { eventBus } from '@/utils/event-bus';
 
 describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20, UX-21)', () => {
@@ -105,5 +106,103 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         pausedB = false;
         eventBus.emit('tab:change', 'contribute');
         expect(audioB.pause).toHaveBeenCalledTimes(1);
+    });
+
+    it('attaches listeners before data loads, uses inline loading, skips idle audio auto-download, and refreshes active search on dictionary update', async () => {
+        let resolveDict!: (entries: Array<{ viet: string; ethnic: string; driveId?: string }>) => void;
+        vi.spyOn(sheetsService, 'fetchDictionaryData').mockReturnValue(
+            new Promise((resolve) => {
+                resolveDict = resolve;
+            })
+        );
+        vi.stubGlobal('caches', {});
+        const packIndexSpy = vi.spyOn(offlineSyncService, 'fetchAudioPackIndex').mockResolvedValue(null);
+        const statusSpy = vi.spyOn(offlineSyncService, 'hasOfflineAudioUpdates').mockResolvedValue({
+            needsSync: true,
+            cached: 0,
+            total: 1
+        });
+        const downloadSpy = vi.spyOn(offlineSyncService, 'downloadOfflineAudio').mockResolvedValue({
+            cached: 1,
+            total: 1
+        });
+
+        const initPromise = initHome();
+        const loadingEl = document.getElementById('loading') as HTMLElement;
+        expect(loadingEl.style.display).toBe('flex');
+
+        const wordInput = document.getElementById('word') as HTMLInputElement;
+        wordInput.value = 'Rừng';
+        wordInput.dispatchEvent(new Event('input'));
+        expect((document.getElementById('clearSearchBtn') as HTMLButtonElement).hidden).toBe(false);
+
+        resolveDict([{ viet: 'Rừng', ethnic: 'Bri', driveId: 'drv-bri' }]);
+        await initPromise;
+        await vi.waitFor(() => {
+            expect(packIndexSpy).toHaveBeenCalledTimes(1);
+            expect(statusSpy).toHaveBeenCalledTimes(1);
+        });
+        expect(loadingEl.style.display).toBe('none');
+        expect(document.getElementById('result')!.textContent).toContain('Bri');
+        expect(downloadSpy).not.toHaveBeenCalled();
+
+        eventBus.emit('dictionary:updated', [
+            { viet: 'Rừng', ethnic: 'Bri Mới', driveId: 'drv-bri' },
+            { viet: 'Nước', ethnic: 'Đak', driveId: 'drv-dak' }
+        ]);
+        expect(document.getElementById('stat-words')!.textContent).toBe('2+');
+        expect(document.getElementById('result')!.textContent).toContain('Bri Mới');
+    });
+
+    it('debounces suggestions on input, skips IME composition, and activates first option after ArrowDown opens hidden listbox', async () => {
+        vi.useFakeTimers();
+        try {
+            await initHome();
+            const wordInput = document.getElementById('word') as HTMLInputElement;
+            const suggestionsList = document.getElementById('suggestions') as HTMLUListElement;
+
+            wordInput.dispatchEvent(new Event('compositionstart'));
+            wordInput.value = 'r';
+            wordInput.dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(100);
+            expect(suggestionsList.hidden).toBe(true);
+
+            wordInput.dispatchEvent(new Event('compositionend'));
+            expect(suggestionsList.hidden).toBe(true);
+            wordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            await vi.advanceTimersByTimeAsync(75);
+            expect(suggestionsList.hidden).toBe(true);
+
+            wordInput.dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(75);
+            expect(suggestionsList.hidden).toBe(false);
+
+            wordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            expect(suggestionsList.hidden).toBe(true);
+
+            wordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(suggestionsList.hidden).toBe(false);
+            expect(wordInput.getAttribute('aria-activedescendant')).toBe('suggestion-opt-0');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps the newest corpus if it arrives before the initial load resolves', async () => {
+        let resolveDictionary!: (entries: Array<{ viet: string; ethnic: string }>) => void;
+        const fetchDictionary = vi.spyOn(sheetsService, 'fetchDictionaryData').mockReturnValue(
+            new Promise((resolve) => { resolveDictionary = resolve; })
+        );
+        const initialLoad = initHome();
+        const secondInit = initHome();
+        const input = document.getElementById('word') as HTMLInputElement;
+        input.value = 'Rừng';
+        eventBus.emit('dictionary:updated', [{ viet: 'Rừng', ethnic: 'Bri Mới' }]);
+        resolveDictionary([{ viet: 'Rừng', ethnic: 'Bri Cũ' }]);
+        await Promise.all([initialLoad, secondInit]);
+        expect(document.getElementById('result')!.textContent).toContain('Bri Mới');
+        expect(fetchDictionary).toHaveBeenCalledTimes(1);
     });
 });
