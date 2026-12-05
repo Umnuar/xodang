@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import homeHtml from '@/features/home/home.html?raw';
 import { initHome } from '@/features/home/home';
 import { createWordCard } from '@/features/home/word-card';
+import { APP_CONFIG } from '@/shared/constants/config';
 import * as sheetsService from '@/services/sheets.service';
 import * as speechService from '@/services/speech.service';
 import * as offlineSyncService from '@/services/offline-sync.service';
@@ -207,14 +208,14 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         expect(fetchDictionary).toHaveBeenCalledTimes(1);
     });
 
-    it('PUB-02, PUB-18, PUB-19, PUB-22: includes lowercase ê̆/ẽ/ĩ keys, removes dead #loading, clarifies voice A11y, and builds compatible audio sources', () => {
+    it('PUB-02, PUB-18, PUB-19, PUB-22: includes lowercase ê̆/ẽ/ĩ keys, keeps inline #loading, clarifies voice A11y, and builds compatible audio sources', () => {
         const chars = Array.from(document.querySelectorAll('.diacritic-btn')).map(
             (btn) => (btn as HTMLElement).dataset.char
         );
         expect(chars).toContain('ê̆');
         expect(chars).toContain('ẽ');
         expect(chars).toContain('ĩ');
-        expect(document.getElementById('loading')).toBeNull();
+        expect(document.getElementById('loading')).not.toBeNull();
 
         const speechBtn = document.getElementById('speechButton')!;
         expect(speechBtn.getAttribute('aria-label')).toContain('tiếng Việt');
@@ -234,11 +235,17 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         }));
         expect(sources).toEqual([{ src: './audio/sample_id.webm', type: 'audio/webm' }]);
 
-        const mp3 = createWordCard(
-            { viet: 'Rừng', ethnic: 'Bri', driveId: 'https://audio.example.test/forest.mp3?version=1' },
-            'viet_to_ethnic'
-        ).querySelector('audio source');
-        expect(mp3?.getAttribute('type')).toBe('audio/mpeg');
-        expect(mp3?.getAttribute('src')).toBe('https://audio.example.test/forest.mp3?version=1');
+        const originalAudioBase = APP_CONFIG.AUDIO_BASE_URL;
+        (APP_CONFIG as unknown as Record<string, string>).AUDIO_BASE_URL = 'https://audio.example.test';
+        try {
+            const mp3 = createWordCard(
+                { viet: 'Rừng', ethnic: 'Bri', driveId: 'https://audio.example.test/forest.mp3?version=1' },
+                'viet_to_ethnic'
+            ).querySelector('audio source');
+            expect(mp3?.getAttribute('type')).toBe('audio/mpeg');
+            expect(mp3?.getAttribute('src')).toBe('https://audio.example.test/forest.mp3?version=1');
+        } finally {
+            (APP_CONFIG as unknown as Record<string, string>).AUDIO_BASE_URL = originalAudioBase;
+        }
     });
 });

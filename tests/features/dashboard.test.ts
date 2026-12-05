@@ -432,12 +432,12 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                         json: async () => ({
                             access_token: 'admin-token',
                             expires_in: 3600,
-                            user: { email: 'admin@xodang.edu.vn' }
+                            user: { id: 'admin-uid-1', email: 'admin@xodang.edu.vn' }
                         })
                     } as Response;
                 }
                 if (url.includes('/rest/v1/admin_users')) {
-                    return { ok: true, json: async () => [{ email: 'admin@xodang.edu.vn' }] } as Response;
+                    return { ok: true, json: async () => [{ user_id: 'admin-uid-1', email: 'admin@xodang.edu.vn' }] } as Response;
                 }
                 if (url.includes('/rest/v1/contributions') && method === 'HEAD') {
                     return {
@@ -591,12 +591,12 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                         json: async () => ({
                             access_token: 'admin-token',
                             expires_in: 3600,
-                            user: { email: 'admin@xodang.edu.vn' }
+                            user: { id: 'admin-uid-1', email: 'admin@xodang.edu.vn' }
                         })
                     } as Response;
                 }
                 if (url.includes('/rest/v1/admin_users')) {
-                    return { ok: true, json: async () => [{ email: 'admin@xodang.edu.vn' }] } as Response;
+                    return { ok: true, json: async () => [{ user_id: 'admin-uid-1', email: 'admin@xodang.edu.vn' }] } as Response;
                 }
                 if (url.includes('/rest/v1/contributions') && method === 'HEAD') {
                     return {
@@ -605,6 +605,9 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
                         headers: new Headers({ 'Content-Range': '0-0/501' }),
                         text: async () => ''
                     } as Response;
+                }
+                if (url.includes('/rest/v1/rpc/reject_contribution') && method === 'POST') {
+                    return new Response(null, { status: 204 });
                 }
                 if (url.includes('/rest/v1/contributions') && method === 'PATCH') {
                     return new Response(null, { status: 204 });
