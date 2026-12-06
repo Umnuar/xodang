@@ -185,9 +185,8 @@ async function callCloudflareAi(prompt, env, diagnostics) {
         new Set(
             [
                 (env.CF_AI_MODEL || '').trim(),
-                '@cf/meta/llama-3.1-8b-instruct-fast',
-                '@cf/meta/llama-3.1-8b-instruct',
-                '@cf/meta/llama-3-8b-instruct'
+                '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+                '@cf/meta/llama-3.1-8b-instruct-fast'
             ].filter(Boolean)
         )
     );
