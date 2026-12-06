@@ -10,7 +10,7 @@ export interface AiTranslationResponse {
 
 const sessionCache = new Map<string, { translatedText: string; provider: string }>();
 const MAX_CACHE_ENTRIES = 80;
-const AI_REQUEST_TIMEOUT_MS = 18_000;
+const AI_REQUEST_TIMEOUT_MS = 30_000;
 
 export function isAiTranslationConfigured(): boolean {
     const url = (APP_CONFIG.AI_TRANSLATE_URL || '').trim();
@@ -59,7 +59,7 @@ export async function requestAiTranslation(
     }
 
     const glossary = Array.from(glossaryMap.entries())
-        .slice(0, 60)
+        .slice(0, 100)
         .map(([source, target]) => ({ source, target }));
 
     const controller = new AbortController();

@@ -14,7 +14,7 @@
  *   - AI               (Cloudflare Workers AI binding, fallback #3)
  */
 
-const MAX_INPUT_CHARS = 800;
+const MAX_INPUT_CHARS = 2500;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
 const ipBuckets = new Map();
@@ -60,7 +60,7 @@ function buildPrompt(text, direction, glossary, draft) {
 
     const glossaryLines = Array.isArray(glossary)
         ? glossary
-              .slice(0, 60)
+              .slice(0, 100)
               .map((g) => `- ${String(g.source || '').trim()} = ${String(g.target || '').trim()}`)
               .filter((line) => line.length > 5)
               .join('\n')
@@ -120,7 +120,7 @@ async function callGemini(prompt, env, diagnostics) {
                 contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
                 generationConfig: {
                     temperature: 0.2,
-                    maxOutputTokens: 600
+                    maxOutputTokens: 1500
                 }
             })
         });
@@ -159,7 +159,7 @@ async function callGroq(prompt, env, diagnostics) {
         body: JSON.stringify({
             model,
             temperature: 0.2,
-            max_tokens: 600,
+            max_tokens: 1500,
             messages: [
                 { role: 'system', content: prompt.systemPrompt },
                 { role: 'user', content: prompt.userPrompt }
@@ -197,7 +197,7 @@ async function callCloudflareAi(prompt, env, diagnostics) {
                     { role: 'system', content: prompt.systemPrompt },
                     { role: 'user', content: prompt.userPrompt }
                 ],
-                max_tokens: 600,
+                max_tokens: 1500,
                 temperature: 0.2
             });
             const rawText =

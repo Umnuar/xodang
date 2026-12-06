@@ -317,7 +317,7 @@ async function mountHome(): Promise<void> {
             clearSearchBtn.hidden = wordInput.value.length === 0;
         }
         if (sourceCharCount) {
-            sourceCharCount.textContent = `${wordInput.value.length} / 500`;
+            sourceCharCount.textContent = `${wordInput.value.length} / 2000`;
         }
     };
 
