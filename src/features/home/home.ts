@@ -763,6 +763,30 @@ async function mountHome(): Promise<void> {
         resultDiv.querySelector('.load-more-results-wrap')?.remove();
 
         if (!append && page.entries.length === 0) {
+            const wordCount = query.trim().split(/\s+/).filter(Boolean).length;
+            const isLongParagraph = wordCount >= 5 || query.trim().length > 48;
+            if (isLongParagraph) {
+                const seen = new Set<string>();
+                const extractedEntries: DictionaryEntry[] = [];
+                for (const seg of latestTranslation?.segments ?? []) {
+                    if (!seg.matched || !seg.entry) continue;
+                    const key = `${seg.entry.viet.toLowerCase()}||${seg.entry.ethnic.toLowerCase()}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    extractedEntries.push(seg.entry);
+                    if (extractedEntries.length >= 16) break;
+                }
+                if (extractedEntries.length > 0) {
+                    renderWordCards(resultDiv, extractedEntries, direction);
+                    if (searchStatus) {
+                        searchStatus.textContent = `Từ vựng trong kho xuất hiện ở đoạn văn (${extractedEntries.length} mục):`;
+                    }
+                    return;
+                }
+                if (searchStatus) searchStatus.textContent = '';
+                resultDiv.replaceChildren();
+                return;
+            }
             if (searchStatus) searchStatus.textContent = `Không tìm thấy từ: "${query}"`;
             renderNoResult(resultDiv, query);
             return;

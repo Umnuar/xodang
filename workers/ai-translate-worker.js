@@ -69,8 +69,13 @@ function buildPrompt(text, direction, glossary, draft) {
     const systemPrompt = [
         'Bạn là chuyên gia dịch thuật ngôn ngữ Xơ Đăng (Sedang, Tây Nguyên, Việt Nam) – tiếng Việt.',
         `Nhiệm vụ: Dịch chính xác, tự nhiên từ ${dirLabel}.`,
+        'Tóm tắt ngữ pháp tiếng Xơ Đăng (theo tài liệu ngữ pháp Xơ Đăng v3.0):',
+        '- Đại từ: á (tôi), má (hai chúng tôi), ngin/ngiên (chúng tôi), pá/pin/piên (chúng ta), eh (bạn), pó (các bạn), gá (anh ấy/chị ấy/nó), prếi (hai người họ), vâi/mâu vâi (họ/các bạn).',
+        '- Cụm danh từ & sở hữu: [Lượng từ: mâu (các), rêm (mỗi), khu (nhóm)] + Danh từ + Định ngữ + dêi (của) + Chủ sở hữu + ki (mà/mệnh đề quan hệ) + kố/mê (này/đó).',
+        '- Danh hóa cốt lõi: tơdroăng (sự việc/chương trình), túa (phương thức/nét đẹp/mô hình), kế (vật thể).',
+        '- Hệ từ & Thì-Thể: cho (là), xê (phủ định/nghi vấn), chiâng (trở thành), ối (ở/còn), hiăng (đã), kô (sẽ), châ (được), vâ (muốn), ôh tá (không), ƀă/bă (và), tung (trong), a (ở).',
         'Quy tắc bắt buộc:',
-        '1. Giữ nguyên tên riêng người, địa danh, số liệu (ví dụ: Phan Điền, Lâm Đồng, Raglai, 290).',
+        '1. Giữ nguyên tên riêng người, địa danh, số liệu (ví dụ: Phan Điền, Lâm Đồng, Raglai, M’Nông, 290).',
         '2. Dựa sát vào bảng đối chiếu từ điển bên dưới nhưng phải tự chọn nghĩa phù hợp ngữ cảnh và loại bỏ các nghĩa vô lý do đồng âm.',
         '3. Sắp xếp lại trật tự câu cho tự nhiên, đúng ngữ pháp ngôn ngữ đích.',
         '4. Chỉ trả về đúng đoạn văn bản đã dịch, KHÔNG thêm giải thích, lời mở đầu, dấu ngoặc kép thừa hay markdown.'
