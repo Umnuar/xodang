@@ -87,34 +87,63 @@ function buildPrompt(text, direction, glossary, draft) {
     return { systemPrompt, userPrompt: userParts.join('\n\n') };
 }
 
-async function callGemini(prompt, env) {
+async function callGemini(prompt, env, diagnostics) {
     const apiKey = (env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) return null;
-    const model = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
-            generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 600
-            }
-        })
-    });
-    if (!res.ok) {
-        return { errorStatus: res.status };
+    if (!apiKey) {
+        diagnostics.push('gemini:no_key');
+        return null;
     }
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
-    return text ? { text, provider: `gemini:${model}` } : null;
+    const candidates = Array.from(
+        new Set(
+            [
+                (env.GEMINI_MODEL || '').trim(),
+                'gemini-2.5-flash',
+                'gemini-2.5-flash-lite',
+                'gemini-2.0-flash',
+                'gemini-2.0-flash-lite'
+            ].filter(Boolean)
+        )
+    );
+    let lastErrStatus = 503;
+    for (const model of candidates) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
+                contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
+                generationConfig: {
+                    temperature: 0.2,
+                    maxOutputTokens: 600
+                }
+            })
+        });
+        if (!res.ok) {
+            lastErrStatus = res.status;
+            const errBody = await res.text().catch(() => '');
+            diagnostics.push(`gemini:${model}:${res.status}:${errBody.slice(0, 120)}`);
+            if (res.status === 401 || res.status === 403) {
+                break;
+            }
+            continue;
+        }
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+        if (text) {
+            return { text, provider: `gemini:${model}` };
+        }
+        diagnostics.push(`gemini:${model}:empty`);
+    }
+    return { errorStatus: lastErrStatus };
 }
 
-async function callGroq(prompt, env) {
+async function callGroq(prompt, env, diagnostics) {
     const apiKey = (env.GROQ_API_KEY || '').trim();
-    if (!apiKey) return null;
+    if (!apiKey) {
+        diagnostics.push('groq:no_key');
+        return null;
+    }
     const model = (env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim();
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
@@ -133,6 +162,8 @@ async function callGroq(prompt, env) {
         })
     });
     if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        diagnostics.push(`groq:${model}:${res.status}:${errBody.slice(0, 120)}`);
         return { errorStatus: res.status };
     }
     const data = await res.json();
@@ -140,19 +171,48 @@ async function callGroq(prompt, env) {
     return text ? { text, provider: `groq:${model}` } : null;
 }
 
-async function callCloudflareAi(prompt, env) {
-    if (!env.AI || typeof env.AI.run !== 'function') return null;
-    const model = (env.CF_AI_MODEL || '@cf/meta/llama-3.1-8b-instruct').trim();
-    const out = await env.AI.run(model, {
-        messages: [
-            { role: 'system', content: prompt.systemPrompt },
-            { role: 'user', content: prompt.userPrompt }
-        ],
-        max_tokens: 600,
-        temperature: 0.2
-    });
-    const text = (out?.response || '').trim();
-    return text ? { text, provider: `cloudflare:${model}` } : null;
+async function callCloudflareAi(prompt, env, diagnostics) {
+    if (!env.AI || typeof env.AI.run !== 'function') {
+        diagnostics.push('cf_ai:no_binding');
+        return null;
+    }
+    const candidates = Array.from(
+        new Set(
+            [
+                (env.CF_AI_MODEL || '').trim(),
+                '@cf/meta/llama-3.1-8b-instruct-fast',
+                '@cf/meta/llama-3.1-8b-instruct',
+                '@cf/meta/llama-3-8b-instruct'
+            ].filter(Boolean)
+        )
+    );
+    for (const model of candidates) {
+        try {
+            const out = await env.AI.run(model, {
+                messages: [
+                    { role: 'system', content: prompt.systemPrompt },
+                    { role: 'user', content: prompt.userPrompt }
+                ],
+                max_tokens: 600,
+                temperature: 0.2
+            });
+            const rawText =
+                typeof out?.response === 'string'
+                    ? out.response
+                    : typeof out?.choices?.[0]?.message?.content === 'string'
+                      ? out.choices[0].message.content
+                      : '';
+            const text = rawText.trim();
+            if (text) {
+                return { text, provider: `cloudflare:${model}` };
+            }
+            diagnostics.push(`cf_ai:${model}:empty`);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            diagnostics.push(`cf_ai:${model}:err:${msg.slice(0, 120)}`);
+        }
+    }
+    return null;
 }
 
 export default {
@@ -196,11 +256,12 @@ export default {
 
         const prompt = buildPrompt(text, direction, glossary, draft);
         const providers = [callGemini, callGroq, callCloudflareAi];
+        const diagnostics = [];
         let lastStatus = 503;
 
         for (const fn of providers) {
             try {
-                const result = await fn(prompt, env);
+                const result = await fn(prompt, env, diagnostics);
                 if (result?.text) {
                     return Response.json(
                         {
@@ -213,8 +274,8 @@ export default {
                 if (result?.errorStatus) {
                     lastStatus = result.errorStatus;
                 }
-            } catch {
-                // Fall through to next provider
+            } catch (err) {
+                diagnostics.push(`throw:${err instanceof Error ? err.message.slice(0, 100) : 'unknown'}`);
             }
         }
 

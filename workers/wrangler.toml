@@ -8,5 +8,5 @@ binding = "AI"
 [vars]
 GEMINI_MODEL = "gemini-2.5-flash"
 GROQ_MODEL = "llama-3.3-70b-versatile"
-CF_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+CF_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 # ALLOWED_ORIGINS = "https://umnuar.github.io,http://localhost:3000"
