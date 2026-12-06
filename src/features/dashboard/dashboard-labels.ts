@@ -80,18 +80,6 @@ export const SOURCE_CODE_LABELS: Record<string, string> = {
     SENTENCE_INDUCTION: 'Suy từ câu song ngữ'
 };
 
-export const VOV_CATEGORY_LABELS: Record<string, string> = {
-    'iva-suc-khoe': 'Ivá — Sức khỏe',
-    'thon-pole-neo-nong-thon-moi': 'Thôn pơlê nếo — Nông thôn mới',
-    'pei-chiak-nha-nong': 'Pêi chiâk — Nhà nông',
-    'mohno-tua-lem-tro-van-hoa': 'Mơhno túa lĕm tro — Văn hóa',
-    'troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song': 'Troăng mơ’no — Chính sách & Cuộc sống',
-    'todroang-neo-ai-pole-pola-thoi-su-xa-hoi': 'Tơdroăng nếo — Thời sự xã hội',
-    'pro-poro-san-khau-truyen-thanh': 'Pro pơro — Sân khấu truyền thanh',
-    'cheh-xo-ing-pole-pola-van-nghe-dan-gian': 'Chêh xô ing — Văn nghệ dân gian',
-    'topui-ing-rojiu-phat-thanh': 'Tơpui ing rơjiu — Phát thanh'
-};
-
 export const ENTRY_KIND_LABELS: Record<string, string> = {
     word: 'Từ đơn',
     phrase: 'Cụm từ',
@@ -121,16 +109,6 @@ export const DASHBOARD_NAV_ITEMS: Array<{
     { id: 'content', label: 'Quiz & Trò chơi', icon: 'sliders' }
 ];
 
-export function formatFriendlySheet(sheetKey: string): string {
-    if (SHEET_LABELS[sheetKey]) return SHEET_LABELS[sheetKey];
-    return /^[A-Z0-9_]+$/i.test(sheetKey) ? 'Dữ liệu hệ thống' : sheetKey;
-}
-
-export function formatFriendlyField(fieldKey: string): string {
-    if (FIELD_LABELS[fieldKey]) return FIELD_LABELS[fieldKey];
-    return /^[A-Z0-9_]+$/i.test(fieldKey) ? 'Trường nội dung' : fieldKey;
-}
-
 export function formatFriendlySource(code: string): string {
     if (SOURCE_CODE_LABELS[code]) return SOURCE_CODE_LABELS[code];
     return /^[A-Z0-9_]+$/.test(code) ? 'Nguồn dữ liệu khác' : code;
@@ -142,10 +120,6 @@ export function formatFriendlyFlag(flag: string): string {
 
 export function formatFriendlyStatus(status: string): string {
     return TUDIEN_STATUS_LABELS[status] || 'Chờ kiểm duyệt';
-}
-
-export function formatFriendlyVovCat(slug: string): string {
-    return VOV_CATEGORY_LABELS[slug] || 'Chuyên mục báo VOV4';
 }
 
 export function formatFriendlyEntryKind(kind: string | undefined): string {

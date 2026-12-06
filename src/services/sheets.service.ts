@@ -7,6 +7,7 @@ import { classifyEntryKind, normalizeUnicodeNFC, type DictionaryEntry } from './
 import {
     fetchSupabaseChatFaqs,
     fetchSupabaseDictionaryEntries,
+    fetchSupabaseDictionarySignature,
     fetchSupabaseQuizItems,
     isSupabaseConfigured,
     type SupabaseDictionaryRow
@@ -502,7 +503,8 @@ export function mergeSupabaseDictionaryRows(
 }
 
 function triggerBackgroundSupabaseRefresh(
-    knownStaticBase?: DictionaryEntry[]
+    knownStaticBase?: DictionaryEntry[],
+    storedSignature?: string
 ): Promise<boolean> {
     if (!isSupabaseConfigured()) {
         return Promise.resolve(false);
@@ -518,6 +520,14 @@ function triggerBackgroundSupabaseRefresh(
     let syncPromise: Promise<boolean> | null = null;
     syncPromise = (async (): Promise<boolean> => {
         try {
+            const remoteSignature = await fetchSupabaseDictionarySignature();
+            if (generation !== cacheGeneration) {
+                return false;
+            }
+            if (storedSignature && remoteSignature && remoteSignature === storedSignature) {
+                return false;
+            }
+
             const sbRows = await fetchSupabaseDictionaryEntries();
             if (generation !== cacheGeneration || !Array.isArray(sbRows) || sbRows.length === 0) {
                 return false;
@@ -544,7 +554,7 @@ function triggerBackgroundSupabaseRefresh(
 
             dictionaryMemoryCache = merged;
             hasCloudOverlayInMemory = true;
-            await writeStoredCloudDictionary(merged);
+            await writeStoredCloudDictionary(merged, remoteSignature ?? undefined);
             if (generation !== cacheGeneration) {
                 return false;
             }
@@ -585,7 +595,7 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
             if (generation === cacheGeneration) {
                 dictionaryMemoryCache = storedCloud.entries;
                 hasCloudOverlayInMemory = true;
-                void triggerBackgroundSupabaseRefresh().catch(() => {});
+                void triggerBackgroundSupabaseRefresh(undefined, storedCloud.signature).catch(() => {});
                 if (!hasTriggeredBackgroundSync) {
                     hasTriggeredBackgroundSync = true;
                     void syncStaticCorpusDelta().catch(() => {});

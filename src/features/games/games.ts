@@ -816,10 +816,6 @@ export function getActiveGame(): DestroyableGame | null {
     return activeGame;
 }
 
-export function checkGameAvailable(): boolean {
-    return true;
-}
-
 export function getCurrentScore(): number {
     return currentScore;
 }

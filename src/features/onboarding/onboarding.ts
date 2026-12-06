@@ -210,7 +210,3 @@ export function initOnboarding(): void {
 export function openOnboarding(): void {
     onboardingController.open();
 }
-
-export function closeOnboarding(): void {
-    onboardingController.close();
-}

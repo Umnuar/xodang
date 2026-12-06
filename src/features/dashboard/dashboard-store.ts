@@ -310,11 +310,12 @@ export function isDashboardEditingAllowed(): boolean {
 }
 
 function escapeCsvCell(value: string): string {
-    const text = (value ?? '').normalize('NFC');
-    if (/[",\n\r]/.test(text)) {
-        return `"${text.replace(/"/g, '""')}"`;
+    const raw = (value ?? '').normalize('NFC');
+    const safe = /^(?:[ ]*[\t\r]|\s*[=+\-@])/.test(raw) ? `'${raw}` : raw;
+    if (/[",\n\r\t]/.test(safe)) {
+        return `"${safe.replace(/"/g, '""')}"`;
     }
-    return text;
+    return safe;
 }
 
 export function exportQueueAsCsv(

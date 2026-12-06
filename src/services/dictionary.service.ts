@@ -68,13 +68,15 @@ export function stripDiacritics(str: string): string {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D');
+        .replace(/Đ/g, 'D')
+        .replace(/ƀ/g, 'b')
+        .replace(/Ƀ/g, 'B');
 }
 
 export function classifyEntryKind(viet: string, ethnic: string): EntryKind {
     const cleanViet = normalizeUnicodeNFC(viet).replace(/\([^)]*\)/g, ' ').trim();
     const cleanEthnic = normalizeUnicodeNFC(ethnic).replace(/\([^)]*\)/g, ' ').trim();
-    if (/[,;?!]/.test(cleanViet)) {
+    if (/[.,;?!]/.test(cleanViet) || /[.?!]/.test(cleanEthnic)) {
         return 'phrase';
     }
     const vietTokens = cleanViet ? cleanViet.split(/\s+/).filter(Boolean).length : 0;
@@ -88,10 +90,6 @@ export function classifyEntryKind(viet: string, ethnic: string): EntryKind {
 function extractTokens(text: string): string[] {
     const matches = text.match(TOKEN_EXTRACT_REGEX);
     return matches ? matches : [];
-}
-
-export function extractFoldedTokens(str: string): string[] {
-    return extractTokens(stripDiacritics(str).toLowerCase());
 }
 
 function addPosting(map: Map<string, number[]>, key: string, rank: number): void {

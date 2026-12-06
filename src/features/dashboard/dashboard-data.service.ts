@@ -74,7 +74,10 @@ export function normalizeOrthography(text: string): string {
     if (!text) {
         return '';
     }
-    return text.normalize('NFC').replace(CARON_CHAR_PATTERN, (char) => CARON_TO_BREVE_MAP[char] ?? char);
+    return text
+        .normalize('NFC')
+        .replace(CARON_CHAR_PATTERN, (char) => CARON_TO_BREVE_MAP[char] ?? char)
+        .normalize('NFC');
 }
 
 export function inspectOrthography(text: string): {

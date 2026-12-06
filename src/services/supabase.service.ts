@@ -736,28 +736,118 @@ export async function submitSupabaseContribution(data: {
     };
 }
 
+const DICTIONARY_PUBLIC_COLUMNS = 'id,source_index,viet,ethnic,entry_kind,pronunciation,audio_url,example_viet,example_ethnic,is_hidden';
+
+export async function fetchSupabaseDictionarySignature(): Promise<string | null> {
+    if (!isSupabaseConfigured()) return null;
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) return null;
+
+    try {
+        const res = await fetchWithTimeout(
+            `${url}/rest/v1/dictionary_entries?select=id,updated_at&order=updated_at.desc,id.desc&limit=1`,
+            {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${anonKey}`,
+                    Range: '0-0',
+                    Prefer: 'count=exact'
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+        if (!res.ok) return null;
+        const total = parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
+        const text = await res.text();
+        const rows = text ? (JSON.parse(text) as Array<{ id?: number; updated_at?: string }>) : [];
+        const top = Array.isArray(rows) ? rows[0] : null;
+        if (total === null && !top) return null;
+        return `${total ?? ''}:${top?.id ?? ''}:${top?.updated_at ?? ''}`;
+    } catch {
+        return null;
+    }
+}
+
 export async function fetchSupabaseDictionaryEntries(): Promise<SupabaseDictionaryRow[]> {
-    const all: SupabaseDictionaryRow[] = [];
     const pageSize = 1000;
     const maxPages = 25;
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) {
+        throw new Error('Chưa cấu hình kết nối máy chủ trực tuyến.');
+    }
 
-    for (let page = 0; page < maxPages; page++) {
+    const fetchPage = async (page: number, withCount: boolean): Promise<{ rows: SupabaseDictionaryRow[]; total: number | null }> => {
         const start = page * pageSize;
         const end = start + pageSize - 1;
-        const chunk = await restRequest<SupabaseDictionaryRow[]>(
-            'dictionary_entries?select=*&order=id.asc',
-            {
-                headers: {
-                    Range: `${start}-${end}`
-                },
-                timeoutMs: 20000
-            }
+        const headers: Record<string, string> = {
+            apikey: anonKey,
+            Authorization: `Bearer ${anonKey}`,
+            Range: `${start}-${end}`
+        };
+        if (withCount) {
+            headers.Prefer = 'count=exact';
+        }
+        const res = await fetchWithTimeout(
+            `${url}/rest/v1/dictionary_entries?select=${DICTIONARY_PUBLIC_COLUMNS}&order=id.asc`,
+            { method: 'GET', headers },
+            20000
         );
-        if (!Array.isArray(chunk) || chunk.length === 0) {
+        if (!res.ok) {
+            const msg = await parseErrorMessage(res, `Lỗi kết nối cơ sở dữ liệu (${res.status})`);
+            throw new Error(msg);
+        }
+        const total = withCount ? parseContentRangeTotal(res.headers?.get?.('content-range') ?? null) : null;
+        const text = await res.text();
+        const parsed = text ? (JSON.parse(text) as SupabaseDictionaryRow[]) : [];
+        return { rows: Array.isArray(parsed) ? parsed : [], total };
+    };
+
+    const first = await fetchPage(0, true);
+    if (first.rows.length === 0 || first.rows.length < pageSize) {
+        return first.rows;
+    }
+
+    if (first.total !== null && first.total > pageSize) {
+        const totalPages = Math.min(maxPages, Math.ceil(first.total / pageSize));
+        const pagesToFetch: number[] = [];
+        for (let p = 1; p < totalPages; p++) {
+            pagesToFetch.push(p);
+        }
+        const results = new Array<SupabaseDictionaryRow[]>(totalPages);
+        results[0] = first.rows;
+        const concurrency = 4;
+        let cursor = 0;
+
+        const worker = async (): Promise<void> => {
+            while (cursor < pagesToFetch.length) {
+                const page = pagesToFetch[cursor++];
+                const chunk = await fetchPage(page, false);
+                results[page] = chunk.rows;
+            }
+        };
+
+        await Promise.all(
+            Array.from({ length: Math.min(concurrency, pagesToFetch.length) }, () => worker())
+        );
+
+        const all: SupabaseDictionaryRow[] = [];
+        for (const chunk of results) {
+            if (chunk && chunk.length > 0) {
+                all.push(...chunk);
+            }
+        }
+        return all;
+    }
+
+    const all: SupabaseDictionaryRow[] = [...first.rows];
+    for (let page = 1; page < maxPages; page++) {
+        const chunk = await fetchPage(page, false);
+        if (chunk.rows.length === 0) {
             break;
         }
-        all.push(...chunk);
-        if (chunk.length < pageSize) {
+        all.push(...chunk.rows);
+        if (chunk.rows.length < pageSize) {
             break;
         }
     }
@@ -1146,22 +1236,6 @@ export async function updateSupabaseQuizItem(
     return rows[0];
 }
 
-export async function upsertSupabaseQuizItem(item: SupabaseQuizRow): Promise<SupabaseQuizRow> {
-    const rows = await restRequest<SupabaseQuizRow[]>(
-        'quiz_items?on_conflict=id&select=*',
-        {
-            method: 'POST',
-            requireAdmin: true,
-            headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-            body: {
-                ...item,
-                updated_at: new Date().toISOString()
-            }
-        }
-    );
-    return rows[0];
-}
-
 export async function deleteSupabaseQuizItem(id: string): Promise<void> {
     await restRequest<unknown>(
         `quiz_items?id=eq.${encodeURIComponent(id)}`,
@@ -1200,22 +1274,6 @@ export async function updateSupabaseGameItem(
             headers: { Prefer: 'return=representation' },
             body: {
                 ...patch,
-                updated_at: new Date().toISOString()
-            }
-        }
-    );
-    return rows[0];
-}
-
-export async function upsertSupabaseGameItem(item: SupabaseGameRow): Promise<SupabaseGameRow> {
-    const rows = await restRequest<SupabaseGameRow[]>(
-        'game_items?on_conflict=id&select=*',
-        {
-            method: 'POST',
-            requireAdmin: true,
-            headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-            body: {
-                ...item,
                 updated_at: new Date().toISOString()
             }
         }

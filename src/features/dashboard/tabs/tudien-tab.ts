@@ -49,6 +49,7 @@ import { renderP0Section } from './p0-section';
 import { renderKwicSection } from './kwic-tab';
 
 const PAGE_SIZE = 40;
+const BASE_SEARCH_BLOB_CACHE = new WeakMap<TuDienRow[], Map<number, string>>();
 
 function createErrorPanel(message: string, onRetry: () => void): HTMLElement {
     const retryBtn = el('button', { className: 'dash-btn dash-btn-primary', type: 'button' }, [
@@ -219,24 +220,44 @@ async function renderDictionaryCrudPane(
 
     host.replaceChildren(fallbackBannerHost, filterBar, tableHost);
 
+    let baseRowsRef: TuDienRow[] | null = null;
     let localRows: TuDienRow[] = [];
-    let localSearchIndex = new Map<number, string>();
+    let localSearchIndex: Map<number, string> | null = null;
     let localLoaded = false;
     let usingFallback = false;
     let pageRequestSeq = 0;
 
-    const rebuildLocalSearchIndex = (): void => {
-        localSearchIndex = new Map<number, string>();
-        for (const row of localRows) {
-            localSearchIndex.set(row.i, buildSearchBlob(row));
+    const getLocalSearchIndex = (): Map<number, string> => {
+        if (localSearchIndex) {
+            return localSearchIndex;
         }
+        let baseCache = baseRowsRef ? BASE_SEARCH_BLOB_CACHE.get(baseRowsRef) : undefined;
+        if (!baseCache && baseRowsRef) {
+            baseCache = new Map<number, string>();
+            for (const row of baseRowsRef) {
+                baseCache.set(row.i, buildSearchBlob(row));
+            }
+            BASE_SEARCH_BLOB_CACHE.set(baseRowsRef, baseCache);
+        }
+        const index = new Map<number, string>(baseCache);
+        for (const row of ctx.persisted.addedEntries) {
+            index.set(row.i, buildSearchBlob(row));
+        }
+        for (const row of localRows) {
+            if (ctx.persisted.tuDienEdits[row.i]) {
+                index.set(row.i, buildSearchBlob(row));
+            }
+        }
+        localSearchIndex = index;
+        return index;
     };
 
     const ensureLocalLoaded = async (): Promise<void> => {
         if (localLoaded) return;
         const baseRows = await loadTuDienData();
+        baseRowsRef = baseRows;
         localRows = applyLocalEditsToRows(baseRows, ctx);
-        rebuildLocalSearchIndex();
+        localSearchIndex = null;
         localLoaded = true;
     };
 
@@ -458,7 +479,7 @@ async function renderDictionaryCrudPane(
                             row.b = values.vov4;
                             row.st = values.status;
                             row.hidden = values.hidden;
-                            if (localLoaded) {
+                            if (localLoaded && localSearchIndex) {
                                 localSearchIndex.set(row.i, buildSearchBlob(row));
                             }
                             void loadAndRenderPage(false);
@@ -580,7 +601,7 @@ async function renderDictionaryCrudPane(
                                 ctx.stageEdit('Tu_Dien', row.v, 'Xoa_Muc', `${row.v} — ${row.x}`, '(đã xóa)', row.t);
                                 await ctx.savePersisted();
                                 localRows = localRows.filter((r) => r.i !== row.i);
-                                localSearchIndex.delete(row.i);
+                                localSearchIndex?.delete(row.i);
                             }
                             ctx.notify(`Đã xóa "${row.v}".`, 'info');
                             void loadAndRenderPage(false);
@@ -659,7 +680,7 @@ async function renderDictionaryCrudPane(
             if (kindFilter !== 'ALL' && (row.kind || 'word') !== kindFilter) return false;
             if (statusFilter !== 'ALL' && row.st !== statusFilter) return false;
             if (!query) return true;
-            const blob = localSearchIndex.get(row.i) ?? buildSearchBlob(row);
+            const blob = getLocalSearchIndex().get(row.i) ?? buildSearchBlob(row);
             return blob.includes(query);
         });
 
@@ -810,7 +831,7 @@ async function renderDictionaryCrudPane(
                     ctx.stageEdit('Tu_Dien', values.viet, 'Them_Muc_Moi', '(mới)', `${values.viet} — ${values.ethnic}`, values.topic);
                     await ctx.savePersisted();
                     localRows = [addedRow, ...localRows];
-                    localSearchIndex.set(addedRow.i, buildSearchBlob(addedRow));
+                    localSearchIndex?.set(addedRow.i, buildSearchBlob(addedRow));
                 }
                 ctx.state.tuDienPage = 1;
                 void loadAndRenderPage(true);
