@@ -89,4 +89,15 @@ describe('Bidirectional Offline Translation Engine', () => {
         expect(res.translatedText).not.toContain('Bí đao');
         expect(res.translatedText).not.toContain('Lớp học');
     });
+
+    it('bridges VOV4 (Tu Mơ Rông) and Đăk Tô (2008) dialect orthography without false positives', () => {
+        const corpus: DictionaryEntry[] = [
+            { viet: 'chuyện', ethnic: 'tơdróang' },
+            { viet: 'trở thành', ethnic: 'chíêng' },
+            { viet: 'đã', ethnic: 'hiáng' }
+        ];
+        const res = translateText('tơdroăng hiăng chiâng', 'ethnic_to_viet', corpus);
+        expect(res.mode).toBe('phrase');
+        expect(res.translatedText).toBe('chuyện đã trở thành');
+    });
 });

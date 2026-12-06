@@ -43,6 +43,7 @@ interface PhraseIndex {
     vietExact: Map<string, DictionaryEntry>;
     vietFolded: Map<string, DictionaryEntry>;
     ethnicExact: Map<string, DictionaryEntry>;
+    ethnicDialect: Map<string, DictionaryEntry>;
     ethnicFolded: Map<string, DictionaryEntry>;
     maxVietWords: number;
     maxEthnicWords: number;
@@ -114,6 +115,29 @@ function cleanFoldedKey(raw: string): string {
     return stripDiacritics(cleanPhraseKey(raw)).toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+const XODANG_DIALECT_MARKER_REGEX = /^(?:tơ|pơ|kơ|mơ|rơ|hơ)|[ƀăĕĭŏŭ]|(?:oăng|óang|eăng|éang|iâng|íêng|iăng|íang|uăn|úan)/iu;
+
+function normalizeXodangDialectKey(raw: string): string {
+    return cleanPhraseKey(raw)
+        .replace(/ƀ/g, 'b')
+        .replace(/'b/g, 'b')
+        .replace(/oăng|óang|oáng|òang|õang/g, 'oang')
+        .replace(/eăng|éang|eáng|èang|ẽang/g, 'eang')
+        .replace(/iâng|íêng|iếng|ìêng|ĩêng/g, 'ieng')
+        .replace(/iăng|íang|iáng|ìang|ĩang/g, 'iang')
+        .replace(/uăn|úan|uán|ùan|ũan/g, 'uan')
+        .replace(/ă/g, 'a')
+        .replace(/ĕ/g, 'e')
+        .replace(/ĭ/g, 'i')
+        .replace(/ŏ/g, 'o')
+        .replace(/ŭ/g, 'u')
+        .replace(/[áàảãạ]/g, 'a')
+        .replace(/[éèẻẽẹ]/g, 'e')
+        .replace(/[íìỉĩị]/g, 'i')
+        .replace(/[óòỏõọ]/g, 'o')
+        .replace(/[úùủũụ]/g, 'u');
+}
+
 function extractPrimaryGloss(raw: string): string {
     const clean = normalizeUnicodeNFC(raw)
         .replace(/\([^)]*\)/g, ' ')
@@ -152,7 +176,8 @@ function registerTermVariants(
     entry: DictionaryEntry,
     exactMap: Map<string, DictionaryEntry>,
     foldedMap: Map<string, DictionaryEntry>,
-    direction: SearchDirection
+    direction: SearchDirection,
+    dialectMap?: Map<string, DictionaryEntry>
 ): number {
     let maxWords = 1;
     const normalized = normalizeUnicodeNFC(rawText).trim();
@@ -175,6 +200,13 @@ function registerTermVariants(
             exactMap.set(key, entry);
         }
 
+        if (dialectMap) {
+            const dialectKey = normalizeXodangDialectKey(key);
+            if (dialectKey && dialectKey !== key && shouldPreferCandidate(entry, dialectMap.get(dialectKey), direction)) {
+                dialectMap.set(dialectKey, entry);
+            }
+        }
+
         const folded = cleanFoldedKey(key);
         if (folded && shouldPreferCandidate(entry, foldedMap.get(folded), direction)) {
             foldedMap.set(folded, entry);
@@ -193,6 +225,7 @@ function getPhraseIndex(corpus: DictionaryEntry[]): PhraseIndex {
     const vietExact = new Map<string, DictionaryEntry>();
     const vietFolded = new Map<string, DictionaryEntry>();
     const ethnicExact = new Map<string, DictionaryEntry>();
+    const ethnicDialect = new Map<string, DictionaryEntry>();
     const ethnicFolded = new Map<string, DictionaryEntry>();
     let maxVietWords = 1;
     let maxEthnicWords = 1;
@@ -200,11 +233,11 @@ function getPhraseIndex(corpus: DictionaryEntry[]): PhraseIndex {
     for (const entry of corpus) {
         if (!entry || !entry.viet || !entry.ethnic) continue;
         const vw = registerTermVariants(entry.viet, entry, vietExact, vietFolded, 'viet_to_ethnic');
-        const ew = registerTermVariants(entry.ethnic, entry, ethnicExact, ethnicFolded, 'ethnic_to_viet');
+        const ew = registerTermVariants(entry.ethnic, entry, ethnicExact, ethnicFolded, 'ethnic_to_viet', ethnicDialect);
         if (vw > maxVietWords) maxVietWords = vw;
         if (ew > maxEthnicWords) maxEthnicWords = ew;
         if (entry.vov4Variant) {
-            const vovW = registerTermVariants(entry.vov4Variant, entry, ethnicExact, ethnicFolded, 'ethnic_to_viet');
+            const vovW = registerTermVariants(entry.vov4Variant, entry, ethnicExact, ethnicFolded, 'ethnic_to_viet', ethnicDialect);
             if (vovW > maxEthnicWords) maxEthnicWords = vovW;
         }
     }
@@ -214,6 +247,7 @@ function getPhraseIndex(corpus: DictionaryEntry[]): PhraseIndex {
         vietExact,
         vietFolded,
         ethnicExact,
+        ethnicDialect,
         ethnicFolded,
         maxVietWords,
         maxEthnicWords
@@ -234,12 +268,22 @@ function preserveInitialCase(source: string, target: string): string {
 function lookupPhrase(
     phrase: string,
     exactMap: Map<string, DictionaryEntry>,
-    foldedMap: Map<string, DictionaryEntry>
+    foldedMap: Map<string, DictionaryEntry>,
+    dialectMap?: Map<string, DictionaryEntry>
 ): DictionaryEntry | undefined {
     const exactKey = cleanPhraseKey(phrase);
     if (!exactKey) return undefined;
     const direct = exactMap.get(exactKey);
     if (direct) return direct;
+    // Bridge VOV4 (Tu Mơ Rông) <-> Đăk Tô (2008) orthography only when the phrase carries
+    // Xơ Đăng morphological/dialect markers, preventing false matches on Vietnamese proper nouns.
+    if (dialectMap && XODANG_DIALECT_MARKER_REGEX.test(exactKey)) {
+        const dialectKey = normalizeXodangDialectKey(exactKey);
+        if (dialectKey) {
+            const dialectHit = dialectMap.get(dialectKey) || exactMap.get(dialectKey);
+            if (dialectHit) return dialectHit;
+        }
+    }
     // Only use accent-insensitive fallback when the user typed ASCII without diacritics
     // so accented words like "Thị", "Lâm", "tũ" never falsely match unrelated words ("thi", "lam", "tu").
     if (hasDiacritics(exactKey)) {
@@ -317,6 +361,7 @@ export function translateText(
     const index = getPhraseIndex(corpus);
     const exactMap = direction === 'viet_to_ethnic' ? index.vietExact : index.ethnicExact;
     const foldedMap = direction === 'viet_to_ethnic' ? index.vietFolded : index.ethnicFolded;
+    const dialectMap = direction === 'ethnic_to_viet' ? index.ethnicDialect : undefined;
     const maxN = Math.max(
         direction === 'viet_to_ethnic' ? index.maxVietWords : index.maxEthnicWords,
         direction === 'ethnic_to_viet' ? 5 : 1
@@ -331,7 +376,7 @@ export function translateText(
 
     // 1. Exact full-text match
     const directCore = lookupVov4Core(sourceText);
-    const directHit = lookupPhrase(sourceText, exactMap, foldedMap);
+    const directHit = lookupPhrase(sourceText, exactMap, foldedMap, dialectMap);
     if (directCore) {
         return {
             sourceText,
@@ -435,7 +480,7 @@ export function translateText(
             }
             if (titleRunIndices.length >= 2) {
                 const properPhrase = titleRunIndices.map((idx) => tokens[idx].text).join(' ');
-                if (!lookupVov4Core(properPhrase) && !lookupPhrase(properPhrase, exactMap, foldedMap)) {
+                if (!lookupVov4Core(properPhrase) && !lookupPhrase(properPhrase, exactMap, foldedMap, dialectMap)) {
                     outputParts.push(properPhrase);
                     segments.push({
                         source: properPhrase,
@@ -460,7 +505,7 @@ export function translateText(
                 .map((idx) => tokens[idx].text)
                 .join(' ');
             const coreGloss = lookupVov4Core(candidatePhrase);
-            const hit = lookupPhrase(candidatePhrase, exactMap, foldedMap);
+            const hit = lookupPhrase(candidatePhrase, exactMap, foldedMap, dialectMap);
             if (coreGloss) {
                 matchedEntry = hit;
                 matchedResolvedGloss = coreGloss;
