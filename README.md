@@ -1,17 +1,18 @@
 <div align="center">
 
 # Từ Điển Xơ Đăng – Tiếng Việt
-### *Hệ Thống Tra Cứu Song Ngữ & Nền Tảng Học Ngôn Ngữ Bản Địa Tây Nguyên (Web PWA)*
+
+### *Nền Tảng Tra Cứu Song Ngữ, Học Tập Ngoại Tuyến & Quản Trị Ngữ Liệu Xơ Đăng (Web PWA + Supabase + Rust)*
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7.3-3178c6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/vitest-120%20passed-22c55e?style=flat-square&logo=vitest)](tests/)
-[![Rust Tooling](https://img.shields.io/badge/rust%20tests-15%20passed-f97316?style=flat-square&logo=rust)](tools/audio-optimizer/)
+[![Vitest](https://img.shields.io/badge/vitest-252%20passed-22c55e?style=flat-square&logo=vitest)](tests/)
+[![Rust Tests](https://img.shields.io/badge/rust%20tests-31%20passed-f97316?style=flat-square&logo=rust)](services/contribute-api/)
 [![PWA Offline-First](https://img.shields.io/badge/PWA-Offline--First-f59e0b?style=flat-square&logo=pwa)](src/service-worker.ts)
-[![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-1e7e48?style=flat-square)](package.json)
+[![Zero Runtime Deps](https://img.shields.io/badge/frontend%20runtime%20deps-0-1e7e48?style=flat-square)](package.json)
 [![WCAG 2.2](https://img.shields.io/badge/WCAG%202.2-AA%20%2F%20AAA-4ade80?style=flat-square)](docs/design/dark-mode-tokens.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](LICENSE)
 
-[English](README.en.md) • **Tiếng Việt** • **[Ứng dụng trực tuyến](https://umnuar.github.io/xodang/#home)** • **[Nhật ký thay đổi](CHANGELOG.md)** • **[Design Tokens](docs/design/dark-mode-tokens.md)** • **[Chính sách bảo mật](SECURITY.md)**
+[English](README.en.md) • **Tiếng Việt** • **[Ứng dụng trực tuyến](https://umnuar.github.io/xodang/)** • **[Nhật ký thay đổi](CHANGELOG.md)** • **[Design Tokens](docs/design/dark-mode-tokens.md)** • **[Chính sách bảo mật](SECURITY.md)**
 
 </div>
 
@@ -19,91 +20,95 @@
 
 ## Tổng quan
 
-**Từ Điển Xơ Đăng** (`tudien-xedang`) là nền tảng web **Progressive Web App (PWA)** phục vụ học tập, tra cứu ngữ âm và lưu trữ di sản ngôn ngữ Xơ Đăng (ngữ hệ Môn-Khmer, khu vực Bắc Tây Nguyên). Dự án được thiết kế cho người học tiếng bản địa, nhà nghiên cứu ngôn ngữ học và cộng đồng đóng góp ngữ liệu số.
+**Từ Điển Xơ Đăng** (`tudien-xedang`) là ứng dụng web **Progressive Web App (PWA)** phục vụ tra cứu song ngữ Việt – Xơ Đăng, luyện tập tương tác, thu thập giọng đọc bản địa và quản trị ngữ liệu ngôn ngữ Xơ Đăng (ngữ hệ Môn-Khmer, khu vực Bắc Tây Nguyên).
 
-### Đặc điểm kỹ thuật cốt lõi
-- **Zero Frontend Runtime Dependencies:** 100% TypeScript thuần và Native Web APIs, không phụ thuộc framework runtime bên ngoài (`package.json` chỉ dùng devDependencies để kiểm thử và đóng gói).
-- **Route Code-Splitting:** Trang chủ tải nhẹ (`92.52 kB` JS / `36.51 kB` CSS khởi động); các phân hệ `quiz`, `games`, `contribute`, `chat` và mô-đun AI giọng nói chỉ nạp động khi người dùng truy cập hoặc kích hoạt.
-- **Nhận diện giọng nói tiếng Việt 3 tầng (`On-Device → Keyboard → Lazy WASM`):** Ưu tiên On-Device Web Speech (`0 KB`, `processLocally: true`), fallback sang Web Speech đám mây hoặc hướng dẫn mic bàn phím hệ điều hành (`0 MB`), và chỉ nạp lazy Web Worker chạy **Whisper Tiny (`q8`, WASM)** qua CDN (~`45 MB`, cache `tudien-stt-runtime`) khi người dùng chọn làm phương án dự phòng cuối.
-- **Hybrid Audio Pack & Offline-First:**
-  - `1,261` tệp phát âm bản địa đã được tối ưu bằng **Rust + FFmpeg Opus VoIP 24 kbps** (`40.38 MB` → `8.23 MiB`, TB `6.8 KB`/từ) và đóng gói vào `audio-pack.bin` + `audio-pack.index.json`.
-  - Lần đầu tải **1 HTTP request duy nhất** (`8.23 MiB`) với thanh tiến trình theo byte, lưu vào `CacheStorage` `tudien-audio`. Các lần cập nhật về sau đối chiếu hash FNV-1a để chỉ tải phần chênh lệch (delta) khi thêm hoặc thu âm lại từ vựng.
-  - Tự động đồng bộ nền khi trình duyệt rảnh, tôn trọng trạng thái mạng và chế độ tiết kiệm dữ liệu (`saveData` / `2g`).
-- **Dữ liệu bền vững khi mất mạng:** Đồng bộ từ Google Sheets có dedup request song song, lưu cache cục bộ qua `localStorage` an toàn (chống crash Private Mode) và fallback về snapshot tích hợp sẵn khi build (`snapshot-fallback.ts`).
-- **Chuẩn hóa ngữ âm Xơ Đăng & Tìm kiếm đa tầng:** Chỉ mục `WeakMap` theo Unicode NFC, ranh giới từ Unicode (`\p{L}\p{N}`) bảo toàn các tổ hợp dấu phụ (`ơ̆`, `ŏ`, `ê̆`), kèm tầng tìm kiếm không dấu khi khớp chính xác không ra kết quả.
-- **Rust Tooling mở rộng:** Kèm CLI tối ưu/đóng gói audio không crate ngoài ([tools/audio-optimizer](tools/audio-optimizer/)) và tùy chọn HTTP Gateway Axum ([services/contribute-api](services/contribute-api/)) nhận upload binary `multipart/form-data` an toàn trước khi chuyển tiếp về Google Apps Script.
+### Kiến trúc & Đặc điểm kỹ thuật cốt lõi
+
+- **Zero Frontend Runtime Dependencies:** 100% TypeScript (`strict`) và Native Web APIs; `package.json` chỉ chứa `devDependencies` cho biên dịch và kiểm thử.
+- **Khởi động tức thì & Offline-First 2 lớp (Static Pack + IndexedDB + Supabase Overlay):**
+  - Giao diện Trang chủ hiển thị ngay từ **Static Pack + IndexedDB** (`0 ms` chặn màn hình, đăng ký Service Worker ngay đầu `bootstrap()`).
+  - Đồng bộ nền với **Supabase PostgreSQL** bằng cơ chế **Signature Check** (~80 byte kiểm tra `count + updated_at` mới nhất) — bỏ qua tải lại khi dữ liệu không đổi, và tải song song (`concurrency = 4`, chỉ lấy 10 cột cần thiết) khi có cập nhật.
+- **Tìm kiếm ngữ âm Xơ Đăng trên Web Worker (`< 10 ms` p95 ở 25.000 mục):**
+  - Inverted Index chạy trên `search.worker.ts` với chuẩn hóa Unicode NFC, bảo toàn tổ hợp dấu Xơ Đăng (`ơ̆`, `ŏ`, `ê̆`, `ă`, `ĭ`, `ŭ`), tự động chuyển đổi lỗi caron → breve và hỗ trợ tìm không dấu cả phụ âm đặc thù (`đ/Đ → d/D`, `ƀ/Ƀ → b/B`).
+- **Admin Dashboard 4 tab (`#dashboard` / `#admin`, lazy-loaded):**
+  - Quản lý trực tiếp 8 bảng PostgreSQL trên Supabase (`dictionary_entries`, `contributions`, `quiz_items`, `game_items`, `chat_faqs`, `p0_reviews`, `kwic_decisions`, `admin_users`) kèm duyệt đóng góp nguyên tử (RPC `approve_contribution` / `reject_contribution`), phát audio tại chỗ không mất form, biểu đồ SVG thuần, và bố cục mobile bottom-sheet.
+- **Học tập & Trò chơi độc lập:**
+  - Học Flashcard / Trắc nghiệm (`#quiz`), Chatbot FAQ ngoại tuyến (`#chat`), Đóng góp từ vựng & thu âm hàng loạt có hàng đợi offline (`#contribute`), và Cổng 4 mini-game Canvas độc lập (`games.html`: Lật Thẻ, Mưa Từ Vựng, Bảo Vệ Làng, Nông Trại Số) kèm chứng chỉ Canvas & bảng xếp hạng.
+- **Nhận diện giọng nói tiếng Việt 3 tầng (`On-Device → Keyboard → Lazy Whisper WASM`):**
+  - Ưu tiên Web Speech API cục bộ (`0 KB`), fallback mic bàn phím hệ điều hành (`0 MB`), và chỉ tải lười Whisper Tiny (`q8`, WASM) trong Web Worker khi người dùng chọn.
+- **Hybrid Binary Audio Pack & Rust Tooling:**
+  - `1,261` tệp giọng đọc bản địa được nén Opus VoIP 24 kbps bằng Rust CLI ([tools/audio-optimizer](tools/audio-optimizer/)) từ `40.38 MB` xuống `8.23 MiB` (`-78.64%`), đóng gói thành `audio-pack.bin` + `audio-pack.index.json` (tải 1 HTTP request, đồng bộ delta FNV-1a).
+  - Kèm HTTP Gateway Rust Axum tùy chọn ([services/contribute-api](services/contribute-api/)) có xác thực magic bytes, chống spoofing XFF, bounded rate-limit và disk quota.
 
 ---
 
 ## Kiến trúc hệ thống
 
 ```text
-┌─────────────────────────────────────────────────────────────────────────┐
-│                    Web PWA Client (Vite + Pure TypeScript)              │
-├──────────────────┬────────────────────┬─────────────────┬───────────────┤
-│  Home & Search   │   Study & Quiz     │    Game Hub     │  Contribute   │
-│ (Initial Chunk)  │  (Lazy Imported)   │ (Lazy Imported) │(Lazy Imported)│
-└────────┬─────────┴──────────┬─────────┴────────┬────────┴───────┬───────┘
-         │                    │                  │                │
-         ▼                    ▼                  ▼                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        Domain & Resilience Layer                        │
-├───────────────────┬──────────────────────┬──────────────────────────────┤
-│ DictionaryService │ SheetsService        │ OfflineSyncService           │
-│ WeakMap + NFC     │ Dedupe + LS +        │ audio-pack.bin (1 req) /     │
-│ & Accent Fallback │ Build Snapshot       │ Hash Delta + Idle Auto-Sync  │
-└─────────┬─────────┴──────────┬───────────┴──────────────┬───────────────┘
-          │                    │                          │
-          ▼                    ▼                          ▼
-┌───────────────────┐  ┌───────────────────┐   ┌──────────────────────────┐
-│  Service Worker   │  │ Google Sheets API │   │ Google Apps Script hoặc  │
-│  Cache-First PWA  │  │ (Online Sync)     │   │ Rust Axum Gateway (A2)   │
-└───────────────────┘  └───────────────────┘   └──────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│                   Web PWA Client (Vite 6 + Pure TypeScript)                │
+├──────────────────┬────────────────┬──────────────┬────────────┬────────────┤
+│  Home & Search   │  Study & Quiz  │  Games Portal│ Contribute │  Dashboard │
+│ (Initial Chunk)  │ (Lazy Import)  │ (games.html) │(LazyChunk) │(#dashboard)│
+└────────┬─────────┴────────┬───────┴──────┬───────┴─────┬──────┴─────┬──────┘
+         │                  │              │             │            │
+         ▼                  ▼              ▼             ▼            ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                      Offline-First & Worker Runtime                        │
+├──────────────────────┬──────────────────────────┬──────────────────────────┤
+│ Search Web Worker    │ DictionaryStore (IDB)    │ Service Worker & Audio   │
+│ Inverted Index + NFC │ Static Pack + Cloud Sig  │ Cache-First + Pack Delta │
+└──────────┬───────────┴────────────┬─────────────┴─────────────┬────────────┘
+           │                        │                           │
+           ▼                        ▼                           ▼
+┌──────────────────────┐ ┌────────────────────────┐ ┌────────────────────────┐
+│ Supabase PostgreSQL  │ │ Supabase Storage       │ │ Rust Axum Gateway      │
+│ 8 Tables + RLS + RPC │ │ contributions-audio    │ │ (Optional A2 Forwarder)│
+└──────────────────────┘ └────────────────────────┘ └────────────────────────┘
 ```
 
 ---
 
-## Cấu trúc thư mục công khai
+## Cấu trúc thư mục
 
 ```text
 .
-├── .github/workflows/          # CI/CD kiểm thử & triển khai GitHub Pages
-├── docs/design/                # Đặc tả hệ thống màu & design tokens (WCAG 2.2)
+├── .github/workflows/          # CI (test/build/rust) & Deploy GitHub Pages
+├── docs/
+│   ├── audits/                 # Báo cáo kiểm toán Security, Performance, UI/UX
+│   ├── design/                 # Design tokens Light & Graphite Dark Mode (WCAG 2.2)
+│   └── ...                     # Ngữ pháp tiếng Xơ Đăng, tài liệu kiểm duyệt & kế hoạch
 ├── public/
-│   ├── audio/                  # Kho âm thanh phát âm bản địa (1,261 .webm, 2 .mp3)
-│   ├── fonts/jakarta/          # Font Plus Jakarta Sans nhúng nội bộ
-│   ├── icons/                  # Bộ icon PWA (48x48 đến 512x512)
-│   ├── audio-pack.bin          # Gói nhị phân hợp nhất cho tải offline 1 request
-│   ├── audio-pack.index.json   # Bảng offset/length/hash cho đồng bộ delta
+│   ├── audio/                  # 1,261 tệp giọng đọc bản địa (.webm)
+│   ├── data/                   # Static pack từ điển & shard dữ liệu Dashboard
+│   ├── fonts/be-vietnam-pro/   # Font self-hosted hỗ trợ đầy đủ dấu tiếng Xơ Đăng
+│   ├── audio-pack.bin          # Gói nhị phân âm thanh cho tải offline 1 request
+│   ├── audio-pack.index.json   # Bảng offset/length/FNV-1a hash cho delta sync
 │   ├── manifest.json           # Cấu hình PWA manifest
-│   └── offline.html            # Trang dự phòng khi mất kết nối hoàn toàn
-├── scripts/
-│   └── generate-snapshot.ts    # Script kết xuất Google Sheets thành snapshot build-time
-├── services/contribute-api/    # Tùy chọn Rust Axum API nhận upload binary & forward Sheet
+│   └── offline.html / .js      # Trang dự phòng ngoại tuyến (CSP không inline script)
+├── scripts/                    # Build dashboard data, seed Supabase, snapshot & audit CLI
+├── services/contribute-api/    # Rust Axum Contribute Gateway (Docker + 22 tests)
 ├── src/
-│   ├── components/             # Navbar, install modal, offline-indicator, toast, footer
-│   ├── features/               # home, quiz, games (4 minigame + chứng chỉ), contribute, chat, onboarding
-│   ├── services/               # dictionary, sheets, offline-sync, quiz, faq, speech, storage
-│   ├── shared/                 # Hằng số config, storage keys và snapshot fallback
-│   ├── styles/                 # CSS tokens, base, layout và style tách theo từng route
-│   ├── utils/                  # Event bus & bộ icon Lucide SVG nội tuyến
-│   ├── router.ts               # Hash router điều hướng không tải lại trang
-│   ├── service-worker.ts       # Service Worker quản lý cache & bảo toàn audio offline
-│   └── main.ts                 # Entry point nạp core & lazy-load route
+│   ├── components/             # Navbar, footer, install-modal, offline-indicator, toast
+│   ├── features/               # home, quiz, games, contribute, chat, onboarding, dashboard
+│   ├── services/               # dictionary, search.worker, sheets, supabase, offline-sync, speech, whisper-stt
+│   ├── shared/                 # Config, storage keys, types, snapshot fallback
+│   ├── styles/                 # Tokens (Light/Dark), base, components & feature CSS
+│   ├── utils/                  # Event bus, Lucide inline SVG icons
+│   ├── main.ts / games-app.ts  # Entry points (PWA chính & cổng Games độc lập)
+│   ├── router.ts               # Allowlist HashRouter (#home, #quiz, #contribute, #dashboard/#admin)
+│   └── service-worker.ts       # Service Worker quản lý cache & bảo toàn audio/STT
+├── supabase/
+│   └── schema.sql              # Schema 8 bảng PostgreSQL, RLS is_admin(), RPC & Storage policies
 ├── tests/
-│   ├── unit/                   # Kiểm thử đơn vị: audio, faq, tìm kiếm NFC, router, storage
-│   ├── features/               # Kiểm thử tính năng: contribute, games, quiz, onboarding
-│   ├── integration/            # Kiểm thử tích hợp: Service Worker, memory leak, design system
-│   ├── security/               # Kiểm thử bảo mật: XSS & smoke guards (allowlist, secret, referrer)
-│   └── fixtures/               # Dữ liệu & hàm đối chiếu chuẩn (legacy-search.ts)
-├── tools/audio-optimizer/      # Rust CLI tối ưu FFmpeg Opus & đóng gói audio-pack
-├── CHANGELOG.md                # Nhật ký thay đổi theo chuẩn Keep a Changelog
-├── index.html                  # HTML entry với SEO metadata & Schema.org
-├── package.json                # Cấu hình scripts & devDependencies
-├── tsconfig.json               # Cấu hình TypeScript chính (strict)
-├── tsconfig.node.json          # Kiểm tra kiểu cho cấu hình Vite/Vitest
-├── vite.config.ts              # Build Vite + chèn CSP meta tag + snapshot resolver
-└── vitest.config.ts            # Môi trường kiểm thử happy-dom
+│   ├── unit/                   # Unit, property-based (fuzz) & formal invariant tests
+│   ├── features/               # Kiểm thử giao diện: home, quiz, games, contribute, dashboard
+│   ├── integration/            # Service Worker, bootstrap race, memory leak, design tokens
+│   └── security/               # XSS, CSP, audio allowlist, CSV injection & smoke guards
+├── tools/audio-optimizer/      # Rust CLI nén Opus & đóng gói audio-pack (0 crate ngoài, 9 tests)
+├── index.html / games.html     # HTML entries
+├── package.json                # Scripts & devDependencies (0 runtime deps)
+└── vite.config.ts              # Build Vite + tự động chèn CSP meta tag từ loadEnv
 ```
 
 ---
@@ -111,52 +116,51 @@
 ## Cài đặt & Phát triển
 
 ### Yêu cầu môi trường
-- **Web PWA:** Node.js `>= 18.0.0`, npm `>= 9.0.0`
-- **Rust Tooling (tùy chọn khi tối ưu lại audio hoặc chạy backend gateway):** `rustc` / `cargo`, `ffmpeg` & `ffprobe`
+- **Web PWA:** Node.js `>= 20.0.0`, npm `>= 9.0.0`
+- **Rust Tooling (tùy chọn):** `rustc` / `cargo`, `ffmpeg` & `ffprobe`
 
-### 1. Cài đặt & chạy Web PWA
+### 1. Chạy Web PWA cục bộ
 ```bash
 git clone https://github.com/Umnuar/xodang.git
 cd xodang
 npm ci
-```
-
-Tạo tệp `.env` từ mẫu nếu kết nối Google Sheet hoặc API đóng góp riêng:
-```bash
 cp .env.example .env
 ```
+
+Cấu hình `.env` (chỉ điền phần bạn sử dụng):
 ```ini
-VITE_GOOGLE_API_KEY=YOUR_GOOGLE_SHEETS_API_KEY_HERE
-GOOGLE_SHEETS_API_KEY=YOUR_GOOGLE_SHEETS_API_KEY_HERE
-VITE_SHEET_ID=YOUR_GOOGLE_SHEET_ID_HERE
-VITE_CONTRIBUTE_API_URL=https://YOUR_CONTRIBUTE_API_DOMAIN/api/contributions
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+VITE_DATA_BASE_URL=./data
+VITE_AUDIO_BASE_URL=./audio
 ```
-*(Nếu không đặt `VITE_CONTRIBUTE_API_URL`, ứng dụng mặc định gửi đóng góp trực tiếp qua Google Apps Script hiện có).*
 
 ```bash
 # Máy chủ phát triển tại http://localhost:3000
 npm run dev
 
-# Biên dịch bản production ra dist/ (tự động chèn CSP meta tag)
+# Biên dịch production ra dist/ (tự động sinh CSP theo .env)
 npm run build
 npm run preview
 ```
 
-### 2. Công cụ Rust tối ưu & đóng gói âm thanh (`tools/audio-optimizer`)
+### 2. Khởi tạo cơ sở dữ liệu Supabase (Dashboard & Đóng góp)
+1. Mở SQL Editor trên Supabase Dashboard và chạy toàn bộ [supabase/schema.sql](supabase/schema.sql).
+2. Tạo tài khoản admin trong **Authentication → Users** và thêm `user_id` + `email` vào bảng `public.admin_users`.
+3. Đổ dữ liệu từ điển ban đầu lên Supabase (chỉ chạy local 1 lần bằng Service Role Key, không đưa key này lên frontend):
 ```bash
-# Nén âm thanh WebM sang Opus VoIP 24 kbps + loudnorm (tự bỏ qua nếu không nhỏ hơn)
-cargo run --release --manifest-path tools/audio-optimizer/Cargo.toml -- --input public/audio --bitrate 24k
-
-# Đóng gói toàn bộ file .webm thành audio-pack.bin + audio-pack.index.json
-cargo run --release --manifest-path tools/audio-optimizer/Cargo.toml -- --input public/audio --pack --pack-out public
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY npm run seed:supabase
 ```
 
-### 3. Rust Axum Contribute Gateway (`services/contribute-api`, tùy chọn)
+### 3. Công cụ Rust (tùy chọn)
 ```bash
+# Nén & đóng gói kho phát âm
+cargo run --release --manifest-path tools/audio-optimizer/Cargo.toml -- --input public/audio --pack --pack-out public
+
+# Chạy Rust Axum Contribute Gateway
 cp services/contribute-api/.env.example services/contribute-api/.env
 cargo run --release --manifest-path services/contribute-api/Cargo.toml
 ```
-Hoặc chạy bằng Docker (`services/contribute-api/Dockerfile`). Chi tiết biến môi trường xem trong [services/contribute-api/.env.example](services/contribute-api/.env.example).
 
 ---
 
@@ -167,37 +171,26 @@ Hoặc chạy bằng Docker (`services/contribute-api/Dockerfile`). Chi tiết b
 npx tsc --noEmit
 npx tsc -p tsconfig.node.json --noEmit
 
-# Chạy toàn bộ 120 Vitest test cases (17 files)
+# Chạy toàn bộ 39 bộ Vitest (252 tests, gồm property-based & invariant tests)
 npm test
 
-# Chạy 15 Rust unit & integration tests (7 CLI + 8 Axum API)
-cargo test --manifest-path tools/audio-optimizer/Cargo.toml
+# Chạy toàn bộ 31 Rust tests (22 Axum API + 9 Audio CLI)
 cargo test --manifest-path services/contribute-api/Cargo.toml
+cargo test --manifest-path tools/audio-optimizer/Cargo.toml
 ```
 
-### Phạm vi kiểm thử tự động then chốt
+### Phạm vi kiểm thử tự động
 | Hạng mục | Tệp kiểm thử | Trọng tâm kiểm chứng |
 | :--- | :--- | :--- |
-| **Chống XSS** | [tests/security/xss-security.test.ts](tests/security/xss-security.test.ts) | Dữ liệu từ điển, chat, bảng xếp hạng, huy hiệu, chứng chỉ dùng DOM API (`textContent`), vô hiệu hóa `<script>`/`<img onerror>` |
-| **Chuẩn hóa ngữ âm NFC** | [tests/unit/unicode-nfc.test.ts](tests/unit/unicode-nfc.test.ts), [tests/unit/golden-search.test.ts](tests/unit/golden-search.test.ts) | Gom dấu tiếng Việt/Xơ Đăng, tìm kiếm chính xác và fallback không dấu |
-| **Nhận diện giọng nói 3 tầng** | [tests/unit/speech.test.ts](tests/unit/speech.test.ts) | Ưu tiên On-Device Web Speech (`0 KB`), fallback bàn phím và chỉ nạp Whisper WASM ở phương án cuối |
-| **Audio Pack & Upload** | [tests/unit/audio.test.ts](tests/unit/audio.test.ts) | Đóng gói 1 request (`audio-pack.bin`), đồng bộ delta theo hash, lọc điều kiện auto-download, gửi `FormData` & fallback `no-cors` |
-| **Rò rỉ bộ nhớ & Timer** | [tests/integration/memory-leak.test.ts](tests/integration/memory-leak.test.ts) | Hủy animation frame, timeout game, timer quiz và stream ghi âm khi chuyển tab |
-| **Storage & Private Mode** | [tests/unit/legacy-storage.test.ts](tests/unit/legacy-storage.test.ts) | Di trú dữ liệu cũ, chống crash khi `SecurityError`/`QuotaExceededError` hoặc JSON lỗi |
-| **Service Worker & Allowlist** | [tests/integration/service-worker.test.ts](tests/integration/service-worker.test.ts), [tests/security/smoke.test.ts](tests/security/smoke.test.ts) | Bảo toàn cache `tudien-audio`, bypass cache `audio-pack.*`, kiểm tra `ALLOWED_SHEET_RANGES` & không lộ secret fallback |
-
----
-
-## Bảo mật & Đóng góp
-
-- Xem chi tiết mô hình phòng vệ và quy trình báo cáo lỗ hổng tại [SECURITY.md](SECURITY.md).
-- Mọi Pull Request cần bảo đảm:
-  1. `npx tsc --noEmit && npx tsc -p tsconfig.node.json --noEmit` đạt 0 lỗi.
-  2. `npm test` và `npm run build` vượt qua 100%.
-  3. Không thêm runtime dependency mới cho frontend khi chưa có lý do kiến trúc rõ ràng.
+| **Thuộc tính & Bất biến** | `tests/unit/bug-regression-properties.test.ts`, `tests/unit/implicit-invariants.test.ts` | Property-based fuzzing (NFC/caron, `ƀ→b`, allowlist audio, CSV injection, Quiz sparse options, pagination partition, Supabase merge, Router) |
+| **Hiệu năng & Tìm kiếm** | `tests/unit/search-scale.test.ts`, `tests/unit/golden-search.test.ts`, `tests/unit/dictionary-store.test.ts` | Benchmark 25.000 mục `< 10 ms` p95, IndexedDB & cloud overlay |
+| **Bảo mật** | `tests/security/xss-security.test.ts`, `tests/security/security-remediation.test.ts`, `tests/security/smoke.test.ts` | Chống XSS, allowlist audio, CSP, secret hygiene |
+| **Dashboard & Supabase** | `tests/features/dashboard.test.ts`, `tests/unit/supabase-service.test.ts`, `tests/unit/dashboard-*.test.ts` | Auth admin `user_id`, CRUD 4 tab, race-safe queue sync, audio in-place |
+| **Tính năng PWA** | `tests/features/{home,quiz,games,contribute,onboarding,chat-navbar}.test.ts` | Luồng tra cứu, thi, 4 mini-game Canvas, thu âm hàng loạt, a11y |
+| **Service Worker & Rust** | `tests/integration/service-worker.test.ts`, `services/contribute-api`, `tools/audio-optimizer` | Cache isolation, delta audio pack, XFF/rate-limit/magic-bytes/disk-quota |
 
 ---
 
 ## Giấy phép
 
-Phân phối theo giấy phép [MIT](LICENSE).
+Phát hành theo giấy phép [MIT](LICENSE).

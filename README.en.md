@@ -1,17 +1,18 @@
 <div align="center">
 
-# Xe Dang – Vietnamese Dictionary
-### *Bilingual Lexical Platform & Indigenous Language Learning Web PWA*
+# Sedang – Vietnamese Dictionary
+
+### *Bilingual Lookup, Offline-First Learning & Language Preservation Platform (Web PWA + Supabase + Rust)*
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7.3-3178c6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![Vitest](https://img.shields.io/badge/vitest-120%20passed-22c55e?style=flat-square&logo=vitest)](tests/)
-[![Rust Tooling](https://img.shields.io/badge/rust%20tests-15%20passed-f97316?style=flat-square&logo=rust)](tools/audio-optimizer/)
+[![Vitest](https://img.shields.io/badge/vitest-252%20passed-22c55e?style=flat-square&logo=vitest)](tests/)
+[![Rust Tests](https://img.shields.io/badge/rust%20tests-31%20passed-f97316?style=flat-square&logo=rust)](services/contribute-api/)
 [![PWA Offline-First](https://img.shields.io/badge/PWA-Offline--First-f59e0b?style=flat-square&logo=pwa)](src/service-worker.ts)
-[![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-1e7e48?style=flat-square)](package.json)
+[![Zero Runtime Deps](https://img.shields.io/badge/frontend%20runtime%20deps-0-1e7e48?style=flat-square)](package.json)
 [![WCAG 2.2](https://img.shields.io/badge/WCAG%202.2-AA%20%2F%20AAA-4ade80?style=flat-square)](docs/design/dark-mode-tokens.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](LICENSE)
 
-**English** • [Tiếng Việt](README.md) • **[Live Application](https://umnuar.github.io/xodang/#home)** • **[Changelog](CHANGELOG.md)** • **[Design Tokens](docs/design/dark-mode-tokens.md)** • **[Security Policy](SECURITY.en.md)**
+**English** • [Tiếng Việt](README.md) • **[Live App](https://umnuar.github.io/xodang/)** • **[Changelog](CHANGELOG.md)** • **[Design Tokens](docs/design/dark-mode-tokens.md)** • **[Security Policy](SECURITY.en.md)**
 
 </div>
 
@@ -19,185 +20,97 @@
 
 ## Overview
 
-**Xe Dang Dictionary** (`tudien-xedang`) is an offline-first **Progressive Web App (PWA)** for learning, phonetically searching, and preserving the Xe Dang (Sedang) language (Mon-Khmer family, Central Highlands of Vietnam).
+**Sedang – Vietnamese Dictionary** (`tudien-xedang`) is an offline-first **Progressive Web App (PWA)** built for bilingual Vietnamese – Sedang (Xơ Đăng, Mon-Khmer language family, Northern Central Highlands of Vietnam) lookup, interactive study, native pronunciation collection, and editorial corpus management.
 
-### Key Engineering Highlights
-- **Zero Frontend Runtime Dependencies:** Authored entirely in strict TypeScript and Native Web APIs (`package.json` contains devDependencies only for type-checking, testing, and Vite bundling).
-- **Route-Level Code Splitting:** Lightweight startup bundle (`92.52 kB` JS / `36.51 kB` CSS initial chunks); `quiz`, `games`, `contribute`, `chat`, and the AI speech worker load strictly on demand.
-- **3-Tier Offline Vietnamese Speech-to-Text (`On-Device → Keyboard → Lazy WASM`):** Prioritizes Chrome On-Device Web Speech (`0 KB`, `processLocally: true`), falls back cleanly to standard Web Speech or OS keyboard dictation (`0 MB`), and only lazy-loads a single-threaded **Whisper Tiny (`q8`, WASM)** Web Worker (~`45 MB`, cached in `tudien-stt-runtime`) as an explicit last resort.
-- **Hybrid Audio Pack & Offline-First Sync:**
-  - `1,261` native `.webm` recordings compressed via **Rust + FFmpeg Opus VoIP 24 kbps** (`40.38 MB` → `8.23 MiB`, averaging `6.8 KB`/entry) and packed into `audio-pack.bin` + `audio-pack.index.json`.
-  - First-time offline caching completes in **a single HTTP request** (`8.23 MiB`) with byte-level streaming progress into `CacheStorage` (`tudien-audio`). Subsequent vocabulary additions or re-recordings use FNV-1a hashes to download only changed/new entries.
-  - Background auto-sync schedules via `requestIdleCallback` and respects offline state, Data Saver (`saveData`), and slow `2g` connections.
-- **Resilient Data Layer:** Request deduplication, persistent `localStorage` fallback with Private Mode exception safety (`SecurityError` / `QuotaExceededError`), and build-time static dictionary snapshot fallback (`snapshot-fallback.ts`).
-- **Unicode Phonetic Indexing:** `WeakMap`-cached search engine supporting Unicode NFC normalization, Unicode word boundaries (`\p{L}\p{N}`) across Xe Dang diacritics (`ơ̆`, `ŏ`, `ê̆`), and accent-insensitive fallback ranking.
-- **Companion Rust Tooling:** Zero-dependency Rust CLI ([tools/audio-optimizer](tools/audio-optimizer/)) for audio compression/packing and an optional Axum Contribute Gateway ([services/contribute-api](services/contribute-api/)) that validates binary uploads before forwarding to Google Apps Script.
+### Core Engineering Highlights
+
+- **Zero Frontend Runtime Dependencies:** Pure TypeScript (`strict`) and Native Web APIs; `package.json` contains only build and test `devDependencies`.
+- **Instant Boot & 2-Layer Offline-First Sync (Static Pack + IndexedDB + Supabase Overlay):**
+  - The home screen renders immediately from **Static Pack + IndexedDB** without blocking on network requests, and registers the Service Worker at the start of `bootstrap()`.
+  - Background cloud sync against **Supabase PostgreSQL** performs a lightweight **~80-byte signature check** (`count + latest updated_at`) before downloading; when changed, it fetches narrowed columns in parallel (`concurrency = 4`).
+- **Web Worker Phonetic Search (`< 10 ms` p95 at 25,000 entries):**
+  - Inverted index in `search.worker.ts` with Unicode NFC normalization, Sedang combining diacritic preservation (`ơ̆`, `ŏ`, `ê̆`, `ă`, `ĭ`, `ŭ`), automatic caron-to-breve orthography repair, and accent-insensitive fallback including `đ/Đ → d/D` and `ƀ/Ƀ → b/B`.
+- **4-Tab Admin & Editorial Dashboard (`#dashboard` / `#admin`, lazy-loaded):**
+  - Direct management of 8 normalized Supabase tables (`dictionary_entries`, `contributions`, `quiz_items`, `game_items`, `chat_faqs`, `p0_reviews`, `kwic_decisions`, `admin_users`) with atomic moderation RPCs (`approve_contribution` / `reject_contribution`), in-place audio playback, zero-dependency SVG charts, and mobile bottom-sheet modals.
+- **Interactive Learning & Standalone Games Portal:**
+  - Flashcards & Quiz (`#quiz`), offline FAQ Chatbot (`#chat`), single/batch audio & vocabulary contribution with offline outbox (`#contribute`), and a standalone 4-minigame Canvas portal (`games.html`) with Canvas certificates and leaderboards.
+- **3-Tier Offline Vietnamese STT (`On-Device → Keyboard → Lazy Whisper WASM`):**
+  - Prefers on-device Web Speech (`0 KB`), falls back to OS keyboard dictation (`0 MB`), and lazy-loads Whisper Tiny (`q8`, WASM) in a Web Worker only on explicit user opt-in.
+- **Hybrid Binary Audio Pack & Rust Tooling:**
+  - `1,261` native `.webm` recordings compressed to Opus VoIP 24 kbps (`40.38 MB` → `8.23 MiB`, `-78.64%`) via a zero-crate Rust CLI ([tools/audio-optimizer](tools/audio-optimizer/)), packed into `audio-pack.bin` + `audio-pack.index.json` (single-request download + FNV-1a delta sync).
+  - Optional hardened Rust Axum gateway ([services/contribute-api](services/contribute-api/)) with magic-byte verification, trusted-proxy XFF validation, bounded rate limiting, and disk quotas.
 
 ---
 
 ## System Architecture
 
 ```text
-┌─────────────────────────────────────────────────────────────────────────┐
-│                    Web PWA Client (Vite + Pure TypeScript)              │
-├──────────────────┬────────────────────┬─────────────────┬───────────────┤
-│  Home & Search   │   Study & Quiz     │    Game Hub     │  Contribute   │
-│ (Initial Chunk)  │  (Lazy Imported)   │ (Lazy Imported) │(Lazy Imported)│
-└────────┬─────────┴──────────┬─────────┴────────┬────────┴───────┬───────┘
-         │                    │                  │                │
-         ▼                    ▼                  ▼                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        Domain & Resilience Layer                        │
-├───────────────────┬──────────────────────┬──────────────────────────────┤
-│ DictionaryService │ SheetsService        │ OfflineSyncService           │
-│ WeakMap + NFC     │ Dedupe + LS +        │ audio-pack.bin (1 req) /     │
-│ & Accent Fallback │ Build Snapshot       │ Hash Delta + Idle Auto-Sync  │
-└─────────┬─────────┴──────────┬───────────┴──────────────┬───────────────┘
-          │                    │                          │
-          ▼                    ▼                          ▼
-┌───────────────────┐  ┌───────────────────┐   ┌──────────────────────────┐
-│  Service Worker   │  │ Google Sheets API │   │ Google Apps Script or    │
-│  Cache-First PWA  │  │ (Online Sync)     │   │ Rust Axum Gateway (A2)   │
-└───────────────────┘  └───────────────────┘   └──────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│                   Web PWA Client (Vite 6 + Pure TypeScript)                │
+├──────────────────┬────────────────┬──────────────┬────────────┬────────────┤
+│  Home & Search   │  Study & Quiz  │  Games Portal│ Contribute │  Dashboard │
+│ (Initial Chunk)  │ (Lazy Import)  │ (games.html) │(LazyChunk) │(#dashboard)│
+└────────┬─────────┴────────┬───────┴──────┬───────┴─────┬──────┴─────┬──────┘
+         │                  │              │             │            │
+         ▼                  ▼              ▼             ▼            ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                      Offline-First & Worker Runtime                        │
+├──────────────────────┬──────────────────────────┬──────────────────────────┤
+│ Search Web Worker    │ DictionaryStore (IDB)    │ Service Worker & Audio   │
+│ Inverted Index + NFC │ Static Pack + Cloud Sig  │ Cache-First + Pack Delta │
+└──────────┬───────────┴────────────┬─────────────┴─────────────┬────────────┘
+           │                        │                           │
+           ▼                        ▼                           ▼
+┌──────────────────────┐ ┌────────────────────────┐ ┌────────────────────────┐
+│ Supabase PostgreSQL  │ │ Supabase Storage       │ │ Rust Axum Gateway      │
+│ 8 Tables + RLS + RPC │ │ contributions-audio    │ │ (Optional A2 Forwarder)│
+└──────────────────────┘ └────────────────────────┘ └────────────────────────┘
 ```
 
 ---
 
-## Project Structure
-
-```text
-.
-├── .github/workflows/          # GitHub Actions CI & GitHub Pages deployment
-├── docs/design/                # Contrast audits, CSS themes, and design tokens (WCAG 2.2)
-├── public/
-│   ├── audio/                  # Native pronunciation recordings (1,261 .webm, 2 .mp3)
-│   ├── fonts/jakarta/          # Locally bundled Plus Jakarta Sans font files
-│   ├── icons/                  # PWA application icons (48x48 to 512x512)
-│   ├── audio-pack.bin          # Consolidated binary pack for single-request offline sync
-│   ├── audio-pack.index.json   # Byte offset, length, and FNV-1a hash manifest
-│   ├── manifest.json           # Web App Manifest
-│   └── offline.html            # Standalone offline fallback page
-├── scripts/
-│   └── generate-snapshot.ts    # Build-time Google Sheets static snapshot generator
-├── services/contribute-api/    # Optional Rust Axum server for binary upload & forwarding
-├── src/
-│   ├── components/             # Navbar, install modal, offline-indicator, toast, footer
-│   ├── features/               # home, quiz, games (4 minigames + certificates), contribute, chat, onboarding
-│   ├── services/               # dictionary, sheets, offline-sync, quiz, faq, speech, storage
-│   ├── shared/                 # Config constants, storage keys, and snapshot fallback
-│   ├── styles/                 # Tokenized CSS & route-split feature stylesheets
-│   ├── utils/                  # Event bus & inline Lucide SVG icon helpers
-│   ├── router.ts               # Client-side hash router
-│   ├── service-worker.ts       # PWA Service Worker with versioned cache eviction
-│   └── main.ts                 # Application entry point & route lazy-loader
-├── tests/
-│   ├── unit/                   # Unit suites: audio, faq, NFC search, router, storage
-│   ├── features/               # Feature suites: contribute, games, quiz, onboarding
-│   ├── integration/            # Integration suites: Service Worker, memory leaks, design audit
-│   ├── security/               # Security suites: XSS & smoke guards (allowlist, secrets, referrer)
-│   └── fixtures/               # Golden baseline search & shared test fixtures
-├── tools/audio-optimizer/      # Zero-dep Rust CLI for Opus encoding & pack generation
-├── CHANGELOG.md                # Release history following Keep a Changelog
-├── index.html                  # HTML shell with SEO & Schema.org metadata
-├── package.json                # Project scripts & devDependencies
-├── tsconfig.json               # Strict TypeScript compiler configuration
-├── tsconfig.node.json          # Type checks for Vite/Vitest config files
-├── vite.config.ts              # Vite build, CSP injection & snapshot virtual resolver
-└── vitest.config.ts            # Vitest + happy-dom test setup
-```
-
----
-
-## Quick Start
+## Setup & Development
 
 ### Prerequisites
-- **Web PWA:** Node.js `>= 18.0.0`, npm `>= 9.0.0`
-- **Rust Tooling (optional for audio optimization or contribute backend):** `rustc` / `cargo`, `ffmpeg` & `ffprobe`
+- **Web PWA:** Node.js `>= 20.0.0`, npm `>= 9.0.0`
+- **Rust Tooling (optional):** `rustc` / `cargo`, `ffmpeg` & `ffprobe`
 
-### 1. Setup & Run Web PWA
+### 1. Run the Web PWA locally
 ```bash
 git clone https://github.com/Umnuar/xodang.git
 cd xodang
 npm ci
-```
-
-Copy `.env.example` if using a custom Google Sheet or Contribute API endpoint:
-```bash
 cp .env.example .env
 ```
-```ini
-VITE_GOOGLE_API_KEY=YOUR_GOOGLE_SHEETS_API_KEY_HERE
-GOOGLE_SHEETS_API_KEY=YOUR_GOOGLE_SHEETS_API_KEY_HERE
-VITE_SHEET_ID=YOUR_GOOGLE_SHEET_ID_HERE
-VITE_CONTRIBUTE_API_URL=https://YOUR_CONTRIBUTE_API_DOMAIN/api/contributions
-```
-*(When `VITE_CONTRIBUTE_API_URL` is omitted, submissions fall back cleanly to the configured Google Apps Script endpoint).*
 
 ```bash
 # Development server at http://localhost:3000
 npm run dev
 
-# Production build into dist/ (with strict CSP meta tag injection)
+# Production build to dist/ (auto-injects CSP from .env via loadEnv)
 npm run build
 npm run preview
 ```
 
-### 2. Rust Audio Optimizer & Pack CLI (`tools/audio-optimizer`)
+### 2. Initialize Supabase (Dashboard & Contributions)
+1. Execute [supabase/schema.sql](supabase/schema.sql) in the Supabase SQL Editor.
+2. Create an admin user in **Authentication → Users** and insert their `user_id` and `email` into `public.admin_users`.
+3. Seed the initial dictionary dataset locally using your Service Role Key (never expose this key to the client):
 ```bash
-# Transcode WebM recordings to Opus VoIP 24 kbps + loudnorm (keeps originals if not smaller)
-cargo run --release --manifest-path tools/audio-optimizer/Cargo.toml -- --input public/audio --bitrate 24k
-
-# Bundle all .webm recordings into audio-pack.bin + audio-pack.index.json
-cargo run --release --manifest-path tools/audio-optimizer/Cargo.toml -- --input public/audio --pack --pack-out public
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY npm run seed:supabase
 ```
 
-### 3. Rust Axum Contribute Gateway (`services/contribute-api`, Optional)
+### 3. Verification & Test Suite
 ```bash
-cp services/contribute-api/.env.example services/contribute-api/.env
-cargo run --release --manifest-path services/contribute-api/Cargo.toml
-```
-Docker support is included via [services/contribute-api/Dockerfile](services/contribute-api/Dockerfile).
-
----
-
-## Quality Gates & Testing
-
-```bash
-# TypeScript type checking (app + config)
 npx tsc --noEmit
 npx tsc -p tsconfig.node.json --noEmit
-
-# Run all 120 Vitest tests (17 files)
 npm test
-
-# Run all 15 Rust unit & integration tests (7 CLI + 8 Axum API)
-cargo test --manifest-path tools/audio-optimizer/Cargo.toml
 cargo test --manifest-path services/contribute-api/Cargo.toml
+cargo test --manifest-path tools/audio-optimizer/Cargo.toml
 ```
-
-### Automated Test Coverage Highlights
-| Suite | File | Guarantees Verified |
-| :--- | :--- | :--- |
-| **XSS Prevention** | [tests/security/xss-security.test.ts](tests/security/xss-security.test.ts) | DOM API (`textContent`) rendering across search, chat, quiz, leaderboards, badges & certificates |
-| **Phonetic NFC & Search** | [tests/unit/unicode-nfc.test.ts](tests/unit/unicode-nfc.test.ts), [tests/unit/golden-search.test.ts](tests/unit/golden-search.test.ts) | Unicode diacritic clustering, exact-match parity & accent-insensitive fallback |
-| **3-Tier Vietnamese STT** | [tests/unit/speech.test.ts](tests/unit/speech.test.ts) | On-Device Web Speech priority (`0 KB`), OS keyboard assist cascade, and lazy Whisper WASM last-resort |
-| **Audio Pack & Upload** | [tests/unit/audio.test.ts](tests/unit/audio.test.ts) | Single-request binary pack unpack, hash delta sync, auto-download gating, `FormData` & fallback upload |
-| **Memory & Timer Cleanup** | [tests/integration/memory-leak.test.ts](tests/integration/memory-leak.test.ts) | Cleanup of `requestAnimationFrame`, timeouts, timers, and mic streams across route transitions |
-| **Storage Resilience** | [tests/unit/legacy-storage.test.ts](tests/unit/legacy-storage.test.ts) | Legacy schema migration & safe handling of `SecurityError` / `QuotaExceededError` / malformed JSON |
-| **SW & Config Guards** | [tests/integration/service-worker.test.ts](tests/integration/service-worker.test.ts), [tests/security/smoke.test.ts](tests/security/smoke.test.ts) | Audio cache preservation, `audio-pack.*` cache bypass, `ALLOWED_SHEET_RANGES` enforcement |
-
----
-
-## Security & Contributing
-
-- Security policies, architectural controls, and private disclosure procedures are documented in [SECURITY.en.md](SECURITY.en.md) ([Tiếng Việt](SECURITY.md)).
-- Pull Requests must:
-  1. Pass `npx tsc --noEmit` and `npx tsc -p tsconfig.node.json --noEmit` with zero errors.
-  2. Pass `npm test` and `npm run build`.
-  3. Introduce zero unapproved frontend runtime dependencies.
 
 ---
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
