@@ -1,0 +1,79 @@
+name: Sync Approved Audio from Supabase to Git
+
+on:
+  schedule:
+    # Weekly on Sunday at 03:00 UTC
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      delete_remote:
+        description: 'Delete migrated audio files from Supabase Storage after Pages verification'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'sync-supabase-audio'
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Fetch and normalize approved Supabase audio
+        id: fetch_audio
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "Skipping audio sync: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/sync-supabase-audio.mjs --phase=fetch --manifest=/tmp/audio-sync-manifest.json
+          if git status --porcelain public/audio public/audio-pack.bin public/audio-pack.index.json | grep -q .; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push synced audio files
+        if: steps.fetch_audio.outputs.has_changes == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/audio public/audio-pack.bin public/audio-pack.index.json
+          git commit -m "chore(audio): sync approved Supabase audio into Git and audio pack"
+          git push origin main
+
+      - name: Verify Pages deployment and update Supabase audio_url pointers
+        if: steps.fetch_audio.outputs.has_changes == 'true'
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PAGES_BASE_URL: ${{ vars.PAGES_BASE_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+        run: |
+          DELETE_FLAG="${{ inputs.delete_remote || 'false' }}"
+          node scripts/sync-supabase-audio.mjs \
+            --phase=finalize \
+            --manifest=/tmp/audio-sync-manifest.json \
+            --pages-url="$PAGES_BASE_URL" \
+            --delete-remote="$DELETE_FLAG"

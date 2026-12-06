@@ -771,13 +771,110 @@ body.dark-mode .audio-error-note {
     font-size: 0.88rem;
 }
 
+.offline-popover-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 0.35rem;
+}
+
+.offline-trigger-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: all var(--transition-fast);
+}
+
+.offline-trigger-btn:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+}
+
+.offline-trigger-btn.is-ready {
+    background: var(--color-primary-light);
+    border-color: rgba(30, 126, 72, 0.35);
+    color: var(--color-primary);
+}
+
+.offline-trigger-btn.is-downloading {
+    background: var(--color-primary-light);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+.offline-trigger-btn.is-downloading .lucide-icon {
+    animation: offlineSpin 1.1s linear infinite;
+}
+
+@keyframes offlineSpin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(-360deg);
+    }
+}
+
 .offline-download-card {
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
-    padding: 1.25rem;
-    margin-top: 2rem;
-    margin-bottom: 1.5rem;
+    padding: 1rem;
+    text-align: left;
+}
+
+.offline-popover-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: min(340px, calc(100vw - 2rem));
+    z-index: 60;
+    box-shadow: var(--shadow-xl, 0 14px 36px rgba(15, 23, 42, 0.16));
+    margin: 0;
+}
+
+.offline-popover-panel[hidden] {
+    display: none !important;
+}
+
+.offline-popover-close {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.offline-popover-close:hover {
+    background: var(--bg-surface-elevated);
+    color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+    .offline-popover-panel {
+        position: fixed;
+        top: auto;
+        right: 1rem;
+        left: 1rem;
+        bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+        width: auto;
+    }
 }
 
 :root.dark-mode .offline-download-card,

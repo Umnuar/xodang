@@ -9,6 +9,7 @@ import { isDarkMode, setDarkMode } from '@/services/storage.service';
 import {
     countSupabasePendingContributions,
     fetchSupabaseKwicDecisions,
+    fetchSupabaseLiveOverviewMetrics,
     fetchSupabaseP0Reviews,
     getCurrentAdminEmail,
     isAdminAuthenticated,
@@ -90,8 +91,10 @@ function createInitialUiState(): DashboardUiState {
         tuDienKindFilter: 'ALL',
         tuDienStatusFilter: 'ALL',
         tuDienAudioOnly: false,
+        tuDienHealthFilter: 'ALL',
         tuDienShowHidden: false,
         tuDienPage: 1,
+        dictToolsExpanded: false,
         playingAudioId: null,
         unlocked: isDashboardEditingAllowed(),
         adminEmail: getCurrentAdminEmail(),
@@ -99,7 +102,8 @@ function createInitialUiState(): DashboardUiState {
         cloudSyncStatus: cloudConfigured ? 'configured' : 'local',
         cloudSyncDetail: '',
         pendingContributionsCount: null,
-        p0TotalCount: null
+        p0TotalCount: null,
+        liveMetrics: null
     };
 }
 
@@ -281,9 +285,15 @@ export async function initDashboard(): Promise<void> {
         }
     });
 
+    const mobileBottomNav = el('nav', {
+        className: 'dash-mobile-bottom-nav',
+        'aria-label': 'Điều hướng nhanh trên di động'
+    });
+
     const workspace = el('div', { className: 'dash-workspace' }, [
         topbar,
-        el('div', { className: 'dash-main-wrap' }, [mainView])
+        el('div', { className: 'dash-main-wrap' }, [mainView]),
+        mobileBottomNav
     ]);
 
     const drawerListHost = el('div', { className: 'dash-drawer-body' });
@@ -488,6 +498,44 @@ export async function initDashboard(): Promise<void> {
         }
     };
 
+    const loadLiveOverviewMetrics = async (): Promise<void> => {
+        if (!isSupabaseConfigured()) {
+            state.liveMetrics = null;
+            return;
+        }
+        try {
+            const metrics = await fetchSupabaseLiveOverviewMetrics();
+            if (!metrics) return;
+            state.liveMetrics = {
+                dictTotal: metrics.dictTotal,
+                dictWithAudio: metrics.dictWithAudio,
+                dictWithPronunciation: metrics.dictWithPronunciation,
+                dictWithExample: metrics.dictWithExample,
+                dictVerified: metrics.dictVerified,
+                quizTotal: metrics.quizTotal,
+                gameTotal: metrics.gameTotal,
+                chatTotal: metrics.chatTotal,
+                recentEntries: metrics.recentEntries.map((item) => ({
+                    id: item.id,
+                    viet: item.viet,
+                    ethnic: item.ethnic,
+                    entryKind: item.entry_kind,
+                    status: item.status,
+                    updatedAt: item.updated_at
+                })),
+                fetchedAt: metrics.fetchedAt
+            };
+            if (state.cloudSyncStatus === 'configured') {
+                state.cloudSyncStatus = 'synced';
+                state.cloudSyncDetail = '';
+            }
+            renderChrome();
+            rerenderOverviewIfActive();
+        } catch {
+            // Keep static overview fallback silently
+        }
+    };
+
     const loadPendingContributionsCount = async (): Promise<void> => {
         if (!isSupabaseConfigured() || !isAdminAuthenticated()) {
             state.pendingContributionsCount = null;
@@ -590,6 +638,7 @@ export async function initDashboard(): Promise<void> {
         if (!options?.skipPendingCount) {
             void loadPendingContributionsCount();
         }
+        void loadLiveOverviewMetrics();
     };
 
     const renderQueueDrawer = (): void => {
@@ -639,7 +688,11 @@ export async function initDashboard(): Promise<void> {
 
     const getNavBadgeText = (tabId: DashboardTabId): string => {
         const counts = overview?.sheetCounts;
+        const live = state.liveMetrics;
         if (tabId === 'overview') {
+            if (live) {
+                return formatNumber(live.dictTotal + live.quizTotal + live.gameTotal + live.chatTotal);
+            }
             return formatNumber(overview?.totalRows ?? 35479);
         }
         if (tabId === 'contributions') {
@@ -649,11 +702,14 @@ export async function initDashboard(): Promise<void> {
             return state.isCloudMode ? '—' : 'Trên máy';
         }
         if (tabId === 'dictionary') {
+            if (live) {
+                return formatNumber(live.dictTotal);
+            }
             return formatNumber((counts?.Tu_Dien ?? 9203) + persisted.addedEntries.length);
         }
-        const q = counts?.Data_Tracnghiem ?? 221;
-        const g = counts?.Game ?? 153;
-        const c = counts?.Data_Chat ?? 39;
+        const q = live ? live.quizTotal : (counts?.Data_Tracnghiem ?? 221);
+        const g = live ? live.gameTotal : (counts?.Game ?? 153);
+        const c = live ? live.chatTotal : (counts?.Data_Chat ?? 39);
         return formatNumber(q + g + c);
     };
 
@@ -719,6 +775,10 @@ export async function initDashboard(): Promise<void> {
             topbarAuthBtn.className = state.unlocked ? 'dash-btn dash-btn-sm dash-btn-primary dash-auth-btn' : 'dash-btn dash-btn-sm dash-auth-btn';
         }
 
+        const hideCloudLegacyBtns = state.isCloudMode && persisted.queue.length === 0;
+        topbarQueueBtn.style.display = hideCloudLegacyBtns ? 'none' : '';
+        topbarExportBtn.style.display = state.isCloudMode ? 'none' : '';
+
         topbarQueueBtn.replaceChildren(
             iconNode('list-checks', 14),
             el('span', { className: 'dash-hide-sm', textContent: 'Nhật ký' }),
@@ -727,8 +787,25 @@ export async function initDashboard(): Promise<void> {
         topbarQueueBtn.className = 'dash-btn dash-btn-sm';
 
         railNav.replaceChildren();
+        mobileBottomNav.replaceChildren();
+        const shortMobileLabels: Record<DashboardTabId, string> = {
+            overview: 'Tổng quan',
+            contributions: 'Đóng góp',
+            dictionary: 'Từ điển',
+            content: 'Nội dung'
+        };
         for (const nav of DASHBOARD_NAV_ITEMS) {
             const active = state.activeTab === nav.id;
+            const handleNavClick = (): void => {
+                closeSidebar();
+                if (state.activeTab !== nav.id) {
+                    state.activeTab = nav.id;
+                    renderAll();
+                    if (typeof window.scrollTo === 'function') {
+                        window.scrollTo({ top: 0 });
+                    }
+                }
+            };
             railNav.appendChild(
                 el(
                     'button',
@@ -736,16 +813,7 @@ export async function initDashboard(): Promise<void> {
                         type: 'button',
                         className: active ? 'dash-rail-item active' : 'dash-rail-item',
                         'aria-current': active ? 'page' : 'false',
-                        onClick: () => {
-                            closeSidebar();
-                            if (state.activeTab !== nav.id) {
-                                state.activeTab = nav.id;
-                                renderAll();
-                                if (typeof window.scrollTo === 'function') {
-                                    window.scrollTo({ top: 0 });
-                                }
-                            }
-                        }
+                        onClick: handleNavClick
                     },
                     [
                         el('span', { className: 'dash-rail-item-label' }, [
@@ -753,6 +821,28 @@ export async function initDashboard(): Promise<void> {
                             el('span', { textContent: nav.label })
                         ]),
                         el('span', { className: active ? 'dash-pill dash-pill-primary' : 'dash-pill', textContent: getNavBadgeText(nav.id) })
+                    ]
+                )
+            );
+            const pendingBadge =
+                nav.id === 'contributions' && state.pendingContributionsCount && state.pendingContributionsCount > 0
+                    ? el('span', {
+                          className: 'dash-mobile-nav-badge',
+                          textContent: state.pendingContributionsCount > 99 ? '99+' : String(state.pendingContributionsCount)
+                      })
+                    : null;
+            mobileBottomNav.appendChild(
+                el(
+                    'button',
+                    {
+                        type: 'button',
+                        className: active ? 'dash-mobile-nav-item active' : 'dash-mobile-nav-item',
+                        'aria-current': active ? 'page' : 'false',
+                        onClick: handleNavClick
+                    },
+                    [
+                        el('span', { className: 'dash-mobile-nav-icon' }, [iconNode(nav.icon, 18), pendingBadge]),
+                        el('span', { className: 'dash-mobile-nav-label', textContent: shortMobileLabels[nav.id] })
                     ]
                 )
             );
@@ -874,6 +964,7 @@ export async function initDashboard(): Promise<void> {
                 window.scrollTo({ top: 0 });
             }
         },
+        exportCsv: () => handleExport(),
         stageEdit,
         savePersisted,
         playAudio,
@@ -1000,6 +1091,7 @@ export async function initDashboard(): Promise<void> {
                 closeAuthModal();
                 renderAll();
                 void loadPendingContributionsCount();
+                void loadLiveOverviewMetrics();
                 void syncCloudReviewStates();
                 notify('Đăng nhập quản trị thành công.', 'success');
             } catch (err: unknown) {
@@ -1146,5 +1238,6 @@ export async function initDashboard(): Promise<void> {
 
     renderAll();
     void loadPendingContributionsCount();
+    void loadLiveOverviewMetrics();
     void syncCloudReviewStates();
 }

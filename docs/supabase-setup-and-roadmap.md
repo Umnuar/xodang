@@ -64,34 +64,34 @@ Sau đó push hoặc chạy tay workflow [`.github/workflows/deploy.yml`](../.gi
 
 ## Phần 2: Danh sách Feature & Lộ trình Triển khai (Backlog)
 
-### Nhóm A — Vận hành & Tối ưu Supabase Free
-- [ ] **Workflow chống Pause sau 7 ngày (`.github/workflows/keepalive.yml`)**
+### Nhóm A — Vận hành & Tối ưu Supabase Free *(Đã hoàn thành)*
+- [x] **Workflow chống Pause sau 7 ngày (`.github/workflows/supabase-keepalive.yml`)**
   - GitHub Actions ping nhẹ Supabase 2 lần/tuần để DB Free chạy 24/7 không bị ngủ.
-- [ ] **Tự động đồng bộ Audio mới từ Supabase Storage → Git**
+- [x] **Tự động đồng bộ Audio mới từ Supabase Storage → Git (`.github/workflows/sync-supabase-audio.yml` + `scripts/sync-supabase-audio.mjs`)**
   - Quét các bản ghi đã duyệt (`dictionary_entries`) có `audio_url` trỏ tới `contributions-audio`.
   - Tải file về runner, dùng `ffmpeg` chuẩn hóa sang `.webm` (xử lý cả `.m4a` từ iOS/Safari), lưu vào `public/audio/<id>.webm` và đóng gói lại `public/audio-pack.bin`.
-  - Commit & push lên `main` để GitHub Pages deploy; chỉ sau khi URL mới trên Pages trả HTTP 200 mới cập nhật `audio_url` trên Supabase về `<id>` ngắn gọn và xóa file tạm trên Storage.
+  - Commit & push lên `main` để GitHub Pages deploy; chỉ sau khi URL mới trên Pages trả HTTP 200 mới cập nhật `audio_url` trên Supabase về `<id>` ngắn gọn và tùy chọn xóa file tạm trên Storage.
   - Không đụng tới audio đang `pending` trong `contributions`.
-- [ ] **Incremental Sync (`updated_at > lastSyncedAt`)**
-  - Nâng cấp luồng đồng bộ client chỉ tải phần chênh lệch vài KB mỗi khi DB thay đổi thay vì kéo lại toàn bộ 9.203 từ (~0,5 MB), nhân sức chứa băng thông 5 GB/tháng lên nhiều chục lần khi sửa DB thường xuyên.
+- [x] **Incremental Sync (`updated_at > lastSyncedAt`)**
+  - Nâng cấp luồng đồng bộ client chỉ tải phần chênh lệch vài KB mỗi khi DB thay đổi thay vì kéo lại toàn bộ 9.203 từ (~0,5 MB), tự động fallback full sync nếu có hard delete.
 
-### Nhóm B — Dashboard Gói 1 (Tinh gọn + Sống động)
-- [ ] **Số liệu KPI Live ở tab `Tổng quan`**
+### Nhóm B — Dashboard Gói 1 (Tinh gọn + Sống động) *(Đã hoàn thành)*
+- [x] **Số liệu KPI Live ở tab `Tổng quan`**
   - Thay số tĩnh từ `overview.json` bằng đếm live song song qua `HEAD + count=exact` (~100 byte/bảng).
-- [ ] **Thanh Tác vụ nhanh (Quick Actions) & Hoạt động gần đây**
-  - Nút tắt: `+ Thêm từ`, `Duyệt N đóng góp`, `+ Thêm Quiz`, `Nhập CSV`.
-  - Danh sách 10 cập nhật mới nhất theo `updated_at DESC`.
-- [ ] **Sức khỏe kho từ có thể bấm lọc**
-  - Thay biểu đồ KWIC/VOV4 tĩnh bằng thanh tiến độ hành động được (`% có phát âm`, `% có ví dụ`, `% đã xác thực`) — bấm vào nhảy thẳng sang `Kho Từ điển` đã lọc sẵn.
-  - Chip lọc nhanh trong `Kho Từ điển`: `Thiếu phát âm`, `Thiếu ví dụ`, `Chờ duyệt`.
-- [ ] **Dọn gọn Topbar & tách dữ liệu rà soát cũ**
-  - Ẩn nút `Nhật ký (0)` (di sản Google Sheets) khi chạy Supabase Cloud; gộp `Xuất CSV` vào khu vực dữ liệu.
-  - Gộp `P0` + `KWIC` thành 1 nút phụ `"Dọn dữ liệu gốc"` tách khỏi luồng quản trị hằng ngày.
-- [ ] **Mobile Bottom Nav 4 tab (`<= 900px`)**
+- [x] **Thanh Tác vụ nhanh (Quick Actions) & Hoạt động gần đây**
+  - Nút tắt: `+ Thêm từ mới`, `Duyệt N đóng góp`, `Quản lý trắc nghiệm`, `Xuất bảng tính`.
+  - Danh sách 10 cập nhật mới nhất theo `updated_at DESC` có thể bấm nhảy thẳng sang mục từ đó.
+- [x] **Sức khỏe kho từ có thể bấm lọc**
+  - Thay biểu đồ KWIC/VOV4 tĩnh bằng thanh tiến độ hành động được (`Có giọng đọc`, `Có phiên âm`, `Có câu ví dụ`, `Đã xác thực đa nguồn`) — bấm vào nhảy thẳng sang `Kho Từ điển` đã lọc sẵn.
+  - Chip lọc nhanh trong `Kho Từ điển`: `Thiếu giọng đọc`, `Thiếu phiên âm`, `Thiếu ví dụ`, `Cần rà soát`.
+- [x] **Dọn gọn Topbar & tách dữ liệu rà soát cũ**
+  - Ẩn nút `Nhật ký (0)` và `Xuất CSV` trên Topbar khi chạy Supabase Cloud.
+  - Gộp `Sửa gấp` + `Chốt từ mới báo VOV4` sau nút phụ `"Dọn dữ liệu gốc"` tách khỏi luồng quản trị hằng ngày.
+- [x] **Mobile Bottom Nav 4 tab (`<= 900px`)**
   - Thanh điều hướng cố định đáy màn hình (Tổng quan · Đóng góp · Từ điển · Nội dung).
 
-### Nhóm C — Dashboard Gói 2 (Tăng tốc nhập liệu)
-- [ ] **Bulk Actions (Thao tác hàng loạt)**
-  - Checkbox chọn nhiều dòng trong `Kho Từ điển` để Duyệt / Ẩn / Xóa hàng loạt.
-- [ ] **Nhập lô CSV/JSON trực tiếp trên web**
-  - Modal import ngay trong `Kho Từ điển`, có xem trước dữ liệu và tự động chuẩn hóa Unicode NFC/caron trước khi lưu.
+### Nhóm C — Dashboard Gói 2 (Tăng tốc nhập liệu) *(Đã hoàn thành)*
+- [x] **Bulk Actions (Thao tác hàng loạt)**
+  - Checkbox chọn nhiều dòng (kèm chọn tất cả trên trang) trong `Kho Từ điển` để Xác thực / Ẩn / Hiện lại / Xóa hàng loạt cả chế độ Cloud và Local.
+- [x] **Nhập lô CSV/JSON trực tiếp trên web**
+  - Modal **"Nhập hàng loạt"** ngay trong `Kho Từ điển`, hỗ trợ chọn tệp hoặc dán trực tiếp, có bảng xem trước và tự động chuẩn hóa chính tả tiếng Xơ Đăng (Unicode NFC/caron → breve) trước khi lưu.

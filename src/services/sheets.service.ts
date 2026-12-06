@@ -7,6 +7,7 @@ import { classifyEntryKind, normalizeUnicodeNFC, type DictionaryEntry } from './
 import {
     fetchSupabaseChatFaqs,
     fetchSupabaseDictionaryEntries,
+    fetchSupabaseDictionaryEntriesSince,
     fetchSupabaseDictionarySignature,
     fetchSupabaseQuizItems,
     isSupabaseConfigured,
@@ -502,9 +503,72 @@ export function mergeSupabaseDictionaryRows(
     return [...extraAdded.reverse(), ...merged];
 }
 
+interface ParsedDictionarySignature {
+    total: number;
+    topId: string;
+    updatedAt: string;
+}
+
+function parseDictionarySignature(raw?: string | null): ParsedDictionarySignature | null {
+    if (!raw) return null;
+    const firstColon = raw.indexOf(':');
+    if (firstColon <= 0) return null;
+    const secondColon = raw.indexOf(':', firstColon + 1);
+    if (secondColon <= firstColon) return null;
+    const total = Number.parseInt(raw.slice(0, firstColon), 10);
+    const topId = raw.slice(firstColon + 1, secondColon).trim();
+    const updatedAt = raw.slice(secondColon + 1).trim();
+    if (!Number.isFinite(total) || total < 0 || !updatedAt) {
+        return null;
+    }
+    return { total, topId, updatedAt };
+}
+
+export function applyIncrementalSupabaseDelta(
+    existingEntries: DictionaryEntry[],
+    deltaRows: SupabaseDictionaryRow[]
+): DictionaryEntry[] {
+    if (!Array.isArray(deltaRows) || deltaRows.length === 0) {
+        return existingEntries;
+    }
+
+    const deltaByKey = new Map<string, SupabaseDictionaryRow>();
+    for (const row of deltaRows) {
+        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+        deltaByKey.set(key, row);
+    }
+
+    const consumedKeys = new Set<string>();
+    const updated: DictionaryEntry[] = [];
+
+    for (const entry of existingEntries) {
+        const key = `${normalizeUnicodeNFC(entry.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(entry.ethnic).trim().toLowerCase()}`;
+        const changed = deltaByKey.get(key);
+        if (changed) {
+            consumedKeys.add(key);
+            if (!changed.is_hidden) {
+                updated.push(mapSupabaseDictRow(changed));
+            }
+        } else {
+            updated.push(entry);
+        }
+    }
+
+    const added: DictionaryEntry[] = [];
+    for (const row of deltaRows) {
+        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+        if (!consumedKeys.has(key) && !row.is_hidden) {
+            added.push(mapSupabaseDictRow(row));
+        }
+    }
+
+    return added.length > 0 ? [...added.reverse(), ...updated] : updated;
+}
+
 function triggerBackgroundSupabaseRefresh(
     knownStaticBase?: DictionaryEntry[],
-    storedSignature?: string
+    storedSignature?: string,
+    storedCloudEntries?: DictionaryEntry[]
 ): Promise<boolean> {
     if (!isSupabaseConfigured()) {
         return Promise.resolve(false);
@@ -526,6 +590,34 @@ function triggerBackgroundSupabaseRefresh(
             }
             if (storedSignature && remoteSignature && remoteSignature === storedSignature) {
                 return false;
+            }
+
+            const prevSig = parseDictionarySignature(storedSignature);
+            const nextSig = parseDictionarySignature(remoteSignature);
+            if (
+                storedCloudEntries &&
+                storedCloudEntries.length > 0 &&
+                prevSig &&
+                nextSig &&
+                nextSig.total >= prevSig.total
+            ) {
+                const deltaRows = await fetchSupabaseDictionaryEntriesSince(prevSig.updatedAt);
+                if (generation !== cacheGeneration) {
+                    return false;
+                }
+                if (deltaRows.length > 0 && deltaRows.length < 500) {
+                    const incrementallyMerged = applyIncrementalSupabaseDelta(storedCloudEntries, deltaRows);
+                    if (incrementallyMerged.length > 0) {
+                        dictionaryMemoryCache = incrementallyMerged;
+                        hasCloudOverlayInMemory = true;
+                        await writeStoredCloudDictionary(incrementallyMerged, remoteSignature ?? undefined);
+                        if (generation !== cacheGeneration) {
+                            return false;
+                        }
+                        notifyDictionaryUpdated(incrementallyMerged);
+                        return true;
+                    }
+                }
             }
 
             const sbRows = await fetchSupabaseDictionaryEntries();
@@ -595,7 +687,7 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
             if (generation === cacheGeneration) {
                 dictionaryMemoryCache = storedCloud.entries;
                 hasCloudOverlayInMemory = true;
-                void triggerBackgroundSupabaseRefresh(undefined, storedCloud.signature).catch(() => {});
+                void triggerBackgroundSupabaseRefresh(undefined, storedCloud.signature, storedCloud.entries).catch(() => {});
                 if (!hasTriggeredBackgroundSync) {
                     hasTriggeredBackgroundSync = true;
                     void syncStaticCorpusDelta().catch(() => {});

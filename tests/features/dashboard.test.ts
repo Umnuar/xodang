@@ -18,6 +18,7 @@ import {
 } from '@/features/dashboard/dashboard-store';
 import { initDashboard } from '@/features/dashboard/dashboard';
 import { XODANG_DIACRITIC_KEYS } from '@/features/dashboard/dashboard-shared';
+import { parseDictionaryImportText } from '@/features/dashboard/tabs/dictionary-import-modal';
 import { signInAdmin } from '@/services/supabase.service';
 import { eventBus } from '@/utils/event-bus';
 
@@ -870,5 +871,129 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         const firstKey = firstLegendBtn.dataset.donutKey!;
         firstLegendBtn.click();
         expect((document.activeElement as HTMLElement | null)?.dataset.donutKey).toBe(firstKey);
+    });
+
+    it('renders quick actions, clickable health filters, mobile bottom nav, and legacy tool toggle (Group B)', async () => {
+        const fixtures = makeFixtures();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                let data: unknown = fixtures.overview;
+                if (url.endsWith('p0-qa.json')) data = fixtures.p0Qa;
+                else if (url.endsWith('kwic.json')) data = fixtures.kwic;
+                else if (url.endsWith('tudien.json')) data = fixtures.tudien;
+                return {
+                    ok: true,
+                    json: async () => data
+                } as Response;
+            })
+        );
+
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+
+        expect(dashboardEl.querySelector('.dash-quick-actions')).not.toBeNull();
+        expect(dashboardEl.querySelectorAll('.dash-mobile-nav-item').length).toBe(4);
+        expect(dashboardEl.querySelector('.dash-health-panel')).not.toBeNull();
+        expect(dashboardEl.querySelector('.dash-activity-panel')).not.toBeNull();
+
+        const firstHealthRow = dashboardEl.querySelector<HTMLButtonElement>('.dash-health-row');
+        expect(firstHealthRow).not.toBeNull();
+        firstHealthRow!.click();
+
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelector('.dash-loading')).toBeNull();
+            expect(dashboardEl.querySelector('.dash-health-chips')).not.toBeNull();
+        });
+
+        const activeChip = dashboardEl.querySelector<HTMLButtonElement>('.dash-health-chips .dash-toggle-chip.active');
+        expect(activeChip).not.toBeNull();
+        expect(activeChip!.textContent).toContain('Thiếu giọng đọc');
+
+        const legacyToggle = dashboardEl.querySelector<HTMLButtonElement>('.dash-legacy-toggle-btn');
+        expect(legacyToggle).not.toBeNull();
+        expect(legacyToggle!.getAttribute('aria-expanded')).toBe('false');
+        legacyToggle!.click();
+        expect(legacyToggle!.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('parses CSV and JSON import batches with orthography normalization and supports bulk actions & batch import modal (Group C)', async () => {
+        const csvParsed = parseDictionaryImportText(
+            '\uFEFFTiếng Việt,Tiếng Xơ Đăng,Chủ đề\n"mặt trời, ánh nắng",lěm,Thiên nhiên\n,thiếu nghĩa,\ncon suối,đak,Thiên nhiên'
+        );
+        expect(csvParsed.error).toBeUndefined();
+        expect(csvParsed.items).toHaveLength(2);
+        expect(csvParsed.skipped).toBe(1);
+        expect(csvParsed.normalizedCount).toBe(1);
+        expect(csvParsed.items[0].viet).toBe('mặt trời, ánh nắng');
+        expect(csvParsed.items[0].ethnic).toBe('lĕm');
+
+        const jsonParsed = parseDictionaryImportText(
+            JSON.stringify([{ viet: 'ngọn núi', ethnic: 'ngok', pronunciation: 'ngok' }])
+        );
+        expect(jsonParsed.items).toHaveLength(1);
+        expect(jsonParsed.items[0].viet).toBe('ngọn núi');
+
+        const fixtures = makeFixtures();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                let data: unknown = fixtures.overview;
+                if (url.endsWith('p0-qa.json')) data = fixtures.p0Qa;
+                else if (url.endsWith('kwic.json')) data = fixtures.kwic;
+                else if (url.endsWith('tudien.json')) data = fixtures.tudien;
+                return {
+                    ok: true,
+                    json: async () => data
+                } as Response;
+            })
+        );
+
+        setLocalPreviewUnlocked(true);
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+
+        dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelector('.dash-loading')).toBeNull();
+            expect(dashboardEl.querySelectorAll('.dash-td-check .dash-checkbox').length).toBeGreaterThan(0);
+        });
+
+        const firstCheckbox = dashboardEl.querySelector<HTMLInputElement>('.dash-td-check .dash-checkbox')!;
+        firstCheckbox.checked = true;
+        firstCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+
+        const bulkBar = dashboardEl.querySelector<HTMLElement>('.dash-bulk-bar')!;
+        expect(bulkBar.style.display).toBe('flex');
+        expect(bulkBar.textContent).toContain('Đã chọn 1 mục');
+
+        const verifyBtn = Array.from(bulkBar.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Xác thực')
+        )!;
+        verifyBtn.click();
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelector<HTMLElement>('.dash-bulk-bar')?.style.display).toBe('none');
+        });
+
+        const importBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Nhập hàng loạt')
+        )!;
+        importBtn.click();
+
+        const importModal = document.querySelector<HTMLFormElement>('body > .dash-modal-backdrop.open form')!;
+        expect(importModal).not.toBeNull();
+        const textarea = importModal.querySelector<HTMLTextAreaElement>('textarea')!;
+        textarea.value = 'Tiếng Việt,Tiếng Xơ Đăng\nchim đại bàng,klăng';
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+
+        expect(importModal.textContent).toContain('1 mục hợp lệ');
+        importModal.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        await vi.waitFor(() => {
+            expect(dashboardEl.textContent).toContain('chim đại bàng');
+            expect(dashboardEl.textContent).toContain('klăng');
+        });
     });
 });

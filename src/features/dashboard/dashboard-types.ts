@@ -5,7 +5,35 @@ export type ContentSubTabId = 'quiz' | 'game' | 'chat';
 export type ContributionFilterStatus = 'pending' | 'approved' | 'rejected' | 'all';
 export type EntryKindValue = 'word' | 'phrase' | 'sentence';
 export type EntryKindFilter = 'ALL' | EntryKindValue;
+export type DictionaryHealthFilter =
+    | 'ALL'
+    | 'MISSING_AUDIO'
+    | 'MISSING_PRONUNCIATION'
+    | 'MISSING_EXAMPLE'
+    | 'PENDING_REVIEW';
 export type CloudSyncStatus = 'local' | 'configured' | 'synced' | 'fallback';
+
+export interface LiveRecentEntry {
+    id: number;
+    viet: string;
+    ethnic: string;
+    entryKind: EntryKindValue;
+    status: string;
+    updatedAt: string;
+}
+
+export interface LiveOverviewMetrics {
+    dictTotal: number;
+    dictWithAudio: number;
+    dictWithPronunciation: number;
+    dictWithExample: number;
+    dictVerified: number;
+    quizTotal: number;
+    gameTotal: number;
+    chatTotal: number;
+    recentEntries: LiveRecentEntry[];
+    fetchedAt: string;
+}
 
 export type DashboardDatasetName =
     | 'overview'
@@ -239,8 +267,10 @@ export interface DashboardUiState {
     tuDienKindFilter: EntryKindFilter;
     tuDienStatusFilter: string;
     tuDienAudioOnly: boolean;
+    tuDienHealthFilter: DictionaryHealthFilter;
     tuDienShowHidden: boolean;
     tuDienPage: number;
+    dictToolsExpanded: boolean;
     playingAudioId: string | null;
     unlocked: boolean;
     adminEmail: string | null;
@@ -249,6 +279,7 @@ export interface DashboardUiState {
     cloudSyncDetail: string;
     pendingContributionsCount: number | null;
     p0TotalCount: number | null;
+    liveMetrics: LiveOverviewMetrics | null;
 }
 
 export interface DashboardContext {
@@ -258,6 +289,7 @@ export interface DashboardContext {
     rerender: () => void;
     rerenderChrome: () => void;
     jumpToTab: (tab: DashboardTabId, configure?: (s: DashboardUiState) => void) => void;
+    exportCsv: () => void;
     stageEdit: (
         sheetKey: string,
         rowLabel: string,

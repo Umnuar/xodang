@@ -738,6 +738,51 @@ export async function submitSupabaseContribution(data: {
 
 const DICTIONARY_PUBLIC_COLUMNS = 'id,source_index,viet,ethnic,entry_kind,pronunciation,audio_url,example_viet,example_ethnic,is_hidden';
 
+export async function fetchSupabaseDictionaryEntriesSince(sinceIso: string): Promise<SupabaseDictionaryRow[]> {
+    const cleanSince = (sinceIso || '').trim();
+    if (!cleanSince) return [];
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) {
+        throw new Error('Chưa cấu hình kết nối máy chủ trực tuyến.');
+    }
+
+    const pageSize = 500;
+    const maxPages = 10;
+    const all: SupabaseDictionaryRow[] = [];
+
+    for (let page = 0; page < maxPages; page++) {
+        const start = page * pageSize;
+        const end = start + pageSize - 1;
+        const res = await fetchWithTimeout(
+            `${url}/rest/v1/dictionary_entries?select=${DICTIONARY_PUBLIC_COLUMNS}&updated_at=gt.${encodeURIComponent(cleanSince)}&order=updated_at.asc,id.asc`,
+            {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${anonKey}`,
+                    Range: `${start}-${end}`
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+        if (res.status === 416) {
+            break;
+        }
+        if (!res.ok) {
+            const msg = await parseErrorMessage(res, `Lỗi đồng bộ tăng dần (${res.status})`);
+            throw new Error(msg);
+        }
+        const text = await res.text();
+        const parsed = text ? (JSON.parse(text) as SupabaseDictionaryRow[]) : [];
+        const rows = Array.isArray(parsed) ? parsed : [];
+        if (rows.length === 0) break;
+        all.push(...rows);
+        if (rows.length < pageSize) break;
+    }
+
+    return all;
+}
+
 export async function fetchSupabaseDictionarySignature(): Promise<string | null> {
     if (!isSupabaseConfigured()) return null;
     const { url, anonKey } = getBaseConfig();
@@ -870,6 +915,128 @@ export async function fetchSupabaseChatFaqs(): Promise<SupabaseChatFaqRow[]> {
     return Array.isArray(rows) ? rows : [];
 }
 
+export type SupabaseDictionaryHealthFilter =
+    | 'ALL'
+    | 'MISSING_AUDIO'
+    | 'MISSING_PRONUNCIATION'
+    | 'MISSING_EXAMPLE'
+    | 'PENDING_REVIEW';
+
+export interface SupabaseRecentDictionaryItem {
+    id: number;
+    viet: string;
+    ethnic: string;
+    entry_kind: EntryKindOption;
+    status: string;
+    updated_at: string;
+}
+
+export interface SupabaseLiveOverviewMetrics {
+    dictTotal: number;
+    dictWithAudio: number;
+    dictWithPronunciation: number;
+    dictWithExample: number;
+    dictVerified: number;
+    quizTotal: number;
+    gameTotal: number;
+    chatTotal: number;
+    recentEntries: SupabaseRecentDictionaryItem[];
+    fetchedAt: string;
+}
+
+async function headTableCount(pathWithFilter: string, token: string, url: string, anonKey: string): Promise<number | null> {
+    try {
+        const res = await fetchWithTimeout(
+            `${url}/rest/v1/${pathWithFilter}`,
+            {
+                method: 'HEAD',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`,
+                    Prefer: 'count=exact'
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+        if (!res.ok) return null;
+        return parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
+    } catch {
+        return null;
+    }
+}
+
+export async function fetchSupabaseLiveOverviewMetrics(): Promise<SupabaseLiveOverviewMetrics | null> {
+    if (!isSupabaseConfigured()) return null;
+    const { url, anonKey } = getBaseConfig();
+    if (!url || !anonKey) return null;
+
+    const token = isAdminAuthenticated()
+        ? await getAdminBearerToken().catch(() => anonKey)
+        : anonKey;
+
+    const [
+        dictTotal,
+        dictWithAudio,
+        dictWithPronunciation,
+        dictWithExample,
+        dictVerified,
+        quizTotal,
+        gameTotal,
+        chatTotal,
+        recentRes
+    ] = await Promise.all([
+        headTableCount('dictionary_entries?select=id&is_hidden=eq.false', token, url, anonKey),
+        headTableCount('dictionary_entries?select=id&is_hidden=eq.false&audio_url=neq.', token, url, anonKey),
+        headTableCount('dictionary_entries?select=id&is_hidden=eq.false&pronunciation=neq.', token, url, anonKey),
+        headTableCount('dictionary_entries?select=id&is_hidden=eq.false&example_viet=neq.', token, url, anonKey),
+        headTableCount('dictionary_entries?select=id&is_hidden=eq.false&status=eq.DA_XAC_THUC_DA_NGUON', token, url, anonKey),
+        headTableCount('quiz_items?select=id', token, url, anonKey),
+        headTableCount('game_items?select=id', token, url, anonKey),
+        headTableCount('chat_faqs?select=id', token, url, anonKey),
+        fetchWithTimeout(
+            `${url}/rest/v1/dictionary_entries?select=id,viet,ethnic,entry_kind,status,updated_at&is_hidden=eq.false&order=updated_at.desc,id.desc&limit=10`,
+            {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        ).catch(() => null)
+    ]);
+
+    if (dictTotal === null && quizTotal === null && gameTotal === null && chatTotal === null) {
+        return null;
+    }
+
+    let recentEntries: SupabaseRecentDictionaryItem[] = [];
+    if (recentRes && recentRes.ok) {
+        try {
+            const text = await recentRes.text();
+            const parsed = text ? (JSON.parse(text) as SupabaseRecentDictionaryItem[]) : [];
+            if (Array.isArray(parsed)) {
+                recentEntries = parsed;
+            }
+        } catch {
+            recentEntries = [];
+        }
+    }
+
+    return {
+        dictTotal: dictTotal ?? 0,
+        dictWithAudio: dictWithAudio ?? 0,
+        dictWithPronunciation: dictWithPronunciation ?? 0,
+        dictWithExample: dictWithExample ?? 0,
+        dictVerified: dictVerified ?? 0,
+        quizTotal: quizTotal ?? 0,
+        gameTotal: gameTotal ?? 0,
+        chatTotal: chatTotal ?? 0,
+        recentEntries,
+        fetchedAt: new Date().toISOString()
+    };
+}
+
 export interface SupabaseDictionaryPageParams {
     page: number;
     pageSize: number;
@@ -877,6 +1044,7 @@ export interface SupabaseDictionaryPageParams {
     kind?: EntryKindOption | 'ALL';
     status?: string;
     audioOnly?: boolean;
+    healthFilter?: SupabaseDictionaryHealthFilter;
     showHidden?: boolean;
 }
 
@@ -907,6 +1075,15 @@ export async function fetchSupabaseDictionaryPage(
     }
     if (params.audioOnly) {
         queryParts.push('audio_url=neq.');
+    }
+    if (params.healthFilter === 'MISSING_AUDIO') {
+        queryParts.push('audio_url=eq.');
+    } else if (params.healthFilter === 'MISSING_PRONUNCIATION') {
+        queryParts.push('pronunciation=eq.');
+    } else if (params.healthFilter === 'MISSING_EXAMPLE') {
+        queryParts.push('example_viet=eq.');
+    } else if (params.healthFilter === 'PENDING_REVIEW') {
+        queryParts.push('status=neq.DA_XAC_THUC_DA_NGUON');
     }
     if (params.kind && params.kind !== 'ALL') {
         queryParts.push(`entry_kind=eq.${encodeURIComponent(params.kind)}`);
@@ -1199,6 +1376,76 @@ export async function deleteSupabaseDictionaryEntry(id: number): Promise<void> {
             requireAdmin: true
         }
     );
+}
+
+export async function bulkCreateSupabaseDictionaryEntries(
+    entries: Array<Omit<SupabaseDictionaryRow, 'id' | 'created_at' | 'updated_at'>>
+): Promise<number> {
+    if (!Array.isArray(entries) || entries.length === 0) return 0;
+    const chunkSize = 200;
+    const nowIso = new Date().toISOString();
+    let inserted = 0;
+
+    for (let i = 0; i < entries.length; i += chunkSize) {
+        const chunk = entries.slice(i, i + chunkSize).map((entry) => ({
+            ...entry,
+            viet: entry.viet.normalize('NFC').trim(),
+            ethnic: entry.ethnic.normalize('NFC').trim(),
+            updated_at: nowIso
+        }));
+        await restRequest<void>('dictionary_entries', {
+            method: 'POST',
+            requireAdmin: true,
+            headers: { Prefer: 'return=minimal' },
+            body: chunk
+        });
+        inserted += chunk.length;
+    }
+
+    return inserted;
+}
+
+export async function bulkUpdateSupabaseDictionaryEntries(
+    ids: number[],
+    patch: Partial<Omit<SupabaseDictionaryRow, 'id'>>
+): Promise<number> {
+    const cleanIds = Array.from(new Set(ids.filter((id) => Number.isFinite(id) && id > 0)));
+    if (cleanIds.length === 0) return 0;
+    const chunkSize = 100;
+    const nowIso = new Date().toISOString();
+
+    for (let i = 0; i < cleanIds.length; i += chunkSize) {
+        const slice = cleanIds.slice(i, i + chunkSize);
+        const idList = slice.join(',');
+        await restRequest<void>(`dictionary_entries?id=in.(${idList})`, {
+            method: 'PATCH',
+            requireAdmin: true,
+            headers: { Prefer: 'return=minimal' },
+            body: {
+                ...patch,
+                updated_at: nowIso
+            }
+        });
+    }
+
+    return cleanIds.length;
+}
+
+export async function bulkDeleteSupabaseDictionaryEntries(ids: number[]): Promise<number> {
+    const cleanIds = Array.from(new Set(ids.filter((id) => Number.isFinite(id) && id > 0)));
+    if (cleanIds.length === 0) return 0;
+    const chunkSize = 100;
+
+    for (let i = 0; i < cleanIds.length; i += chunkSize) {
+        const slice = cleanIds.slice(i, i + chunkSize);
+        const idList = slice.join(',');
+        await restRequest<void>(`dictionary_entries?id=in.(${idList})`, {
+            method: 'DELETE',
+            requireAdmin: true
+        });
+    }
+
+    return cleanIds.length;
 }
 
 export async function createSupabaseQuizItem(item: SupabaseQuizRow): Promise<SupabaseQuizRow> {

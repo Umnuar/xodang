@@ -1,4 +1,7 @@
 import {
+    bulkCreateSupabaseDictionaryEntries,
+    bulkDeleteSupabaseDictionaryEntries,
+    bulkUpdateSupabaseDictionaryEntries,
     createSupabaseDictionaryEntry,
     deleteSupabaseDictionaryEntry,
     fetchSupabaseDictionaryPage,
@@ -10,6 +13,7 @@ import {
 } from '@/services/supabase.service';
 import type {
     DashboardContext,
+    DictionaryHealthFilter,
     DictionarySubTabId,
     EntryKindFilter,
     TuDienRow
@@ -45,6 +49,7 @@ import {
     wireSubtabListKeyboard
 } from '../dashboard-shared';
 import { inferEntryKindFromText, openDictionaryEntryModal } from './dictionary-modal';
+import { openDictionaryImportModal } from './dictionary-import-modal';
 import { renderP0Section } from './p0-section';
 import { renderKwicSection } from './kwic-tab';
 
@@ -135,6 +140,7 @@ function buildCloudPageCacheKey(ctx: DashboardContext): string {
         ctx.state.tuDienKindFilter,
         ctx.state.tuDienStatusFilter || 'ALL',
         ctx.state.tuDienAudioOnly,
+        ctx.state.tuDienHealthFilter || 'ALL',
         ctx.state.tuDienShowHidden
     ]);
 }
@@ -197,15 +203,70 @@ async function renderDictionaryCrudPane(
         className: 'dash-btn dash-btn-sm'
     }, [iconNode('refresh-cw', 14), el('span', { textContent: 'Làm mới' })]);
 
+    const importBtn = el('button', {
+        type: 'button',
+        className: 'dash-btn dash-btn-sm'
+    }, [iconNode('upload', 14), el('span', { textContent: 'Nhập hàng loạt' })]);
+
     const addBtn = el('button', {
         type: 'button',
         className: 'dash-btn dash-btn-primary'
     }, [iconNode('plus', 15), el('span', { textContent: 'Thêm từ / cụm từ / câu' })]);
 
-    headerActionSlot.replaceChildren(refreshBtn, addBtn);
+    headerActionSlot.replaceChildren(refreshBtn, importBtn, addBtn);
 
     const fallbackBannerHost = el('div');
     const tableHost = el('div');
+
+    const healthFilterDefs: Array<{ id: DictionaryHealthFilter; label: string }> = [
+        { id: 'MISSING_AUDIO', label: 'Thiếu giọng đọc' },
+        { id: 'MISSING_PRONUNCIATION', label: 'Thiếu phiên âm' },
+        { id: 'MISSING_EXAMPLE', label: 'Thiếu ví dụ' },
+        { id: 'PENDING_REVIEW', label: 'Cần rà soát' }
+    ];
+
+    const healthButtons: Array<{ id: DictionaryHealthFilter; btn: HTMLButtonElement }> = [];
+    const syncHealthChipUi = (): void => {
+        for (const item of healthButtons) {
+            const active = ctx.state.tuDienHealthFilter === item.id;
+            item.btn.className = active ? 'dash-toggle-chip active' : 'dash-toggle-chip';
+            item.btn.setAttribute('aria-pressed', String(active));
+        }
+    };
+
+    const healthChipsRow = el(
+        'div',
+        { className: 'dash-health-chips', role: 'group', 'aria-label': 'Lọc nhanh sức khỏe dữ liệu' },
+        [
+            el('span', { className: 'dash-health-chips-label', textContent: 'Lọc nhanh:' }),
+            ...healthFilterDefs.map((def) => {
+                const active = ctx.state.tuDienHealthFilter === def.id;
+                const btn = el(
+                    'button',
+                    {
+                        type: 'button',
+                        className: active ? 'dash-toggle-chip active' : 'dash-toggle-chip',
+                        'aria-pressed': String(active),
+                        onClick: () => {
+                            ctx.state.tuDienHealthFilter =
+                                ctx.state.tuDienHealthFilter === def.id ? 'ALL' : def.id;
+                            if (ctx.state.tuDienHealthFilter === 'MISSING_AUDIO' && ctx.state.tuDienAudioOnly) {
+                                ctx.state.tuDienAudioOnly = false;
+                                audioToggleBtn.className = 'dash-toggle-chip';
+                                audioToggleBtn.setAttribute('aria-pressed', 'false');
+                            }
+                            ctx.state.tuDienPage = 1;
+                            syncHealthChipUi();
+                            void loadAndRenderPage(false);
+                        }
+                    },
+                    [el('span', { textContent: def.label })]
+                );
+                healthButtons.push({ id: def.id, btn });
+                return btn;
+            })
+        ]
+    );
 
     const filterBar = el('div', { className: 'dash-filter-bar' }, [
         el('div', { className: 'dash-search-wrap' }, [
@@ -218,7 +279,7 @@ async function renderDictionaryCrudPane(
         hiddenToggleBtn
     ]);
 
-    host.replaceChildren(fallbackBannerHost, filterBar, tableHost);
+    host.replaceChildren(fallbackBannerHost, filterBar, healthChipsRow, tableHost);
 
     let baseRowsRef: TuDienRow[] | null = null;
     let localRows: TuDienRow[] = [];
@@ -308,8 +369,221 @@ async function renderDictionaryCrudPane(
             return;
         }
 
+        const selectedRows = new Map<string, TuDienRow>();
+        const rowKeyOf = (row: TuDienRow): string => (row.sbId ? `sb:${row.sbId}` : `loc:${row.i}`);
+        const rowCheckboxes: Array<{ key: string; row: TuDienRow; input: HTMLInputElement }> = [];
+        let bulkBusy = false;
+
+        const bulkBar = el('div', { className: 'dash-bulk-bar', style: { display: 'none' } });
+        const selectAllCheckbox = el('input', {
+            type: 'checkbox',
+            className: 'dash-checkbox',
+            'aria-label': 'Chọn tất cả mục từ trên trang này'
+        });
+
+        const executeBulkAction = async (action: 'verify' | 'hide' | 'unhide' | 'delete'): Promise<void> => {
+            if (bulkBusy || selectedRows.size === 0 || !ensureCanEdit()) return;
+            const targets = Array.from(selectedRows.values());
+
+            if (action === 'delete') {
+                const confirmed = await openDashboardConfirmModal({
+                    title: `Xóa ${formatNumber(targets.length)} mục từ đã chọn?`,
+                    message: 'Các mục từ đã chọn sẽ bị xóa khỏi Kho Từ điển. Thao tác này không thể hoàn tác.',
+                    confirmLabel: `Xóa ${formatNumber(targets.length)} mục`,
+                    danger: true
+                });
+                if (!confirmed) return;
+            }
+
+            bulkBusy = true;
+            syncBulkBar();
+            try {
+                if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                    const sbIds = targets.map((r) => r.sbId).filter((id): id is number => typeof id === 'number' && id > 0);
+                    if (sbIds.length === 0) {
+                        ctx.notify('Không có mục máy chủ nào để cập nhật hàng loạt.', 'warning');
+                        return;
+                    }
+                    if (action === 'verify') {
+                        await bulkUpdateSupabaseDictionaryEntries(sbIds, { status: 'DA_XAC_THUC_DA_NGUON' });
+                    } else if (action === 'hide') {
+                        await bulkUpdateSupabaseDictionaryEntries(sbIds, { is_hidden: true });
+                    } else if (action === 'unhide') {
+                        await bulkUpdateSupabaseDictionaryEntries(sbIds, { is_hidden: false });
+                    } else {
+                        await bulkDeleteSupabaseDictionaryEntries(sbIds);
+                    }
+                    invalidateCloudDictionaryCache();
+                    ctx.setCloudSyncStatus('synced');
+                    ctx.refreshAppData('dictionary', { skipPendingCount: true });
+                } else {
+                    for (const row of targets) {
+                        if (action === 'delete') {
+                            ctx.persisted.addedEntries = ctx.persisted.addedEntries.filter((x) => x.i !== row.i);
+                            ctx.persisted.tuDienEdits[row.i] = {
+                                ...(ctx.persisted.tuDienEdits[row.i] || { dakTo: row.d, status: row.st }),
+                                deleted: true
+                            };
+                            localRows = localRows.filter((r) => r.i !== row.i);
+                            localSearchIndex?.delete(row.i);
+                        } else if (action === 'verify') {
+                            row.st = 'DA_XAC_THUC_DA_NGUON';
+                            ctx.persisted.tuDienEdits[row.i] = {
+                                ...(ctx.persisted.tuDienEdits[row.i] || { dakTo: row.d, status: row.st }),
+                                status: 'DA_XAC_THUC_DA_NGUON'
+                            };
+                        } else {
+                            const nextHidden = action === 'hide';
+                            row.hidden = nextHidden;
+                            ctx.persisted.tuDienEdits[row.i] = {
+                                ...(ctx.persisted.tuDienEdits[row.i] || { dakTo: row.d, status: row.st }),
+                                hidden: nextHidden
+                            };
+                        }
+                    }
+                    const actionLabel =
+                        action === 'verify'
+                            ? 'Xác thực hàng loạt'
+                            : action === 'hide'
+                              ? 'Ẩn hàng loạt'
+                              : action === 'unhide'
+                                ? 'Hiện lại hàng loạt'
+                                : 'Xóa hàng loạt';
+                    ctx.stageEdit(
+                        'Tu_Dien',
+                        `${targets.length} mục từ`,
+                        'Thao_Tac_Hang_Loat',
+                        '',
+                        actionLabel,
+                        targets.slice(0, 3).map((r) => r.v).join(', ')
+                    );
+                    await ctx.savePersisted();
+                }
+
+                const verb =
+                    action === 'verify'
+                        ? 'Đã xác thực'
+                        : action === 'hide'
+                          ? 'Đã ẩn'
+                          : action === 'unhide'
+                            ? 'Đã hiện lại'
+                            : 'Đã xóa';
+                ctx.notify(`${verb} ${formatNumber(targets.length)} mục từ.`, action === 'delete' ? 'info' : 'success');
+                selectedRows.clear();
+                void loadAndRenderPage(true);
+            } catch (err: unknown) {
+                ctx.notify(err instanceof Error ? err.message : 'Không thể thực hiện thao tác hàng loạt.', 'error');
+            } finally {
+                bulkBusy = false;
+                syncBulkBar();
+            }
+        };
+
+        const syncBulkBar = (): void => {
+            const count = selectedRows.size;
+            selectAllCheckbox.checked = count > 0 && count === pageItems.length;
+            selectAllCheckbox.indeterminate = count > 0 && count < pageItems.length;
+            if (count === 0) {
+                bulkBar.style.display = 'none';
+                bulkBar.replaceChildren();
+                return;
+            }
+            bulkBar.style.display = 'flex';
+            bulkBar.replaceChildren(
+                el('span', { className: 'dash-bulk-count', textContent: `Đã chọn ${formatNumber(count)} mục` }),
+                el('div', { className: 'dash-chip-row' }, [
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'dash-btn dash-btn-primary dash-btn-sm',
+                            disabled: bulkBusy,
+                            onClick: () => void executeBulkAction('verify')
+                        },
+                        [iconNode('check', 14), el('span', { textContent: 'Xác thực' })]
+                    ),
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'dash-btn dash-btn-sm',
+                            disabled: bulkBusy,
+                            onClick: () => void executeBulkAction('hide')
+                        },
+                        [iconNode('eye-off', 14), el('span', { textContent: 'Ẩn' })]
+                    ),
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'dash-btn dash-btn-sm',
+                            disabled: bulkBusy,
+                            onClick: () => void executeBulkAction('unhide')
+                        },
+                        [iconNode('eye', 14), el('span', { textContent: 'Hiện lại' })]
+                    ),
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'dash-btn dash-btn-danger dash-btn-sm',
+                            disabled: bulkBusy,
+                            onClick: () => void executeBulkAction('delete')
+                        },
+                        [iconNode('trash-2', 14), el('span', { textContent: 'Xóa' })]
+                    ),
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'dash-btn dash-btn-sm',
+                            disabled: bulkBusy,
+                            textContent: 'Bỏ chọn',
+                            onClick: () => {
+                                selectedRows.clear();
+                                for (const item of rowCheckboxes) {
+                                    item.input.checked = false;
+                                }
+                                syncBulkBar();
+                            }
+                        }
+                    )
+                ])
+            );
+        };
+
+        selectAllCheckbox.addEventListener('change', () => {
+            if (selectAllCheckbox.checked) {
+                for (const item of rowCheckboxes) {
+                    item.input.checked = true;
+                    selectedRows.set(item.key, item.row);
+                }
+            } else {
+                selectedRows.clear();
+                for (const item of rowCheckboxes) {
+                    item.input.checked = false;
+                }
+            }
+            syncBulkBar();
+        });
+
         const tbody = el('tbody');
         for (const row of pageItems) {
+            const key = rowKeyOf(row);
+            const rowCheckbox = el('input', {
+                type: 'checkbox',
+                className: 'dash-checkbox',
+                'aria-label': `Chọn mục ${row.v}`
+            });
+            rowCheckbox.addEventListener('change', () => {
+                if (rowCheckbox.checked) {
+                    selectedRows.set(key, row);
+                } else {
+                    selectedRows.delete(key);
+                }
+                syncBulkBar();
+            });
+            rowCheckboxes.push({ key, row, input: rowCheckbox });
             const viCellNodes: HTMLElement[] = [
                 el('div', { className: 'dash-td-strong', textContent: row.v }),
                 el('div', { className: 'dash-chip-row dash-cell-tags' }, [
@@ -616,6 +890,7 @@ async function renderDictionaryCrudPane(
 
             tbody.appendChild(
                 el('tr', null, [
+                    el('td', { className: 'dash-td-check' }, [rowCheckbox]),
                     el('td', null, viCellNodes),
                     el('td', null, xdMetaNodes),
                     el('td', null, variantNodes),
@@ -634,6 +909,7 @@ async function renderDictionaryCrudPane(
         const table = el('table', { className: 'dash-table dash-table-dict' }, [
             el('thead', null, [
                 el('tr', null, [
+                    el('th', { className: 'dash-th-check' }, [selectAllCheckbox]),
                     el('th', { textContent: 'Tiếng Việt' }),
                     el('th', { textContent: 'Tiếng Xơ Đăng' }),
                     el('th', { textContent: 'Biến thể & Ví dụ' }),
@@ -661,6 +937,7 @@ async function renderDictionaryCrudPane(
                     el('h3', { className: 'dash-panel-title', textContent: 'Kho Từ điển chính' }),
                     el('span', { className: 'dash-pill', textContent: `${formatNumber(totalItems)} mục khớp bộ lọc` })
                 ]),
+                bulkBar,
                 el('div', { className: 'dash-table-wrap dash-table-flush' }, [table]),
                 pagination
             ])
@@ -672,11 +949,16 @@ async function renderDictionaryCrudPane(
         const statusFilter = ctx.state.tuDienStatusFilter || 'ALL';
         const kindFilter = ctx.state.tuDienKindFilter;
         const audioOnly = ctx.state.tuDienAudioOnly;
+        const healthFilter = ctx.state.tuDienHealthFilter || 'ALL';
         const showHidden = ctx.state.tuDienShowHidden;
 
         const filtered = localRows.filter((row) => {
             if (!showHidden && row.hidden) return false;
             if (audioOnly && !row.a) return false;
+            if (healthFilter === 'MISSING_AUDIO' && row.a) return false;
+            if (healthFilter === 'MISSING_PRONUNCIATION' && row.p) return false;
+            if (healthFilter === 'MISSING_EXAMPLE' && row.ev) return false;
+            if (healthFilter === 'PENDING_REVIEW' && row.st === 'DA_XAC_THUC_DA_NGUON') return false;
             if (kindFilter !== 'ALL' && (row.kind || 'word') !== kindFilter) return false;
             if (statusFilter !== 'ALL' && row.st !== statusFilter) return false;
             if (!query) return true;
@@ -733,6 +1015,7 @@ async function renderDictionaryCrudPane(
                 kind: ctx.state.tuDienKindFilter,
                 status: ctx.state.tuDienStatusFilter,
                 audioOnly: ctx.state.tuDienAudioOnly,
+                healthFilter: ctx.state.tuDienHealthFilter,
                 showHidden: ctx.state.tuDienShowHidden
             });
             if (seq !== pageRequestSeq || ctx.state.activeTab !== 'dictionary' || ctx.state.dictSubTab !== 'entries' || !host.isConnected) {
@@ -832,6 +1115,75 @@ async function renderDictionaryCrudPane(
                     await ctx.savePersisted();
                     localRows = [addedRow, ...localRows];
                     localSearchIndex?.set(addedRow.i, buildSearchBlob(addedRow));
+                }
+                ctx.state.tuDienPage = 1;
+                void loadAndRenderPage(true);
+            }
+        });
+    });
+
+    importBtn.addEventListener('click', () => {
+        if (!ensureCanEdit()) return;
+        openDictionaryImportModal({
+            notify: ctx.notify,
+            onImport: async (items) => {
+                if (isSupabaseConfigured() && isAdminAuthenticated()) {
+                    const inserted = await bulkCreateSupabaseDictionaryEntries(
+                        items.map((item) => ({
+                            source_index: null,
+                            viet: item.viet,
+                            ethnic: item.ethnic,
+                            entry_kind: item.kind,
+                            pronunciation: item.pronunciation,
+                            audio_url: item.audioUrl,
+                            example_viet: item.exampleViet,
+                            example_ethnic: item.exampleEthnic,
+                            topic: item.topic,
+                            dak_to_variant: item.dakTo,
+                            vov4_variant: item.vov4,
+                            status: item.status,
+                            is_hidden: false
+                        }))
+                    );
+                    invalidateCloudDictionaryCache();
+                    ctx.setCloudSyncStatus('synced');
+                    ctx.refreshAppData('dictionary', { skipPendingCount: true });
+                    ctx.notify(`Đã nhập thành công ${formatNumber(inserted)} mục từ lên máy chủ.`, 'success');
+                } else {
+                    const baseIdx = Date.now();
+                    const addedRows: TuDienRow[] = items.map((item, idx) => ({
+                        i: -(baseIdx + idx),
+                        v: item.viet,
+                        x: item.ethnic,
+                        kind: item.kind,
+                        p: item.pronunciation,
+                        a: item.audioUrl,
+                        ev: item.exampleViet,
+                        ex: item.exampleEthnic,
+                        t: item.topic,
+                        d: item.dakTo,
+                        b: item.vov4,
+                        s: [],
+                        f: 0,
+                        st: item.status,
+                        tr: 'Nhập hàng loạt trên máy',
+                        hidden: false
+                    }));
+                    ctx.persisted.addedEntries = [...addedRows, ...ctx.persisted.addedEntries];
+                    ctx.stageEdit(
+                        'Tu_Dien',
+                        `${addedRows.length} mục từ`,
+                        'Nhap_Hang_Loat',
+                        '(mới)',
+                        `Nhập ${addedRows.length} mục từ`,
+                        addedRows.slice(0, 3).map((r) => r.v).join(', ')
+                    );
+                    await ctx.savePersisted();
+                    localRows = [...addedRows, ...localRows];
+                    for (const row of addedRows) {
+                        localSearchIndex?.set(row.i, buildSearchBlob(row));
+                    }
+                    ctx.notify(`Đã nhập thành công ${formatNumber(addedRows.length)} mục từ trên máy.`, 'success');
                 }
                 ctx.state.tuDienPage = 1;
                 void loadAndRenderPage(true);
@@ -970,10 +1322,26 @@ export async function renderTuDienTab(container: HTMLElement, ctx: DashboardCont
     ];
 
     const subtabsBar = el('div', {
-        className: 'dash-subtabs',
+        className: 'dash-subtabs dash-subtabs-dict',
         role: 'tablist',
         'aria-label': 'Phân mục Kho Từ điển'
     });
+    const legacyToolsGroup = el('div', {
+        className: 'dash-legacy-tools-group'
+    });
+    const legacyToggleBtn = el(
+        'button',
+        {
+            type: 'button',
+            className: 'dash-btn dash-btn-sm dash-legacy-toggle-btn',
+            'aria-expanded': String(ctx.state.dictToolsExpanded || ctx.state.dictSubTab !== 'entries'),
+            onClick: () => {
+                ctx.state.dictToolsExpanded = !ctx.state.dictToolsExpanded;
+                syncLegacyToolsVisibility();
+            }
+        },
+        [iconNode('sliders', 14), el('span', { textContent: 'Dọn dữ liệu gốc' })]
+    );
     const subtabHost = el('div', {
         id: 'dashDictTabPanel',
         className: 'dash-stack-md',
@@ -982,6 +1350,12 @@ export async function renderTuDienTab(container: HTMLElement, ctx: DashboardCont
     });
 
     const tabButtons: HTMLButtonElement[] = [];
+
+    const syncLegacyToolsVisibility = (): void => {
+        const expanded = ctx.state.dictToolsExpanded || ctx.state.dictSubTab !== 'entries';
+        legacyToolsGroup.classList.toggle('expanded', expanded);
+        legacyToggleBtn.setAttribute('aria-expanded', String(expanded));
+    };
 
     const updateP0TabLabel = (remaining: number, total: number): void => {
         const p0Btn = tabButtons[1];
@@ -997,6 +1371,7 @@ export async function renderTuDienTab(container: HTMLElement, ctx: DashboardCont
             btn.setAttribute('aria-selected', String(isActive));
             btn.tabIndex = isActive ? 0 : -1;
         });
+        syncLegacyToolsVisibility();
         subtabHost.setAttribute('aria-labelledby', `dashDictTab-${ctx.state.dictSubTab}`);
 
         if (ctx.state.dictSubTab === 'p0') {
@@ -1026,13 +1401,22 @@ export async function renderTuDienTab(container: HTMLElement, ctx: DashboardCont
             onClick: () => {
                 if (ctx.state.dictSubTab !== def.id) {
                     ctx.state.dictSubTab = def.id;
+                    if (def.id !== 'entries') {
+                        ctx.state.dictToolsExpanded = true;
+                    }
                     renderActiveSubtab();
                 }
             }
         });
         tabButtons.push(btn);
-        subtabsBar.appendChild(btn);
+        if (def.id === 'entries') {
+            subtabsBar.appendChild(btn);
+        } else {
+            legacyToolsGroup.appendChild(btn);
+        }
     }
+    subtabsBar.appendChild(legacyToggleBtn);
+    subtabsBar.appendChild(legacyToolsGroup);
 
     wireSubtabListKeyboard(subtabsBar, (idx) => {
         const def = subtabDefs[idx];

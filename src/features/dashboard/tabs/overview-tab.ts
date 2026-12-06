@@ -1,20 +1,243 @@
 import { el, iconNode, formatNumber } from '../dashboard-dom';
-import {
-    buildTuDienDonutChart,
-    buildKwicBreakdownChart
-} from '../dashboard-charts';
+import { buildTuDienDonutChart } from '../dashboard-charts';
 import { getCachedKwicData, getCachedP0QaData } from '../dashboard-data.service';
+import { formatFriendlyEntryKind, formatFriendlyStatus } from '../dashboard-labels';
 import { computeVov4Coverage, countReviewedKwicP1, isKwicJudgmentReviewed } from '../dashboard-shared';
 import type {
     DashboardOverviewData,
-    DashboardContext
+    DashboardContext,
+    DictionaryHealthFilter
 } from '../dashboard-types';
 
-function formatGeneratedDate(raw: string): string {
-    if (!raw) return 'Cập nhật gần nhất';
+function formatGeneratedDate(raw: string, isLive: boolean): string {
+    if (!raw) return isLive ? 'Số liệu trực tuyến' : 'Cập nhật gần nhất';
     const parsed = new Date(raw);
-    if (Number.isNaN(parsed.getTime())) return 'Số liệu mới nhất';
+    if (Number.isNaN(parsed.getTime())) return isLive ? 'Số liệu trực tuyến' : 'Số liệu mới nhất';
+    if (isLive) {
+        return `Trực tuyến · ${parsed.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+    }
     return `Cập nhật: ${parsed.toLocaleDateString('vi-VN')}`;
+}
+
+function formatRelativeTime(raw: string): string {
+    if (!raw) return '';
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return '';
+    const diffMs = Date.now() - parsed.getTime();
+    if (diffMs < 60_000) return 'Vừa xong';
+    const diffMin = Math.floor(diffMs / 60_000);
+    if (diffMin < 60) return `${diffMin} phút trước`;
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return `${diffHour} giờ trước`;
+    return parsed.toLocaleDateString('vi-VN');
+}
+
+function buildHealthRow(
+    label: string,
+    count: number,
+    total: number,
+    missingLabel: string,
+    filter: DictionaryHealthFilter,
+    toneClass: string,
+    ctx: DashboardContext
+): HTMLElement {
+    const safeTotal = Math.max(1, total);
+    const pct = Math.min(100, Math.round((count / safeTotal) * 1000) / 10);
+    const missing = Math.max(0, total - count);
+
+    return el(
+        'button',
+        {
+            type: 'button',
+            className: 'dash-health-row',
+            onClick: () =>
+                ctx.jumpToTab('dictionary', (s) => {
+                    s.dictSubTab = 'entries';
+                    s.tuDienHealthFilter = filter;
+                    s.tuDienAudioOnly = false;
+                    s.tuDienStatusFilter = 'ALL';
+                    s.tuDienPage = 1;
+                })
+        },
+        [
+            el('div', { className: 'dash-health-row-top' }, [
+                el('span', { className: 'dash-health-label', textContent: label }),
+                el('span', {
+                    className: 'dash-health-stat',
+                    textContent: `${pct.toFixed(1)}% (${formatNumber(count)}/${formatNumber(total)})`
+                })
+            ]),
+            el('div', { className: 'dash-progress-track' }, [
+                el('div', {
+                    className: `dash-progress-fill ${toneClass}`,
+                    style: { width: `${Math.max(2, pct)}%` }
+                })
+            ]),
+            el('div', { className: 'dash-health-row-foot' }, [
+                el('span', {
+                    className: 'dash-kpi-meta',
+                    textContent: missing > 0 ? `Còn ${formatNumber(missing)} ${missingLabel} · Nhấn để lọc` : 'Đã hoàn thiện'
+                }),
+                iconNode('arrow-right', 13)
+            ])
+        ]
+    );
+}
+
+function buildHealthPanel(
+    overview: DashboardOverviewData,
+    tuDienTotal: number,
+    audioCount: number,
+    ctx: DashboardContext
+): HTMLElement {
+    const live = ctx.state.liveMetrics;
+    const verifiedStatic =
+        overview.tuDienStatus.find((b) => b.key === 'DA_XAC_THUC_DA_NGUON')?.count ?? 0;
+
+    const rows: HTMLElement[] = [
+        buildHealthRow(
+            'Có giọng đọc',
+            audioCount,
+            tuDienTotal,
+            'mục thiếu giọng đọc',
+            'MISSING_AUDIO',
+            'dash-progress-primary',
+            ctx
+        ),
+        buildHealthRow(
+            'Đã xác thực đa nguồn',
+            live ? live.dictVerified : verifiedStatic,
+            tuDienTotal,
+            'mục cần rà soát',
+            'PENDING_REVIEW',
+            'dash-progress-secondary',
+            ctx
+        )
+    ];
+
+    if (live) {
+        rows.splice(
+            1,
+            0,
+            buildHealthRow(
+                'Có phiên âm',
+                live.dictWithPronunciation,
+                tuDienTotal,
+                'mục thiếu phiên âm',
+                'MISSING_PRONUNCIATION',
+                'dash-progress-tertiary',
+                ctx
+            ),
+            buildHealthRow(
+                'Có câu ví dụ',
+                live.dictWithExample,
+                tuDienTotal,
+                'mục thiếu ví dụ',
+                'MISSING_EXAMPLE',
+                'dash-progress-primary',
+                ctx
+            )
+        );
+    }
+
+    return el('div', { className: 'dash-panel dash-health-panel' }, [
+        el('div', { className: 'dash-panel-head' }, [
+            el('div', null, [
+                el('h3', { className: 'dash-panel-title', textContent: 'Sức khỏe kho từ' }),
+                el('p', {
+                    className: 'dash-panel-sub',
+                    textContent: 'Nhấn vào từng tiêu chí để lọc nhanh các mục cần bổ sung.'
+                })
+            ])
+        ]),
+        el('div', { className: 'dash-health-list' }, rows)
+    ]);
+}
+
+function buildRecentActivityPanel(ctx: DashboardContext): HTMLElement {
+    const liveRecent = ctx.state.liveMetrics?.recentEntries ?? [];
+    const items: HTMLElement[] = [];
+
+    if (liveRecent.length > 0) {
+        for (const item of liveRecent) {
+            items.push(
+                el(
+                    'button',
+                    {
+                        type: 'button',
+                        className: 'dash-activity-item',
+                        onClick: () =>
+                            ctx.jumpToTab('dictionary', (s) => {
+                                s.dictSubTab = 'entries';
+                                s.tuDienSearch = item.viet;
+                                s.tuDienHealthFilter = 'ALL';
+                                s.tuDienPage = 1;
+                            })
+                    },
+                    [
+                        el('div', { className: 'dash-activity-main' }, [
+                            el('strong', { className: 'dash-activity-word', textContent: item.viet }),
+                            el('span', { className: 'dash-activity-sep', textContent: '→' }),
+                            el('span', { className: 'dash-activity-ethnic', textContent: item.ethnic })
+                        ]),
+                        el('div', { className: 'dash-activity-meta' }, [
+                            el('span', {
+                                className: 'dash-pill',
+                                textContent: formatFriendlyEntryKind(item.entryKind)
+                            }),
+                            el('span', {
+                                className: 'dash-pill dash-pill-secondary',
+                                textContent: formatFriendlyStatus(item.status)
+                            }),
+                            item.updatedAt
+                                ? el('span', {
+                                      className: 'dash-activity-time',
+                                      textContent: formatRelativeTime(item.updatedAt)
+                                  })
+                                : null
+                        ])
+                    ]
+                )
+            );
+        }
+    } else if (ctx.persisted.queue.length > 0) {
+        for (const qItem of ctx.persisted.queue.slice(0, 8)) {
+            items.push(
+                el('div', { className: 'dash-activity-item dash-activity-static' }, [
+                    el('div', { className: 'dash-activity-main' }, [
+                        el('strong', { className: 'dash-activity-word', textContent: qItem.rowId }),
+                        el('span', { className: 'dash-activity-sep', textContent: '·' }),
+                        el('span', { className: 'dash-activity-ethnic', textContent: qItem.newVal })
+                    ]),
+                    el('div', { className: 'dash-activity-meta' }, [
+                        el('span', { className: 'dash-pill', textContent: qItem.sheetLabel }),
+                        el('span', { className: 'dash-activity-time', textContent: qItem.ts })
+                    ])
+                ])
+            );
+        }
+    }
+
+    return el('div', { className: 'dash-panel dash-activity-panel' }, [
+        el('div', { className: 'dash-panel-head' }, [
+            el('div', null, [
+                el('h3', { className: 'dash-panel-title', textContent: 'Hoạt động gần đây' }),
+                el('p', {
+                    className: 'dash-panel-sub',
+                    textContent:
+                        liveRecent.length > 0
+                            ? '10 mục từ được thêm hoặc chỉnh sửa mới nhất trên hệ thống.'
+                            : 'Các thay đổi mới nhất của bạn sẽ hiển thị tại đây.'
+                })
+            ])
+        ]),
+        items.length > 0
+            ? el('div', { className: 'dash-activity-list' }, items)
+            : el('div', {
+                  className: 'dash-empty',
+                  textContent: 'Chưa có cập nhật mới nào được ghi nhận.'
+              })
+    ]);
 }
 
 export function renderOverviewTab(
@@ -24,10 +247,14 @@ export function renderOverviewTab(
 ): void {
     container.replaceChildren();
 
-    const tuDienTotal =
-        (overview.sheetCounts?.Tu_Dien ??
-            overview.tuDienStatus.reduce((acc, item) => acc + item.count, 0)) +
-        ctx.persisted.addedEntries.length;
+    const live = ctx.state.liveMetrics;
+    const tuDienTotal = live
+        ? live.dictTotal
+        : (overview.sheetCounts?.Tu_Dien ??
+              overview.tuDienStatus.reduce((acc, item) => acc + item.count, 0)) +
+          ctx.persisted.addedEntries.length;
+    const tuDienAudio = live ? live.dictWithAudio : overview.tuDienAudio;
+
     const cachedP0 = getCachedP0QaData();
     const p0Total =
         cachedP0?.p0.length ??
@@ -39,9 +266,9 @@ export function renderOverviewTab(
         cachedKwic?.length ??
         overview.sheetCounts?.Tu_Don_VOV4_KWIC_Cho_Duyet ??
         overview.kwicPriority.reduce((acc, item) => acc + item.count, 0);
-    const quizTotal = overview.sheetCounts?.Data_Tracnghiem ?? 221;
-    const gameTotal = overview.sheetCounts?.Game ?? 153;
-    const chatTotal = overview.sheetCounts?.Data_Chat ?? 39;
+    const quizTotal = live ? live.quizTotal : (overview.sheetCounts?.Data_Tracnghiem ?? 221);
+    const gameTotal = live ? live.gameTotal : (overview.sheetCounts?.Game ?? 153);
+    const chatTotal = live ? live.chatTotal : (overview.sheetCounts?.Data_Chat ?? 39);
     const missingGameCount = overview.gameStatus?.missingPrompt ?? 14;
 
     const p0FixedCount = cachedP0
@@ -51,10 +278,9 @@ export function renderOverviewTab(
         ? cachedKwic.filter((row) => isKwicJudgmentReviewed(ctx.persisted.kwicJudgments[row.stt], row.teacherInit)).length
         : Object.values(ctx.persisted.kwicJudgments).filter((judgment) => isKwicJudgmentReviewed(judgment)).length;
 
-    const pendingNum = ctx.state.pendingContributionsCount !== null
-        ? formatNumber(ctx.state.pendingContributionsCount)
-        : '—';
-    const pendingSub = ctx.state.pendingContributionsCount !== null
+    const pendingCount = ctx.state.pendingContributionsCount;
+    const pendingNum = pendingCount !== null ? formatNumber(pendingCount) : '—';
+    const pendingSub = pendingCount !== null
         ? 'Từ vựng & giọng đọc cộng đồng'
         : (ctx.state.isCloudMode ? 'Đăng nhập để xem hàng chờ' : 'Lưu trên máy cá nhân');
 
@@ -75,8 +301,62 @@ export function renderOverviewTab(
         ]),
         el('span', {
             className: 'dash-pill dash-pill-primary',
-            textContent: formatGeneratedDate(overview.generatedAt)
+            textContent: formatGeneratedDate(live ? live.fetchedAt : overview.generatedAt, Boolean(live))
         })
+    ]);
+
+    const quickActions = el('div', { className: 'dash-quick-actions', role: 'group', 'aria-label': 'Tác vụ nhanh' }, [
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'dash-btn dash-btn-primary dash-btn-sm',
+                onClick: () =>
+                    ctx.jumpToTab('dictionary', (s) => {
+                        s.dictSubTab = 'entries';
+                        s.tuDienHealthFilter = 'ALL';
+                    })
+            },
+            [iconNode('plus', 15), el('span', { textContent: 'Thêm từ mới' })]
+        ),
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'dash-btn dash-btn-sm',
+                onClick: () => ctx.jumpToTab('contributions')
+            },
+            [
+                iconNode('inbox', 15),
+                el('span', {
+                    textContent:
+                        pendingCount && pendingCount > 0
+                            ? `Duyệt ${formatNumber(pendingCount)} đóng góp`
+                            : 'Hàng chờ đóng góp'
+                })
+            ]
+        ),
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'dash-btn dash-btn-sm',
+                onClick: () =>
+                    ctx.jumpToTab('content', (s) => {
+                        s.contentSubTab = 'quiz';
+                    })
+            },
+            [iconNode('help-circle', 15), el('span', { textContent: 'Quản lý trắc nghiệm' })]
+        ),
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'dash-btn dash-btn-sm',
+                onClick: () => ctx.exportCsv()
+            },
+            [iconNode('file-spreadsheet', 15), el('span', { textContent: 'Xuất bảng tính' })]
+        )
     ]);
 
     const kpiGrid = el('div', { className: 'dash-kpi-grid' }, [
@@ -104,6 +384,7 @@ export function renderOverviewTab(
                 onClick: () =>
                     ctx.jumpToTab('dictionary', (s) => {
                         s.dictSubTab = 'entries';
+                        s.tuDienHealthFilter = 'ALL';
                     })
             },
             [
@@ -114,7 +395,7 @@ export function renderOverviewTab(
                 el('span', { className: 'dash-kpi-num', textContent: formatNumber(tuDienTotal) }),
                 el('span', {
                     className: 'dash-kpi-meta',
-                    textContent: `${formatNumber(overview.tuDienAudio)} mục có phát âm`
+                    textContent: `${formatNumber(tuDienAudio)} mục có phát âm`
                 })
             ]
         ),
@@ -126,6 +407,7 @@ export function renderOverviewTab(
                 onClick: () =>
                     ctx.jumpToTab('dictionary', (s) => {
                         s.dictSubTab = 'kwic';
+                        s.dictToolsExpanded = true;
                     })
             },
             [
@@ -191,6 +473,7 @@ export function renderOverviewTab(
                 ctx.jumpToTab('dictionary', (nextState) => {
                     nextState.dictSubTab = 'entries';
                     nextState.tuDienStatusFilter = statusKey;
+                    nextState.tuDienHealthFilter = 'ALL';
                     nextState.tuDienPage = 1;
                 });
             }
@@ -211,28 +494,14 @@ export function renderOverviewTab(
 
     const chartsGrid = el('div', { className: 'dash-charts-grid' }, [
         donutHost,
-        buildKwicBreakdownChart(
-            overview,
-            (prio) => {
-                ctx.jumpToTab('dictionary', (nextState) => {
-                    nextState.dictSubTab = 'kwic';
-                    nextState.kwicPriorityFilter = prio;
-                    nextState.kwicOriginFilter = 'ALL';
-                    nextState.kwicPage = 1;
-                });
-            },
-            (origin) => {
-                ctx.jumpToTab('dictionary', (nextState) => {
-                    nextState.dictSubTab = 'kwic';
-                    nextState.kwicOriginFilter = origin;
-                    nextState.kwicPriorityFilter = 'ALL';
-                    nextState.kwicPage = 1;
-                });
-            }
-        )
+        buildHealthPanel(overview, tuDienTotal, tuDienAudio, ctx)
     ]);
 
+    const recentPanel = buildRecentActivityPanel(ctx);
+
     container.appendChild(viewHead);
+    container.appendChild(quickActions);
     container.appendChild(kpiGrid);
     container.appendChild(chartsGrid);
+    container.appendChild(recentPanel);
 }

@@ -471,4 +471,53 @@ describe('dictionary-store and delta sync', () => {
         const current = await fetchDictionaryData();
         expect(current.some((e) => e.viet === 'từ cloud')).toBe(true);
     });
+
+    it('uses incremental sync when cloud signature advances without deletions and falls back on delete', async () => {
+        installMockIndexedDb();
+        await writeStoredCloudDictionary(
+            [
+                { viet: 'ăn', ethnic: 'ka', kind: 'word' },
+                { viet: 'nước', ethnic: 'đak', kind: 'word' }
+            ],
+            '2:2:2026-12-06T10:00:00Z'
+        );
+
+        vi.spyOn(supabaseService, 'isSupabaseConfigured').mockReturnValue(true);
+        vi.spyOn(supabaseService, 'fetchSupabaseDictionarySignature').mockResolvedValueOnce('3:3:2026-12-06T11:00:00Z');
+        const deltaSpy = vi.spyOn(supabaseService, 'fetchSupabaseDictionaryEntriesSince').mockResolvedValueOnce([
+            {
+                id: 3,
+                viet: 'lửa',
+                ethnic: 'ủn',
+                pronunciation: 'ủn',
+                audio_url: '',
+                example_viet: '',
+                example_ethnic: '',
+                topic: '',
+                dak_to_variant: '',
+                vov4_variant: '',
+                status: 'DA_XAC_THUC_DA_NGUON',
+                entry_kind: 'word',
+                is_hidden: false,
+                source_index: null
+            }
+        ]);
+        const fullSpy = vi.spyOn(supabaseService, 'fetchSupabaseDictionaryEntries').mockResolvedValue([]);
+
+        const updatedBatches: number[] = [];
+        const off = onDictionaryUpdated((entries) => updatedBatches.push(entries.length));
+
+        const cached = await fetchDictionaryData();
+        expect(cached).toHaveLength(2);
+
+        await vi.waitFor(async () => {
+            expect(deltaSpy).toHaveBeenCalledWith('2026-12-06T10:00:00Z');
+            expect(fullSpy).not.toHaveBeenCalled();
+            expect(updatedBatches).toEqual([3]);
+            const stored = await readStoredCloudDictionary();
+            expect(stored?.entries.map((e) => e.viet)).toContain('lửa');
+            expect(stored?.signature).toBe('3:3:2026-12-06T11:00:00Z');
+        });
+        off();
+    });
 });

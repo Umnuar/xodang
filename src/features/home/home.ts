@@ -164,11 +164,62 @@ async function mountHome(): Promise<void> {
     const statExamples = document.getElementById('stat-examples');
     const statQuestions = document.getElementById('stat-questions');
 
+    const offlinePopoverWrap = document.getElementById('offline-popover-wrap');
+    const btnOfflinePopoverToggle = document.getElementById('btn-offline-popover-toggle') as HTMLButtonElement | null;
+    const offlineAudioPopover = document.getElementById('offline-audio-popover');
+    const btnCloseOfflinePopover = document.getElementById('btn-close-offline-popover') as HTMLButtonElement | null;
+
     const btnDownload = document.getElementById('btn-download-offline') as HTMLButtonElement | null;
     const progressContainer = document.getElementById('download-progress-container');
     const progressBar = document.getElementById('download-progress-bar');
     const progressText = document.getElementById('download-progress-text');
     const downloadStatus = document.getElementById('download-status');
+
+    const closeOfflinePopover = (): void => {
+        if (!offlineAudioPopover || offlineAudioPopover.hidden) return;
+        offlineAudioPopover.hidden = true;
+        btnOfflinePopoverToggle?.setAttribute('aria-expanded', 'false');
+    };
+
+    const setOfflineTriggerState = (mode: 'idle' | 'downloading' | 'ready', label: string): void => {
+        if (!btnOfflinePopoverToggle) return;
+        btnOfflinePopoverToggle.classList.toggle('is-ready', mode === 'ready');
+        btnOfflinePopoverToggle.classList.toggle('is-downloading', mode === 'downloading');
+        btnOfflinePopoverToggle.title = label;
+        btnOfflinePopoverToggle.setAttribute('aria-label', label);
+        const iconName = mode === 'ready' ? 'check-circle' : mode === 'downloading' ? 'rotate-ccw' : 'download';
+        btnOfflinePopoverToggle.innerHTML = getLucideIcon(iconName, 'lucide-icon', 16);
+    };
+
+    const handleOfflineDocClick = (event: MouseEvent): void => {
+        if (!offlineAudioPopover || offlineAudioPopover.hidden) return;
+        if (offlinePopoverWrap && event.target instanceof Node && offlinePopoverWrap.contains(event.target)) {
+            return;
+        }
+        closeOfflinePopover();
+    };
+
+    const handleOfflineKeydown = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape' && offlineAudioPopover && !offlineAudioPopover.hidden) {
+            closeOfflinePopover();
+            btnOfflinePopoverToggle?.focus();
+        }
+    };
+
+    if (btnOfflinePopoverToggle && offlineAudioPopover) {
+        btnOfflinePopoverToggle.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const willOpen = offlineAudioPopover.hidden;
+            offlineAudioPopover.hidden = !willOpen;
+            btnOfflinePopoverToggle.setAttribute('aria-expanded', String(willOpen));
+        });
+        btnCloseOfflinePopover?.addEventListener('click', () => {
+            closeOfflinePopover();
+            btnOfflinePopoverToggle.focus();
+        });
+        document.addEventListener('click', handleOfflineDocClick);
+        document.addEventListener('keydown', handleOfflineKeydown);
+    }
 
     const voiceFallbackPanel = document.getElementById('voiceFallbackPanel') as HTMLElement | null;
     const voiceFallbackMessage = document.getElementById('voiceFallbackMessage') as HTMLElement | null;
@@ -246,6 +297,9 @@ async function mountHome(): Promise<void> {
             return;
         }
 
+        if (disposed || typeof document === 'undefined') {
+            return;
+        }
         const fragment = document.createDocumentFragment();
         currentSuggestionTerms.forEach((term, idx) => {
             const li = document.createElement('li');
@@ -297,6 +351,9 @@ async function mountHome(): Promise<void> {
         const chips = direction === 'viet_to_ethnic'
             ? VIET_QUICK_CHIPS
             : getEthnicQuickChips(dictionaryData);
+        if (disposed || typeof document === 'undefined') {
+            return;
+        }
         const fragment = document.createDocumentFragment();
         chips.forEach((chip) => {
             const btn = document.createElement('button');
@@ -953,6 +1010,7 @@ async function mountHome(): Promise<void> {
             cancelActiveSpeech();
             hideVoiceFallbackPanel();
             closeSuggestionsListbox();
+            closeOfflinePopover();
             resultDiv?.querySelectorAll('audio').forEach((audio) => {
                 if (!audio.paused) {
                     audio.pause();
@@ -970,6 +1028,9 @@ async function mountHome(): Promise<void> {
         disposed = true;
         latestSearchSeq++;
         closeSuggestionsListbox();
+        closeOfflinePopover();
+        document.removeEventListener('click', handleOfflineDocClick);
+        document.removeEventListener('keydown', handleOfflineKeydown);
         unsubscribeTab();
         unsubscribeDictionary();
         cancelActiveSpeech();
@@ -996,6 +1057,7 @@ async function mountHome(): Promise<void> {
         btnDownload.style.opacity = '1';
         btnDownload.disabled = true;
         downloadStatus.textContent = statusMessage;
+        setOfflineTriggerState('ready', `Đã sẵn sàng offline (${cached}/${total} âm thanh)`);
     }
 
     async function runOfflineAudioSync(): Promise<void> {
@@ -1010,6 +1072,7 @@ async function mountHome(): Promise<void> {
         }
 
         downloadingAudio = true;
+        setOfflineTriggerState('downloading', 'Đang tải gói phát âm ngoại tuyến...');
         btnDownload.disabled = true;
         btnDownload.style.opacity = '0.7';
         btnDownload.innerHTML = `${getLucideIcon('rotate-ccw', 'lucide-icon', 18)} <span>Đang chuẩn bị dữ liệu...</span>`;
@@ -1047,6 +1110,7 @@ async function mountHome(): Promise<void> {
                 btnDownload.style.borderColor = '';
                 btnDownload.innerHTML = `${getLucideIcon('download', 'lucide-icon', 18)} <span>Thử tải lại (${result.cached}/${result.total})</span>`;
                 downloadStatus.textContent = `Đã tải được ${result.cached}/${result.total} file âm thanh. Vui lòng thử lại khi mạng ổn định.`;
+                setOfflineTriggerState('idle', `Gói phát âm ngoại tuyến (${result.cached}/${result.total})`);
                 showToast(`Chỉ tải được ${result.cached}/${result.total} file âm thanh.`, 'warning');
             }
         } catch {
@@ -1057,6 +1121,7 @@ async function mountHome(): Promise<void> {
             btnDownload.style.color = '';
             btnDownload.style.borderColor = '';
             btnDownload.innerHTML = `${getLucideIcon('download', 'lucide-icon', 18)} <span>Thử tải lại</span>`;
+            setOfflineTriggerState('idle', 'Gói phát âm ngoại tuyến — nhấn để thử tải lại');
             showToast('Tải gói âm thanh offline thất bại. Vui lòng thử lại.', 'error');
         } finally {
             downloadingAudio = false;

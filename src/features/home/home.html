@@ -140,6 +140,65 @@
     <span class="summary-dot" aria-hidden="true">•</span>
     <span class="summary-item"><strong id="stat-questions">100+</strong> câu ôn tập</span>
     <span id="dictionary-count" style="display:none;">1000+ từ vựng chuẩn</span>
+
+    <div class="offline-popover-wrap" id="offline-popover-wrap">
+      <button type="button" id="btn-offline-popover-toggle" class="offline-trigger-btn"
+        aria-label="Gói phát âm ngoại tuyến" aria-expanded="false" aria-controls="offline-audio-popover"
+        title="Gói phát âm ngoại tuyến">
+        <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" x2="12" y1="15" y2="3" />
+        </svg>
+      </button>
+
+      <div id="offline-audio-popover" class="offline-download-card offline-popover-panel" role="dialog"
+        aria-label="Gói phát âm ngoại tuyến" hidden>
+        <div class="offline-card-header">
+          <div class="offline-card-icon" aria-hidden="true">
+            <svg class="lucide-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+          </div>
+          <div class="offline-card-info">
+            <strong class="offline-card-title">Gói phát âm ngoại tuyến</strong>
+            <span class="offline-card-desc" id="download-status">Tải toàn bộ âm thanh giọng đọc bản địa về máy để tra cứu khi mất mạng internet.</span>
+          </div>
+          <button type="button" id="btn-close-offline-popover" class="offline-popover-close" aria-label="Đóng">
+            <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="download-progress-container" id="download-progress-container" style="display: none;" role="progressbar"
+          aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="download-progress-header">
+            <span id="download-progress-text">Đang tải: 0/0 (0%)</span>
+            <span>Vui lòng không đóng trang...</span>
+          </div>
+          <div class="download-progress-track">
+            <div class="download-progress-bar" id="download-progress-bar"></div>
+          </div>
+        </div>
+
+        <button type="button" id="btn-download-offline" class="btn-download-offline" aria-label="Tải âm thanh offline">
+          <svg class="lucide-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" x2="12" y1="15" y2="3" />
+          </svg>
+          <span>Tải âm thanh offline (~9MB)</span>
+        </button>
+      </div>
+    </div>
   </div>
 
   <div class="suggestions-chips-container" aria-label="Gợi ý tra cứu nhanh">
@@ -185,43 +244,4 @@
       <div id="error" class="error" role="alert" hidden></div>
     </div>
   </section>
-
-  <div class="offline-download-card">
-    <div class="offline-card-header">
-      <div class="offline-card-icon" aria-hidden="true">
-        <svg class="lucide-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" x2="12" y1="15" y2="3" />
-        </svg>
-      </div>
-      <div class="offline-card-info">
-        <strong class="offline-card-title">Gói phát âm ngoại tuyến (Offline Audio Pack)</strong>
-        <span class="offline-card-desc" id="download-status">Tải toàn bộ âm thanh giọng đọc bản địa về máy để tra cứu
-          khi mất mạng internet.</span>
-      </div>
-    </div>
-
-    <div class="download-progress-container" id="download-progress-container" style="display: none;" role="progressbar"
-      aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-      <div class="download-progress-header">
-        <span id="download-progress-text">Đang tải: 0/0 (0%)</span>
-        <span>Vui lòng không đóng trang web...</span>
-      </div>
-      <div class="download-progress-track">
-        <div class="download-progress-bar" id="download-progress-bar"></div>
-      </div>
-    </div>
-
-    <button type="button" id="btn-download-offline" class="btn-download-offline" aria-label="Tải âm thanh offline">
-      <svg class="lucide-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-        <polyline points="7 10 12 15 17 10" />
-        <line x1="12" x2="12" y1="15" y2="3" />
-      </svg>
-      <span>Tải âm thanh offline (~9MB)</span>
-    </button>
-  </div>
 </section>

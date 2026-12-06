@@ -1962,8 +1962,12 @@ body.dark-mode .dash-ok-banner {
     }
 
     .dash-main-wrap {
-        padding: 1rem 0.9rem calc(2rem + env(safe-area-inset-bottom, 0px));
+        padding: 1rem 0.9rem calc(5.2rem + env(safe-area-inset-bottom, 0px));
         overflow-x: clip;
+    }
+
+    .dash-mobile-bottom-nav {
+        display: grid;
     }
 
     .dash-shared-keypad-bar {
@@ -2326,4 +2330,300 @@ body.dark-mode .dash-ok-banner {
     .dash-kpi-card:hover {
         transform: none;
     }
+}
+
+
+/* Group B: Quick actions, health panel, recent activity, legacy tools & mobile bottom nav */
+.dash-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.dash-health-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.dash-health-row {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.72rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.dash-health-row:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-surface);
+}
+
+.dash-health-row-top,
+.dash-health-row-foot {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.dash-health-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dash-health-stat {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.dash-progress-primary {
+    background: var(--color-primary);
+}
+
+.dash-progress-secondary {
+    background: var(--color-secondary);
+}
+
+.dash-progress-tertiary {
+    background: var(--color-tertiary, var(--color-primary));
+}
+
+.dash-activity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.dash-activity-item {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.62rem 0.85rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.85rem;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.dash-activity-item:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-surface);
+}
+
+.dash-activity-static {
+    cursor: default;
+}
+
+.dash-activity-main {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.dash-activity-word {
+    font-size: 0.88rem;
+    color: var(--text-primary);
+}
+
+.dash-activity-sep {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.dash-activity-ethnic {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--color-primary);
+}
+
+.dash-activity-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.dash-activity-time {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.dash-health-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.dash-health-chips-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-right: 0.15rem;
+}
+
+.dash-subtabs-dict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.dash-legacy-toggle-btn {
+    margin-left: auto;
+}
+
+.dash-legacy-tools-group {
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.dash-legacy-tools-group.expanded {
+    display: inline-flex;
+}
+
+.dash-mobile-bottom-nav {
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 35;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    padding: 0.35rem 0.25rem calc(0.4rem + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+}
+
+.dash-mobile-nav-item {
+    appearance: none;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-md);
+    padding: 0.35rem 0.25rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    min-height: 44px;
+}
+
+.dash-mobile-nav-item.active {
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+}
+
+.dash-mobile-nav-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dash-mobile-nav-badge {
+    position: absolute;
+    top: -5px;
+    right: -11px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--color-secondary);
+    color: #fff;
+    font-size: 0.64rem;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+}
+
+.dash-mobile-nav-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+
+/* Group C: Bulk selection bar & batch import modal */
+.dash-th-check,
+.dash-td-check {
+    width: 38px;
+    text-align: center;
+    padding-left: 0.75rem !important;
+    padding-right: 0.35rem !important;
+}
+
+.dash-checkbox {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.dash-bulk-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.65rem 1rem;
+    background: var(--color-primary-light);
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.dash-bulk-count {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--color-primary);
+}
+
+.dash-modal-lg {
+    max-width: 720px;
+}
+
+.dash-import-textarea {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.82rem;
+    min-height: 120px;
+}
+
+.dash-import-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 280px;
+    overflow: auto;
 }
