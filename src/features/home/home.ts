@@ -489,7 +489,7 @@ async function mountHome(): Promise<void> {
             btnAiTranslate.disabled = true;
             btnAiTranslate.classList.add('is-loading');
 
-            void requestAiTranslation(rawText, direction, latestTranslation)
+            void requestAiTranslation(rawText, direction, latestTranslation, dictionaryData)
                 .then((aiRes) => {
                     if (disposed || mySeq !== aiTranslationSeq) return;
                     latestDisplayedTranslationText = aiRes.translatedText;

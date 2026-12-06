@@ -1,5 +1,5 @@
 import { APP_CONFIG, isAllowedHttpsOrigin } from '@/shared/constants/config';
-import type { SearchDirection } from './dictionary.service';
+import { normalizeUnicodeNFC, stripDiacritics, type DictionaryEntry, type SearchDirection } from './dictionary.service';
 import type { TranslationResult } from './translation.service';
 
 export interface AiTranslationResponse {
@@ -21,10 +21,63 @@ export function clearAiTranslationCache(): void {
     sessionCache.clear();
 }
 
+export interface ParallelExample {
+    source: string;
+    target: string;
+}
+
+function tokenizeForSimilarity(text: string): Set<string> {
+    const folded = stripDiacritics(normalizeUnicodeNFC(text).toLowerCase());
+    const tokens = folded.match(/[a-z0-9]{2,}/g) || [];
+    return new Set(tokens);
+}
+
+export function selectRelevantExamples(
+    text: string,
+    direction: SearchDirection,
+    corpus: DictionaryEntry[] | undefined,
+    maxExamples = 5
+): ParallelExample[] {
+    if (!corpus || corpus.length === 0 || !text.trim()) return [];
+    const queryTokens = tokenizeForSimilarity(text);
+    if (queryTokens.size === 0) return [];
+
+    const scored: Array<{ score: number; source: string; target: string }> = [];
+    const seen = new Set<string>();
+
+    for (const entry of corpus) {
+        const exV = (entry.exampleViet || '').trim();
+        const exE = (entry.exampleEthnic || '').trim();
+        if (!exV || !exE || exV.length < 8 || exE.length < 8) continue;
+
+        const source = direction === 'ethnic_to_viet' ? exE : exV;
+        const target = direction === 'ethnic_to_viet' ? exV : exE;
+        const dedupeKey = `${source.toLowerCase()}||${target.toLowerCase()}`;
+        if (seen.has(dedupeKey)) continue;
+
+        const exTokens = tokenizeForSimilarity(source);
+        if (exTokens.size === 0) continue;
+
+        let overlap = 0;
+        for (const tok of exTokens) {
+            if (queryTokens.has(tok)) overlap += 1;
+        }
+        if (overlap === 0) continue;
+
+        const score = overlap / Math.sqrt(exTokens.size);
+        seen.add(dedupeKey);
+        scored.push({ score, source, target });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, maxExamples).map(({ source, target }) => ({ source, target }));
+}
+
 export async function requestAiTranslation(
     text: string,
     direction: SearchDirection,
-    offlineDraft?: TranslationResult | null
+    offlineDraft?: TranslationResult | null,
+    corpus?: DictionaryEntry[]
 ): Promise<AiTranslationResponse> {
     const endpoint = (APP_CONFIG.AI_TRANSLATE_URL || '').trim();
     if (!endpoint || !isAllowedHttpsOrigin(endpoint)) {
@@ -62,6 +115,8 @@ export async function requestAiTranslation(
         .slice(0, 100)
         .map(([source, target]) => ({ source, target }));
 
+    const examples = selectRelevantExamples(cleanText, direction, corpus, 5);
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
 
@@ -73,6 +128,7 @@ export async function requestAiTranslation(
                 text: cleanText,
                 direction,
                 glossary,
+                examples,
                 draft: offlineDraft && offlineDraft.mode !== 'unmatched' ? offlineDraft.translatedText : ''
             }),
             signal: controller.signal

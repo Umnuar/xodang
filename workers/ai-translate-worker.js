@@ -52,7 +52,7 @@ function buildCorsHeaders(request, env) {
     };
 }
 
-function buildPrompt(text, direction, glossary, draft) {
+function buildPrompt(text, direction, glossary, examples, draft) {
     const dirLabel =
         direction === 'ethnic_to_viet'
             ? 'tiếng Xơ Đăng sang tiếng Việt tự nhiên'
@@ -63,6 +63,14 @@ function buildPrompt(text, direction, glossary, draft) {
               .slice(0, 100)
               .map((g) => `- ${String(g.source || '').trim()} = ${String(g.target || '').trim()}`)
               .filter((line) => line.length > 5)
+              .join('\n')
+        : '';
+
+    const exampleLines = Array.isArray(examples)
+        ? examples
+              .slice(0, 5)
+              .map((ex) => `- ${String(ex.source || '').trim()} => ${String(ex.target || '').trim()}`)
+              .filter((line) => line.length > 8)
               .join('\n')
         : '';
 
@@ -82,6 +90,9 @@ function buildPrompt(text, direction, glossary, draft) {
     ].join('\n');
 
     const userParts = [`Văn bản gốc:\n${text}`];
+    if (exampleLines) {
+        userParts.push(`Một số câu ví dụ song ngữ mẫu trong kho từ điển (tham khảo văn phong & cấu trúc):\n${exampleLines}`);
+    }
     if (glossaryLines) {
         userParts.push(`Bảng đối chiếu từ điển đã tra sẵn:\n${glossaryLines}`);
     }
@@ -249,6 +260,7 @@ export default {
         const text = String(payload?.text || '').trim();
         const direction = payload?.direction === 'ethnic_to_viet' ? 'ethnic_to_viet' : 'viet_to_ethnic';
         const glossary = Array.isArray(payload?.glossary) ? payload.glossary : [];
+        const examples = Array.isArray(payload?.examples) ? payload.examples : [];
         const draft = typeof payload?.draft === 'string' ? payload.draft : '';
 
         if (!text || text.length > MAX_INPUT_CHARS) {
@@ -258,7 +270,7 @@ export default {
             );
         }
 
-        const prompt = buildPrompt(text, direction, glossary, draft);
+        const prompt = buildPrompt(text, direction, glossary, examples, draft);
         const providers = [callGemini, callGroq, callCloudflareAi];
         const diagnostics = [];
         let lastStatus = 503;

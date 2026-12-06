@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { translateText } from '@/services/translation.service';
+import { selectRelevantExamples } from '@/services/ai-translation.service';
 import type { DictionaryEntry } from '@/services/dictionary.service';
 
 const SAMPLE_CORPUS: DictionaryEntry[] = [
@@ -99,5 +100,26 @@ describe('Bidirectional Offline Translation Engine', () => {
         const res = translateText('tơdroăng hiăng chiâng', 'ethnic_to_viet', corpus);
         expect(res.mode).toBe('phrase');
         expect(res.translatedText).toBe('chuyện đã trở thành');
+    });
+
+    it('retrieves most relevant bilingual few-shot examples for AI RAG', () => {
+        const corpus: DictionaryEntry[] = [
+            {
+                viet: 'rừng',
+                ethnic: 'bri',
+                exampleViet: 'Họ đi vào rừng lấy củi.',
+                exampleEthnic: 'Vâi lăm tung bri xo long.'
+            },
+            {
+                viet: 'nhà',
+                ethnic: 'hnam',
+                exampleViet: 'Nhà của tôi ở gần suối.',
+                exampleEthnic: 'Hnam dêi á ối kơtêk đak.'
+            }
+        ];
+        const examples = selectRelevantExamples('Vâi lăm tung bri', 'ethnic_to_viet', corpus, 3);
+        expect(examples).toHaveLength(1);
+        expect(examples[0].source).toContain('tung bri');
+        expect(examples[0].target).toContain('đi vào rừng');
     });
 });
