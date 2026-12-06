@@ -191,6 +191,42 @@ alter table public.chat_faqs enable row level security;
 alter table public.p0_reviews enable row level security;
 alter table public.kwic_decisions enable row level security;
 
+grant usage on schema public to anon, authenticated, service_role;
+
+grant all on table
+    public.admin_users,
+    public.dictionary_entries,
+    public.contributions,
+    public.quiz_items,
+    public.game_items,
+    public.chat_faqs,
+    public.p0_reviews,
+    public.kwic_decisions
+to service_role;
+
+grant select on table
+    public.dictionary_entries,
+    public.quiz_items,
+    public.game_items,
+    public.chat_faqs
+to anon;
+
+grant insert on table public.contributions to anon;
+
+grant select on table public.admin_users to authenticated;
+
+grant select, insert, update, delete on table
+    public.dictionary_entries,
+    public.contributions,
+    public.quiz_items,
+    public.game_items,
+    public.chat_faqs,
+    public.p0_reviews,
+    public.kwic_decisions
+to authenticated;
+
+grant usage, select on all sequences in schema public to anon, authenticated, service_role;
+
 drop policy if exists admin_users_self_select on public.admin_users;
 create policy admin_users_self_select on public.admin_users
     for select to authenticated
