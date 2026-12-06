@@ -56,6 +56,22 @@ const CROSS_REF_REGEX = /^(?:dạng viết khác của|biến thể của|cách 
 // High-frequency Xơ Đăng VOV4 function words & journalistic phrases.
 // Checked ahead of ambiguous single-word homonyms so sentences read accurately.
 const VOV4_CORE_ETHNIC_TO_VIET: ReadonlyMap<string, string> = new Map([
+    ['rơngêi ting ting', 'hát dân ca'],
+    ['rơngê ting ting', 'hát dân ca'],
+    ['ngế nhân ưu tũ', 'Nghệ nhân Ưu tú'],
+    ['pơtê mơhriâm', 'nghỉ học'],
+    ['mơ\'nui măng tĩng', 'buổi tối rảnh rỗi'],
+    ['hnoăng cheăng', 'công việc'],
+    ['tơnêi têa', 'Nhà nước'],
+    ['pôk pơto', 'phong tặng'],
+    ['pêi pro', 'thực hiện'],
+    ['tơdjâk troh', 'liên quan đến'],
+    ['hnê mơhno', 'truyền dạy'],
+    ['mơhno', 'truyền dạy'],
+    ['mơhriâm', 'học tập'],
+    ['jâ', 'bà'],
+    ['liăn', 'tiền'],
+    ['lăm', 'đi'],
     ['túa lĕm tro', 'nét đẹp văn hóa'],
     ['túa lem tro', 'nét đẹp văn hóa'],
     ['hdrông kuăn ngo', 'đồng bào dân tộc thiểu số'],

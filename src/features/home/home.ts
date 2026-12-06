@@ -270,7 +270,8 @@ async function mountHome(): Promise<void> {
                     if (!item || typeof item !== 'object') continue;
                     const rec = item as { word?: string; autoVi?: string };
                     const w = (rec.word || '').normalize('NFC').replace(/[’‘ʼ`]/g, "'").trim().toLowerCase();
-                    const vi = (rec.autoVi || '').normalize('NFC').trim();
+                    const rawVi = (rec.autoVi || '').normalize('NFC').trim();
+                    const vi = rawVi.replace(/\s*\(gần âm[^)]*\)/gi, '').trim();
                     if (w && vi && !map.has(w)) {
                         map.set(w, vi);
                     }
