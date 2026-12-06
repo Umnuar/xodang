@@ -1,0 +1,12 @@
+name = "xodang-ai-translate"
+main = "ai-translate-worker.js"
+compatibility_date = "2026-01-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+GEMINI_MODEL = "gemini-2.5-flash"
+GROQ_MODEL = "llama-3.3-70b-versatile"
+CF_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+# ALLOWED_ORIGINS = "https://umnuar.github.io,http://localhost:3000"

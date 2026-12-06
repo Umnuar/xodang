@@ -72,6 +72,7 @@ export default defineConfig(({ command, mode }) => {
                         }
                         appendEnvOrigin(connectSources, getEnvValue('VITE_SUPABASE_URL'));
                         appendEnvOrigin(mediaSources, getEnvValue('VITE_SUPABASE_URL'));
+                        appendEnvOrigin(connectSources, getEnvValue('VITE_AI_TRANSLATE_URL'));
                         const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${TRANSFORMERS_CDN} ${TRANSFORMERS_CDN}/; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src ${mediaSources.join(' ')}; connect-src ${connectSources.join(' ')}; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data:;">`;
                         return html.replace(/<head(\s[^>]*)?>/i, (match) => `${match}\n    ${cspMeta}`);
                     }

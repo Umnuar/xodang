@@ -46,6 +46,7 @@ export const APP_CONFIG = {
     QUIZ_RANGE: 'Data_Tracnghiem!A2:H',
     CONTRIBUTE_URL: configuredContributeUrl,
     CONTRIBUTE_API_URL: configuredContributeApiUrl,
+    AI_TRANSLATE_URL: resolveAllowedEndpoint(viteEnv.VITE_AI_TRANSLATE_URL || nodeEnv.VITE_AI_TRANSLATE_URL),
     DATA_BASE_URL: stripTrailingSlashes(viteEnv.VITE_DATA_BASE_URL || nodeEnv.VITE_DATA_BASE_URL || './data'),
     AUDIO_BASE_URL: stripTrailingSlashes(viteEnv.VITE_AUDIO_BASE_URL || nodeEnv.VITE_AUDIO_BASE_URL || './audio'),
     AUDIO_CACHE_NAME: 'tudien-audio',

@@ -1373,3 +1373,24 @@ body.dark-mode .translator-pane-target {
         border-bottom: 1px solid var(--border-subtle);
     }
 }
+
+
+.translator-badge.is-ai {
+    background: linear-gradient(135deg, rgba(30, 126, 72, 0.16), rgba(37, 99, 235, 0.16));
+    color: var(--color-primary);
+}
+
+.translator-ai-btn {
+    border-color: rgba(30, 126, 72, 0.4);
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+}
+
+.translator-ai-btn.is-loading {
+    opacity: 0.7;
+    cursor: wait;
+}
+
+.translator-ai-btn.is-loading .lucide-icon {
+    animation: offlineSpin 1.1s linear infinite;
+}

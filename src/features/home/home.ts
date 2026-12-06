@@ -30,6 +30,7 @@ import {
     type AudioPackIndex
 } from '@/services/offline-sync.service';
 import { translateText, type TranslationResult } from '@/services/translation.service';
+import { isAiTranslationConfigured, requestAiTranslation } from '@/services/ai-translation.service';
 import { getLucideIcon } from '@/utils/icons';
 import { eventBus } from '@/utils/event-bus';
 
@@ -161,6 +162,7 @@ async function mountHome(): Promise<void> {
     const translationSegments = document.getElementById('translationSegments');
     const btnPlayTranslation = document.getElementById('btnPlayTranslation') as HTMLButtonElement | null;
     const btnCopyTranslation = document.getElementById('btnCopyTranslation') as HTMLButtonElement | null;
+    const btnAiTranslate = document.getElementById('btnAiTranslate') as HTMLButtonElement | null;
     const speechBtn = document.getElementById('speechButton');
     const resultDiv = document.getElementById('result');
     const errorDiv = document.getElementById('error');
@@ -249,6 +251,8 @@ async function mountHome(): Promise<void> {
     let disposed = false;
 
     let latestTranslation: TranslationResult | null = null;
+    let latestDisplayedTranslationText = '';
+    let aiTranslationSeq = 0;
     let activeTranslationAudio: HTMLAudioElement | null = null;
     let activeTranslationPlaybackSeq = 0;
     let vov4GlossaryMap: Map<string, string> | undefined;
@@ -350,8 +354,16 @@ async function mountHome(): Promise<void> {
     const renderTranslationOutput = (query: string, direction: SearchDirection): void => {
         if (!translationOutput) return;
         const trimmed = query.trim();
+        aiTranslationSeq += 1;
+        if (btnAiTranslate) {
+            const configured = isAiTranslationConfigured();
+            btnAiTranslate.hidden = !configured;
+            btnAiTranslate.disabled = !configured || !trimmed;
+            btnAiTranslate.classList.remove('is-loading');
+        }
         if (!trimmed) {
             latestTranslation = null;
+            latestDisplayedTranslationText = '';
             translationOutput.classList.add('is-placeholder');
             translationOutput.textContent =
                 direction === 'viet_to_ethnic'
@@ -375,6 +387,7 @@ async function mountHome(): Promise<void> {
         }
         const res = translateText(trimmed, direction, dictionaryData, vov4GlossaryMap);
         latestTranslation = res;
+        latestDisplayedTranslationText = res.mode === 'unmatched' ? '' : res.translatedText;
 
         translationOutput.classList.remove('is-placeholder');
         translationOutput.textContent =
@@ -488,14 +501,54 @@ async function mountHome(): Promise<void> {
 
     if (btnCopyTranslation) {
         btnCopyTranslation.addEventListener('click', () => {
-            const textToCopy = latestTranslation?.translatedText?.trim() || '';
-            if (!textToCopy || latestTranslation?.mode === 'unmatched') return;
+            const textToCopy = latestDisplayedTranslationText.trim();
+            if (!textToCopy) return;
             if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
                 void navigator.clipboard
                     .writeText(textToCopy)
                     .then(() => showToast('Đã sao chép bản dịch!', 'success'))
                     .catch(() => showToast('Không thể sao chép lúc này.', 'warning'));
             }
+        });
+    }
+
+    if (btnAiTranslate && wordInput && directionSelect) {
+        btnAiTranslate.hidden = !isAiTranslationConfigured();
+        btnAiTranslate.addEventListener('click', () => {
+            const rawText = wordInput.value.trim();
+            if (!rawText || !isAiTranslationConfigured()) return;
+            const direction = directionSelect.value as SearchDirection;
+            const mySeq = ++aiTranslationSeq;
+            btnAiTranslate.disabled = true;
+            btnAiTranslate.classList.add('is-loading');
+
+            void requestAiTranslation(rawText, direction, latestTranslation)
+                .then((aiRes) => {
+                    if (disposed || mySeq !== aiTranslationSeq) return;
+                    latestDisplayedTranslationText = aiRes.translatedText;
+                    if (translationOutput) {
+                        translationOutput.classList.remove('is-placeholder');
+                        translationOutput.textContent = aiRes.translatedText;
+                    }
+                    if (translationBadge) {
+                        translationBadge.hidden = false;
+                        translationBadge.className = 'translator-badge is-ai';
+                        translationBadge.textContent = aiRes.fromCache ? 'Dịch mượt AI (đã lưu)' : 'Dịch mượt bằng AI';
+                    }
+                    if (btnCopyTranslation) {
+                        btnCopyTranslation.disabled = false;
+                    }
+                })
+                .catch((err: unknown) => {
+                    if (disposed || mySeq !== aiTranslationSeq) return;
+                    const msg = err instanceof Error ? err.message : 'Không thể dịch bằng AI lúc này.';
+                    showToast(msg, 'warning');
+                })
+                .finally(() => {
+                    if (disposed || mySeq !== aiTranslationSeq) return;
+                    btnAiTranslate.classList.remove('is-loading');
+                    btnAiTranslate.disabled = !wordInput.value.trim();
+                });
         });
     }
 
