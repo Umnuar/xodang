@@ -4,6 +4,7 @@ export type EntryKind = 'word' | 'phrase';
 export interface DictionaryEntry {
     viet: string;
     ethnic: string;
+    vov4Variant?: string;
     pronunciation?: string;
     driveId?: string;
     exampleViet?: string;

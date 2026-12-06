@@ -447,6 +447,7 @@ function mapSupabaseDictRow(row: SupabaseDictionaryRow): DictionaryEntry {
         ethnic,
         kind: mappedKind
     };
+    if (row.vov4_variant) entry.vov4Variant = normalizeUnicodeNFC(row.vov4_variant).trim();
     if (row.pronunciation) entry.pronunciation = normalizeUnicodeNFC(row.pronunciation).trim();
     if (row.audio_url) entry.driveId = row.audio_url.trim();
     if (row.example_viet) entry.exampleViet = normalizeUnicodeNFC(row.example_viet).trim();

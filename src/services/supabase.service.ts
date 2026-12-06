@@ -736,7 +736,7 @@ export async function submitSupabaseContribution(data: {
     };
 }
 
-const DICTIONARY_PUBLIC_COLUMNS = 'id,source_index,viet,ethnic,entry_kind,pronunciation,audio_url,example_viet,example_ethnic,is_hidden';
+const DICTIONARY_PUBLIC_COLUMNS = 'id,source_index,viet,ethnic,vov4_variant,entry_kind,pronunciation,audio_url,example_viet,example_ethnic,is_hidden';
 
 export async function fetchSupabaseDictionaryEntriesSince(sinceIso: string): Promise<SupabaseDictionaryRow[]> {
     const cleanSince = (sinceIso || '').trim();

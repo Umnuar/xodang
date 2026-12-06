@@ -1090,3 +1090,286 @@ body.dark-mode .offline-download-card {
         padding: 1rem;
     }
 }
+
+
+/* Bidirectional 2-Pane Translator Workspace */
+.translator-shell {
+    gap: 0.85rem;
+}
+
+.translator-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg, 14px);
+    box-shadow: var(--shadow-sm);
+    overflow: visible;
+}
+
+:root.dark-mode .translator-box,
+body.dark-mode .translator-box {
+    background: var(--bg-surface-elevated);
+}
+
+.translator-lang-bar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.translator-lang-name {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--color-primary);
+    text-align: center;
+}
+
+.translator-swap-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-canvas, transparent);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.translator-swap-btn:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+    transform: rotate(180deg);
+}
+
+.translator-panes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.translator-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 175px;
+    padding: 0.85rem 1rem 0.75rem;
+}
+
+.translator-pane-source {
+    border-right: 1px solid var(--border-subtle);
+}
+
+.translator-pane-target {
+    background: rgba(30, 126, 72, 0.03);
+}
+
+:root.dark-mode .translator-pane-target,
+body.dark-mode .translator-pane-target {
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.translator-input-wrap {
+    flex: 1;
+    position: relative;
+}
+
+.translator-textarea {
+    width: 100%;
+    min-height: 92px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 1.08rem;
+    line-height: 1.55;
+    resize: none;
+    padding: 0.1rem 2rem 0.1rem 0;
+    outline: none;
+}
+
+.translator-textarea::placeholder {
+    color: var(--text-tertiary, var(--text-secondary));
+}
+
+.translator-target-head {
+    min-height: 22px;
+    display: flex;
+    align-items: center;
+    margin-bottom: 0.25rem;
+}
+
+.translator-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.translator-badge.is-exact {
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+}
+
+.translator-badge.is-phrase {
+    background: rgba(37, 99, 235, 0.12);
+    color: #2563eb;
+}
+
+.translator-badge.is-partial {
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+}
+
+.translator-badge.is-unmatched {
+    background: var(--border-subtle);
+    color: var(--text-secondary);
+}
+
+.translator-output {
+    flex: 1;
+    font-size: 1.12rem;
+    font-weight: 600;
+    line-height: 1.55;
+    color: var(--text-primary);
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+
+.translator-output.is-placeholder {
+    font-weight: 400;
+    color: var(--text-tertiary, var(--text-secondary));
+}
+
+.translator-segments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.6rem;
+}
+
+.translator-seg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.78rem;
+    line-height: 1.3;
+    cursor: default;
+}
+
+.translator-seg-chip.has-audio {
+    cursor: pointer;
+    border-color: rgba(30, 126, 72, 0.35);
+}
+
+.translator-seg-chip.has-audio:hover {
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+}
+
+.translator-seg-chip.is-unmatched {
+    border-style: dashed;
+    color: var(--text-secondary);
+    opacity: 0.85;
+}
+
+.translator-seg-audio {
+    display: inline-flex;
+    color: var(--color-primary);
+}
+
+.translator-pane-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.translator-foot-left {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.translator-char-count {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.translator-icon-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    border-radius: 50% !important;
+}
+
+.translator-submit-btn {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 1rem !important;
+    font-size: 0.88rem !important;
+}
+
+.translator-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 34px;
+    padding: 0 0.7rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.translator-action-btn:hover:not(:disabled) {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+}
+
+.translator-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.translator-action-btn.is-playing {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+}
+
+@media (max-width: 768px) {
+    .translator-panes {
+        grid-template-columns: 1fr;
+    }
+
+    .translator-pane {
+        min-height: 130px;
+    }
+
+    .translator-pane-source {
+        border-right: none;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+}
