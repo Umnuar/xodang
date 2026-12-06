@@ -255,37 +255,6 @@ async function mountHome(): Promise<void> {
     let aiTranslationSeq = 0;
     let activeTranslationAudio: HTMLAudioElement | null = null;
     let activeTranslationPlaybackSeq = 0;
-    let vov4GlossaryMap: Map<string, string> | undefined;
-    let vov4GlossaryLoading = false;
-
-    const ensureVov4GlossaryLoaded = (): void => {
-        if (vov4GlossaryMap || vov4GlossaryLoading || typeof fetch !== 'function') return;
-        vov4GlossaryLoading = true;
-        void fetch('./data/dashboard/kwic.json')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((rows: unknown) => {
-                if (!Array.isArray(rows)) return;
-                const map = new Map<string, string>();
-                for (const item of rows) {
-                    if (!item || typeof item !== 'object') continue;
-                    const rec = item as { word?: string; autoVi?: string };
-                    const w = (rec.word || '').normalize('NFC').replace(/[’‘ʼ`]/g, "'").trim().toLowerCase();
-                    const rawVi = (rec.autoVi || '').normalize('NFC').trim();
-                    const vi = rawVi.replace(/\s*\(gần âm[^)]*\)/gi, '').trim();
-                    if (w && vi && !map.has(w)) {
-                        map.set(w, vi);
-                    }
-                }
-                vov4GlossaryMap = map;
-                if (!disposed && wordInput && directionSelect && wordInput.value.trim()) {
-                    renderTranslationOutput(wordInput.value, directionSelect.value as SearchDirection);
-                }
-            })
-            .catch(() => {})
-            .finally(() => {
-                vov4GlossaryLoading = false;
-            });
-    };
 
     const stopTranslationAudio = (): void => {
         activeTranslationPlaybackSeq += 1;
@@ -383,10 +352,7 @@ async function mountHome(): Promise<void> {
             return;
         }
 
-        if (direction === 'ethnic_to_viet') {
-            ensureVov4GlossaryLoaded();
-        }
-        const res = translateText(trimmed, direction, dictionaryData, vov4GlossaryMap);
+        const res = translateText(trimmed, direction, dictionaryData);
         latestTranslation = res;
         latestDisplayedTranslationText = res.mode === 'unmatched' ? '' : res.translatedText;
 

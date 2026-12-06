@@ -298,8 +298,7 @@ function tokenizeInput(text: string): RawToken[] {
 export function translateText(
     rawInput: string,
     direction: SearchDirection,
-    corpus: DictionaryEntry[],
-    vov4Glossary?: ReadonlyMap<string, string>
+    corpus: DictionaryEntry[]
 ): TranslationResult {
     const sourceText = normalizeUnicodeNFC(rawInput || '').trim();
     if (!sourceText) {
@@ -328,15 +327,6 @@ export function translateText(
         const key = cleanPhraseKey(phrase);
         if (!key) return undefined;
         return GRAMMAR_FUNCTION_WORDS_ETHNIC_TO_VIET.get(key);
-    };
-
-    const lookupVov4Fallback = (phrase: string): string | undefined => {
-        if (direction !== 'ethnic_to_viet' || !vov4Glossary || vov4Glossary.size === 0) return undefined;
-        const key = cleanPhraseKey(phrase);
-        if (!key) return undefined;
-        const hit = vov4Glossary.get(key);
-        if (!hit || cleanPhraseKey(hit) === key) return undefined;
-        return hit;
     };
 
     // 1. Exact full-text match
@@ -487,14 +477,6 @@ export function translateText(
                     matchedSourcePhrase = candidatePhrase;
                     break;
                 }
-            }
-            const fallbackGloss = lookupVov4Fallback(candidatePhrase);
-            if (fallbackGloss) {
-                matchedEntry = undefined;
-                matchedResolvedGloss = fallbackGloss;
-                matchedWordSpan = span;
-                matchedSourcePhrase = candidatePhrase;
-                break;
             }
         }
 
