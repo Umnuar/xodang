@@ -1094,7 +1094,14 @@ body.dark-mode .offline-download-card {
 
 /* Bidirectional 2-Pane Translator Workspace */
 .translator-shell {
+    display: flex;
+    flex-direction: column;
     gap: 0.85rem;
+}
+
+.translator-shell .diacritics-bar {
+    border-top: none;
+    padding-top: 0;
 }
 
 .translator-box {
@@ -1388,11 +1395,21 @@ body.dark-mode .translator-pane-target {
 }
 
 .translator-icon-btn {
-    width: 36px !important;
-    height: 36px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
-    border-radius: 50% !important;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    min-height: 34px !important;
+    border-radius: var(--radius-sm) !important;
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.translator-icon-btn:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+    transform: none;
 }
 
 .translator-submit-btn {

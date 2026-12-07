@@ -23,6 +23,7 @@ export function createSuggestionButton(questionText: string, onClick: (q: string
 export function initChat(autoOpen: boolean = false): void {
     const chatToggleBtn = document.getElementById('chatToggleBtn');
     const closeChatBtn = document.getElementById('closeChatBtn');
+    const chatBackdrop = document.getElementById('chatBackdrop');
     const chatWindow = document.getElementById('chatWindow');
     const chatNotification = document.getElementById('chatNotification');
     const chatMessages = document.getElementById('chatMessages');
@@ -140,11 +141,13 @@ export function initChat(autoOpen: boolean = false): void {
         if (isChatOpen) {
             syncChatWindowInert(true);
             chatWindow.classList.add('active');
+            chatBackdrop?.classList.add('active');
             setHasOpenedChat(true);
             if (chatNotification) chatNotification.style.display = 'none';
             if (chatInput) chatInput.focus();
         } else {
             chatWindow.classList.remove('active');
+            chatBackdrop?.classList.remove('active');
             syncChatWindowInert(false);
             if ((returnFocus || wasFocusInside) && chatToggleBtn) {
                 chatToggleBtn.focus();
@@ -161,6 +164,10 @@ export function initChat(autoOpen: boolean = false): void {
 
     if (closeChatBtn) {
         closeChatBtn.addEventListener('click', () => toggleChat(false, true));
+    }
+
+    if (chatBackdrop) {
+        chatBackdrop.addEventListener('click', () => toggleChat(false, true));
     }
 
     document.addEventListener('keydown', (e: KeyboardEvent) => {
