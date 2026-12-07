@@ -1,6 +1,6 @@
 import { APP_CONFIG, isAllowedHttpsOrigin } from '@/shared/constants/config';
 import { normalizeUnicodeNFC, stripDiacritics, type DictionaryEntry, type SearchDirection } from './dictionary.service';
-import type { TranslationResult } from './translation.service';
+import { translateText, type TranslationResult } from './translation.service';
 
 export interface AiTranslationResponse {
     translatedText: string;
@@ -9,7 +9,9 @@ export interface AiTranslationResponse {
 }
 
 const sessionCache = new Map<string, { translatedText: string; provider: string }>();
-const MAX_CACHE_ENTRIES = 80;
+const sentenceCache = new Map<string, string>();
+const MAX_CACHE_ENTRIES = 240;
+const MAX_SENTENCE_CACHE_ENTRIES = 400;
 const AI_REQUEST_TIMEOUT_MS = 30_000;
 
 export function isAiTranslationConfigured(): boolean {
@@ -19,6 +21,51 @@ export function isAiTranslationConfigured(): boolean {
 
 export function clearAiTranslationCache(): void {
     sessionCache.clear();
+    sentenceCache.clear();
+}
+
+function splitSentencesForLock(text: string): string[] {
+    const clean = text.normalize('NFC').trim();
+    if (!clean) return [];
+    const parts = clean.match(/[^.!?…\r\n]+(?:[.!?…]+["”’']?|$)/gu) || [];
+    return parts.map((s) => s.trim()).filter((s) => s.length >= 4);
+}
+
+function recordAlignedSentences(direction: SearchDirection, source: string, translated: string): void {
+    const srcSentences = splitSentencesForLock(source);
+    const tgtSentences = splitSentencesForLock(translated);
+    if (srcSentences.length < 2 || srcSentences.length !== tgtSentences.length) return;
+    for (let i = 0; i < srcSentences.length; i += 1) {
+        const sKey = `${direction}::${srcSentences[i]}`;
+        if (sentenceCache.size >= MAX_SENTENCE_CACHE_ENTRIES) {
+            const oldest = sentenceCache.keys().next().value;
+            if (oldest) sentenceCache.delete(oldest);
+        }
+        sentenceCache.set(sKey, tgtSentences[i]);
+    }
+}
+
+function collectLockedSentences(direction: SearchDirection, source: string): ParallelExample[] {
+    const sentences = splitSentencesForLock(source);
+    if (sentences.length < 2) return [];
+    const locked: ParallelExample[] = [];
+    const seen = new Set<string>();
+    for (const s of sentences) {
+        const hit = sentenceCache.get(`${direction}::${s}`);
+        if (hit && !seen.has(s)) {
+            seen.add(s);
+            locked.push({ source: s, target: hit });
+        }
+    }
+    return locked.slice(0, 12);
+}
+
+function storeInSessionCache(cacheKey: string, value: { translatedText: string; provider: string }): void {
+    if (sessionCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = sessionCache.keys().next().value;
+        if (oldestKey) sessionCache.delete(oldestKey);
+    }
+    sessionCache.set(cacheKey, value);
 }
 
 export interface ParallelExample {
@@ -356,22 +403,13 @@ export function shouldAutoUpgradeToAi(
     return false;
 }
 
-export async function requestAiTranslation(
-    text: string,
+async function requestSingleAiBlock(
+    endpoint: string,
+    cleanText: string,
     direction: SearchDirection,
     offlineDraft?: TranslationResult | null,
     corpus?: DictionaryEntry[]
 ): Promise<AiTranslationResponse> {
-    const endpoint = (APP_CONFIG.AI_TRANSLATE_URL || '').trim();
-    if (!endpoint || !isAllowedHttpsOrigin(endpoint)) {
-        throw new Error('Chưa cấu hình máy chủ dịch AI.');
-    }
-
-    const cleanText = text.normalize('NFC').trim();
-    if (!cleanText) {
-        throw new Error('Vui lòng nhập nội dung cần dịch.');
-    }
-
     const cacheKey = `${direction}::${cleanText}`;
     const cached = sessionCache.get(cacheKey);
     if (cached) {
@@ -384,6 +422,18 @@ export async function requestAiTranslation(
 
     const glossary = buildMultiSenseGlossary(cleanText, direction, offlineDraft, corpus, 100);
     const examples = selectRelevantExamples(cleanText, direction, corpus, 5);
+    const lockedSentences = collectLockedSentences(direction, cleanText);
+
+    const requestBody: Record<string, unknown> = {
+        text: cleanText,
+        direction,
+        glossary,
+        examples,
+        draft: offlineDraft && offlineDraft.mode !== 'unmatched' ? offlineDraft.translatedText : ''
+    };
+    if (lockedSentences.length > 0) {
+        requestBody.lockedSentences = lockedSentences;
+    }
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
@@ -392,13 +442,7 @@ export async function requestAiTranslation(
         const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                text: cleanText,
-                direction,
-                glossary,
-                examples,
-                draft: offlineDraft && offlineDraft.mode !== 'unmatched' ? offlineDraft.translatedText : ''
-            }),
+            body: JSON.stringify(requestBody),
             signal: controller.signal
         });
 
@@ -416,11 +460,8 @@ export async function requestAiTranslation(
         }
 
         const provider = (payload?.provider || 'ai').trim();
-        if (sessionCache.size >= MAX_CACHE_ENTRIES) {
-            const oldestKey = sessionCache.keys().next().value;
-            if (oldestKey) sessionCache.delete(oldestKey);
-        }
-        sessionCache.set(cacheKey, { translatedText, provider });
+        storeInSessionCache(cacheKey, { translatedText, provider });
+        recordAlignedSentences(direction, cleanText, translatedText);
 
         return {
             translatedText,
@@ -435,4 +476,67 @@ export async function requestAiTranslation(
     } finally {
         clearTimeout(timeoutId);
     }
+}
+
+export async function requestAiTranslation(
+    text: string,
+    direction: SearchDirection,
+    offlineDraft?: TranslationResult | null,
+    corpus?: DictionaryEntry[]
+): Promise<AiTranslationResponse> {
+    const endpoint = (APP_CONFIG.AI_TRANSLATE_URL || '').trim();
+    if (!endpoint || !isAllowedHttpsOrigin(endpoint)) {
+        throw new Error('Chưa cấu hình máy chủ dịch AI.');
+    }
+
+    const cleanText = text.normalize('NFC').trim();
+    if (!cleanText) {
+        throw new Error('Vui lòng nhập nội dung cần dịch.');
+    }
+
+    const fullCacheKey = `${direction}::${cleanText}`;
+    const fullCached = sessionCache.get(fullCacheKey);
+    if (fullCached) {
+        return {
+            translatedText: fullCached.translatedText,
+            provider: fullCached.provider,
+            fromCache: true
+        };
+    }
+
+    // For multi-paragraph text, translate & cache each paragraph independently so editing
+    // one paragraph never re-translates or drifts already-correct untouched paragraphs.
+    const rawTokens = cleanText.split(/(\r?\n+)/);
+    const nonEmptyParagraphs = rawTokens.filter((part, idx) => idx % 2 === 0 && part.trim().length > 0);
+    if (nonEmptyParagraphs.length >= 2) {
+        let allFromCache = true;
+        let lastProvider = 'ai';
+        const outputParts: string[] = [];
+
+        for (let i = 0; i < rawTokens.length; i += 1) {
+            const part = rawTokens[i];
+            if (i % 2 === 1) {
+                outputParts.push(part);
+                continue;
+            }
+            const trimmedPart = part.trim();
+            if (!trimmedPart) continue;
+
+            const paraDraft = corpus && corpus.length > 0 ? translateText(trimmedPart, direction, corpus) : null;
+            const paraRes = await requestSingleAiBlock(endpoint, trimmedPart, direction, paraDraft, corpus);
+            if (!paraRes.fromCache) allFromCache = false;
+            lastProvider = paraRes.provider;
+            outputParts.push(paraRes.translatedText);
+        }
+
+        const joined = outputParts.join('').normalize('NFC').trim();
+        storeInSessionCache(fullCacheKey, { translatedText: joined, provider: lastProvider });
+        return {
+            translatedText: joined,
+            provider: lastProvider,
+            fromCache: allFromCache
+        };
+    }
+
+    return requestSingleAiBlock(endpoint, cleanText, direction, offlineDraft, corpus);
 }

@@ -282,6 +282,74 @@ describe('Phase 3 AI RAG Upgrades', () => {
             });
             expect(fetchMock).toHaveBeenCalledTimes(1);
         });
+
+        it('caches multi-paragraph translations per paragraph so editing one paragraph keeps untouched paragraphs verbatim', async () => {
+            setAiTranslateUrl('https://ai.example.com/translate');
+
+            const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+                const body = JSON.parse(String(init?.body || '{}')) as { text: string };
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        translatedText: `[AI:${body.text}]`,
+                        provider: 'gemini:gemini-2.5-flash'
+                    })
+                };
+            });
+            vi.stubGlobal('fetch', fetchMock);
+
+            const first = await requestAiTranslation(
+                'Đoạn một gốc.\n\nĐoạn hai đúng.\n\nĐoạn ba đúng.',
+                'viet_to_ethnic'
+            );
+            expect(first.translatedText).toBe('[AI:Đoạn một gốc.]\n\n[AI:Đoạn hai đúng.]\n\n[AI:Đoạn ba đúng.]');
+            expect(fetchMock).toHaveBeenCalledTimes(3);
+
+            // User edits ONLY paragraph 1 -> paragraphs 2 & 3 MUST stay frozen from cache (only 1 new AI call!)
+            const second = await requestAiTranslation(
+                'Đoạn một đã sửa.\n\nĐoạn hai đúng.\n\nĐoạn ba đúng.',
+                'viet_to_ethnic'
+            );
+            expect(second.translatedText).toBe('[AI:Đoạn một đã sửa.]\n\n[AI:Đoạn hai đúng.]\n\n[AI:Đoạn ba đúng.]');
+            expect(fetchMock).toHaveBeenCalledTimes(4);
+        });
+
+        it('passes lockedSentences for unchanged sentences when editing inside a single multi-sentence paragraph', async () => {
+            setAiTranslateUrl('https://ai.example.com/translate');
+
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        translatedText: 'Á lăm hok. Hngêi á ối kơtêk tea.',
+                        provider: 'gemini:gemini-2.5-flash'
+                    })
+                })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        translatedText: 'Á lăm tung bri. Hngêi á ối kơtêk tea.',
+                        provider: 'gemini:gemini-2.5-flash'
+                    })
+                });
+            vi.stubGlobal('fetch', fetchMock);
+
+            await requestAiTranslation('Tôi đi học. Nhà tôi ở gần suối.', 'viet_to_ethnic');
+            await requestAiTranslation('Tôi đi vào rừng. Nhà tôi ở gần suối.', 'viet_to_ethnic');
+
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            const [, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+            const secondBody = JSON.parse(String(secondInit.body)) as {
+                lockedSentences?: Array<{ source: string; target: string }>;
+            };
+            expect(secondBody.lockedSentences).toEqual([
+                { source: 'Nhà tôi ở gần suối.', target: 'Hngêi á ối kơtêk tea.' }
+            ]);
+        });
     });
 
     describe('worker buildPrompt', () => {

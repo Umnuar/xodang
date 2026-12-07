@@ -71,7 +71,7 @@ function buildCorsHeaders(request, env) {
     };
 }
 
-export function buildPrompt(text, direction, glossary, examples, draft) {
+export function buildPrompt(text, direction, glossary, examples, draft, lockedSentences = []) {
     const dirLabel =
         direction === 'ethnic_to_viet'
             ? 'tiếng Xơ Đăng sang tiếng Việt tự nhiên'
@@ -106,6 +106,14 @@ export function buildPrompt(text, direction, glossary, examples, draft) {
               .join('\n')
         : '';
 
+    const lockedLines = Array.isArray(lockedSentences)
+        ? lockedSentences
+              .slice(0, 12)
+              .map((item) => `- ${String(item?.source || '').trim()} => ${String(item?.target || '').trim()}`)
+              .filter((line) => line.length > 8)
+              .join('\n')
+        : '';
+
     const systemPrompt = [
         'Bạn là chuyên gia dịch thuật ngôn ngữ Xơ Đăng (Sedang, Tây Nguyên, Việt Nam) – tiếng Việt.',
         `Nhiệm vụ: Dịch chính xác, tự nhiên từ ${dirLabel}.`,
@@ -128,6 +136,11 @@ export function buildPrompt(text, direction, glossary, examples, draft) {
     }
     if (glossaryLines) {
         userParts.push(`Bảng đối chiếu từ điển đã tra sẵn:\n${glossaryLines}`);
+    }
+    if (lockedLines) {
+        userParts.push(
+            `Các câu không thay đổi đã có bản dịch ổn định (giữ nguyên sát bản dịch này cho đúng các câu tương ứng):\n${lockedLines}`
+        );
     }
     if (draft && typeof draft === 'string' && draft.trim()) {
         userParts.push(`Bản ghép thô tham khảo:\n${draft.trim()}`);
@@ -163,7 +176,7 @@ async function callGemini(prompt, env, diagnostics) {
                 systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
                 contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
                 generationConfig: {
-                    temperature: 0.2,
+                    temperature: 0,
                     maxOutputTokens: 1500
                 }
             })
@@ -202,7 +215,7 @@ async function callGroq(prompt, env, diagnostics) {
         },
         body: JSON.stringify({
             model,
-            temperature: 0.2,
+            temperature: 0,
             max_tokens: 1500,
             messages: [
                 { role: 'system', content: prompt.systemPrompt },
@@ -242,7 +255,7 @@ async function callCloudflareAi(prompt, env, diagnostics) {
                     { role: 'user', content: prompt.userPrompt }
                 ],
                 max_tokens: 1500,
-                temperature: 0.2
+                temperature: 0
             });
             const rawText =
                 typeof out?.response === 'string'
@@ -287,6 +300,7 @@ export default {
         const glossary = Array.isArray(payload?.glossary) ? payload.glossary : [];
         const examples = Array.isArray(payload?.examples) ? payload.examples : [];
         const draft = typeof payload?.draft === 'string' ? payload.draft : '';
+        const lockedSentences = Array.isArray(payload?.lockedSentences) ? payload.lockedSentences : [];
 
         if (!text || text.length > MAX_INPUT_CHARS) {
             return Response.json(
@@ -329,7 +343,7 @@ export default {
             );
         }
 
-        const prompt = buildPrompt(text, direction, glossary, examples, draft);
+        const prompt = buildPrompt(text, direction, glossary, examples, draft, lockedSentences);
         const providers = [callGemini, callGroq, callCloudflareAi];
         const diagnostics = [];
         let lastStatus = 503;
