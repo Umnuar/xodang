@@ -131,7 +131,10 @@ const PRIMARY_SENSE_PREFERENCES_ETHNIC_TO_VIET: ReadonlyMap<string, string> = ne
     ['klai', 'gì'],
     ['tíu', 'nơi'],
     ['chiêng', 'trở thành'],
-    ['chiâng', 'trở thành']
+    ['chiâng', 'trở thành'],
+    ['troh', 'đến'],
+    ['ngế', 'người'],
+    ['túa', 'nét']
 ]);
 
 function normalizeApostrophes(raw: string): string {

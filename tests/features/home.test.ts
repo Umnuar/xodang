@@ -50,7 +50,7 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         directionSelect.dispatchEvent(new Event('change'));
 
         const firstChipText = document.querySelector('#quickChipsList .suggest-chip')?.textContent;
-        expect(firstChipText).toBe('Bơ rơ ha');
+        expect(firstChipText).toBe('Bri');
 
         const cancelSpy = vi.fn();
         vi.spyOn(speechService, 'startSmartVietnameseSpeech').mockImplementation(async (cbs) => {
@@ -296,11 +296,11 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             expect(translationSegments.textContent).toContain('Nghĩa đồng âm khác');
             expect(translationSegments.textContent).toContain('thờ');
 
-            // 3. Free-form multi-word sentence -> debounced auto-upgrade via AI RAG
+            // 3. Free-form multi-word sentence -> debounced auto-upgrade via AI RAG (1400ms debounce)
             directionSelect.value = 'viet_to_ethnic';
             wordInput.value = 'tôi muốn đi vào rừng hôm nay';
             directionSelect.dispatchEvent(new Event('change'));
-            await vi.advanceTimersByTimeAsync(800);
+            await vi.advanceTimersByTimeAsync(1500);
             await Promise.resolve();
             await Promise.resolve();
             expect(aiSpy).toHaveBeenCalledTimes(1);
@@ -310,5 +310,60 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             (APP_CONFIG as unknown as Record<string, string>).AI_TRANSLATE_URL = originalAiUrl;
             vi.useRealTimers();
         }
+    });
+
+    it('collapses deduplicated segment chips on long paragraphs, prioritizes featured study cards, and uses authentic Xơ Đăng quick chips', async () => {
+        vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
+            { viet: 'Chào hỏi', ethnic: 'Koh eng', driveId: 'aud-koh-eng' },
+            { viet: 'cảm ơn', ethnic: 'Mơnê', driveId: 'aud-mone' },
+            { viet: 'nhà', ethnic: 'Hngêi', driveId: 'aud-hngei' },
+            { viet: 'Ăn cơm', ethnic: 'Ka hme', driveId: 'aud-kahme' },
+            { viet: 'trong', ethnic: 'tung' },
+            { viet: 'của', ethnic: 'dêi' },
+            { viet: 'mà', ethnic: 'ki' },
+            { viet: 'trường học', ethnic: 'hngêi trung', driveId: 'aud-school' },
+            { viet: 'tự hào', ethnic: 'hâk tơngăm' },
+            { viet: 'vui mừng', ethnic: 'hâk vâ' },
+            { viet: 'gìn giữ', ethnic: 'rak vế' },
+            { viet: 'học tập', ethnic: 'mơhriâm' },
+            { viet: 'đồng bào', ethnic: 'hdrông' },
+            { viet: 'công việc', ethnic: 'hnoăng cheăng' }
+        ]);
+
+        await initHome();
+        const wordInput = document.getElementById('word') as HTMLTextAreaElement;
+        const directionSelect = document.getElementById('direction') as HTMLSelectElement;
+        const searchForm = document.getElementById('searchForm') as HTMLFormElement;
+
+        expect(wordInput.getAttribute('spellcheck')).toBe('false');
+
+        // Authentic Xơ Đăng quick chips replace legacy placeholders
+        directionSelect.value = 'ethnic_to_viet';
+        directionSelect.dispatchEvent(new Event('change'));
+        const ethnicChips = Array.from(document.querySelectorAll('#quickChipsList .suggest-chip')).map(
+            (el) => el.textContent
+        );
+        expect(ethnicChips).toEqual(['Koh eng', 'Mơnê', 'Hngêi', 'Ka hme']);
+
+        // Long paragraph with repeated function words (>8 segments) -> collapsed details + deduped chips + 6 featured cards + load-more
+        wordInput.value =
+            'tung hngêi trung dêi ki hâk tơngăm tung hâk vâ dêi rak vế ki mơhriâm hdrông hnoăng cheăng hngêi mơnê ka hme';
+        searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        const collapse = document.querySelector('#translationSegments details.translator-segments-collapse');
+        expect(collapse).not.toBeNull();
+        expect(collapse?.hasAttribute('open')).toBe(false);
+        const dedupedChips = collapse?.querySelectorAll('.translator-seg-chip') ?? [];
+        // Should deduplicate repeated "tung", "dêi", "ki"
+        expect(dedupedChips.length).toBeLessThan(15);
+
+        const featuredCards = document.querySelectorAll('#result .word-card');
+        expect(featuredCards.length).toBe(6);
+        expect(document.getElementById('searchStatus')?.textContent).toContain('Từ vựng nổi bật trong đoạn');
+        const expandBtn = document.querySelector('#result .load-more-results-btn') as HTMLButtonElement | null;
+        expect(expandBtn).not.toBeNull();
+        expect(expandBtn?.textContent).toContain('Xem thêm');
+        expandBtn?.click();
+        expect(document.querySelectorAll('#result .word-card').length).toBeGreaterThan(6);
     });
 });

@@ -16,8 +16,27 @@
 
 const MAX_INPUT_CHARS = 2500;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
+const RATE_LIMIT_MAX_REQUESTS = 45;
+const EDGE_CACHE_TTL_SECONDS = 86_400; // 24 hours
 const ipBuckets = new Map();
+
+async function buildEdgeCacheRequest(direction, text) {
+    const normalized = `${direction}::${text.normalize('NFC').replace(/\s+/g, ' ').trim()}`;
+    const bytes = new TextEncoder().encode(normalized);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    return new Request(`https://cache.xodang-ai-translate.internal/v2/${hex}`, { method: 'GET' });
+}
+
+function getEdgeCache() {
+    try {
+        return typeof caches !== 'undefined' && caches && caches.default ? caches.default : null;
+    } catch {
+        return null;
+    }
+}
 
 function checkRateLimit(ip) {
     const now = Date.now();
@@ -245,7 +264,7 @@ async function callCloudflareAi(prompt, env, diagnostics) {
 }
 
 export default {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
         const corsHeaders = buildCorsHeaders(request, env);
 
         if (request.method === 'OPTIONS') {
@@ -254,14 +273,6 @@ export default {
 
         if (request.method !== 'POST') {
             return Response.json({ error: 'Method not allowed' }, { status: 405, headers: corsHeaders });
-        }
-
-        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-        if (!checkRateLimit(ip)) {
-            return Response.json(
-                { error: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.' },
-                { status: 429, headers: corsHeaders }
-            );
         }
 
         let payload;
@@ -284,6 +295,40 @@ export default {
             );
         }
 
+        // Check Cloudflare Edge Cache before per-IP rate limit so shared school Wi-Fi
+        // users translating the same sentence/article consume 0 AI quota.
+        const edgeCache = getEdgeCache();
+        let cacheKeyReq = null;
+        if (edgeCache) {
+            try {
+                cacheKeyReq = await buildEdgeCacheRequest(direction, text);
+                const cachedResp = await edgeCache.match(cacheKeyReq);
+                if (cachedResp) {
+                    const cachedData = await cachedResp.json().catch(() => null);
+                    if (cachedData && typeof cachedData.translatedText === 'string' && cachedData.translatedText.trim()) {
+                        return Response.json(
+                            {
+                                translatedText: cachedData.translatedText,
+                                provider: cachedData.provider || 'edge-cache',
+                                cached: true
+                            },
+                            { status: 200, headers: { ...corsHeaders, 'X-Translation-Cache': 'HIT' } }
+                        );
+                    }
+                }
+            } catch {
+                cacheKeyReq = null;
+            }
+        }
+
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        if (!checkRateLimit(ip)) {
+            return Response.json(
+                { error: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.' },
+                { status: 429, headers: corsHeaders }
+            );
+        }
+
         const prompt = buildPrompt(text, direction, glossary, examples, draft);
         const providers = [callGemini, callGroq, callCloudflareAi];
         const diagnostics = [];
@@ -293,13 +338,29 @@ export default {
             try {
                 const result = await fn(prompt, env, diagnostics);
                 if (result?.text) {
-                    return Response.json(
-                        {
-                            translatedText: result.text,
-                            provider: result.provider
-                        },
-                        { status: 200, headers: corsHeaders }
-                    );
+                    const responseBody = {
+                        translatedText: result.text,
+                        provider: result.provider
+                    };
+                    if (edgeCache && cacheKeyReq) {
+                        const cacheable = new Response(JSON.stringify(responseBody), {
+                            status: 200,
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SECONDS}`
+                            }
+                        });
+                        const putPromise = edgeCache.put(cacheKeyReq, cacheable).catch(() => {});
+                        if (ctx && typeof ctx.waitUntil === 'function') {
+                            ctx.waitUntil(putPromise);
+                        } else {
+                            await putPromise;
+                        }
+                    }
+                    return Response.json(responseBody, {
+                        status: 200,
+                        headers: { ...corsHeaders, 'X-Translation-Cache': 'MISS' }
+                    });
                 }
                 if (result?.errorStatus) {
                     lastStatus = result.errorStatus;

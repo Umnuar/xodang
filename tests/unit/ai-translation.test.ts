@@ -317,5 +317,73 @@ describe('Phase 3 AI RAG Upgrades', () => {
             expect(systemPrompt).toMatch(/nghĩa đồng âm/i);
             expect(systemPrompt).toMatch(/không tự bịa/i);
         });
+
+        it('serves repeated identical requests from Edge Cache without burning AI quota', async () => {
+            const absWorkerPath = path
+                .resolve(__dirname, '../../workers/ai-translate-worker.js')
+                .replace(/\\/g, '/');
+            const workerUrl = `file:///${absWorkerPath.replace(/^\/+/, '')}`;
+            const workerMod = (await import(/* @vite-ignore */ workerUrl)) as {
+                default: {
+                    fetch: (
+                        req: Request,
+                        env: Record<string, unknown>,
+                        ctx?: { waitUntil?: (p: Promise<unknown>) => void }
+                    ) => Promise<Response>;
+                };
+            };
+
+            const memStore = new Map<string, Response>();
+            const mockCache = {
+                match: vi.fn(async (keyReq: Request) => {
+                    const hit = memStore.get(keyReq.url);
+                    return hit ? hit.clone() : undefined;
+                }),
+                put: vi.fn(async (keyReq: Request, resp: Response) => {
+                    memStore.set(keyReq.url, resp.clone());
+                })
+            };
+            vi.stubGlobal('caches', { default: mockCache });
+
+            const upstreamFetch = vi.fn().mockResolvedValue(
+                new Response(
+                    JSON.stringify({
+                        choices: [{ message: { content: 'Xin chào cả lớp' } }]
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                )
+            );
+            vi.stubGlobal('fetch', upstreamFetch);
+
+            const makeReq = () =>
+                new Request('https://worker.example.test/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+                    body: JSON.stringify({
+                        text: 'Kôh túm lâm',
+                        direction: 'ethnic_to_viet',
+                        glossary: [],
+                        examples: [],
+                        draft: ''
+                    })
+                });
+
+            const env = { GROQ_API_KEY: 'test-groq-key' };
+            const firstResp = await workerMod.default.fetch(makeReq(), env);
+            expect(firstResp.status).toBe(200);
+            expect(firstResp.headers.get('X-Translation-Cache')).toBe('MISS');
+            const firstJson = (await firstResp.json()) as { translatedText: string; cached?: boolean };
+            expect(firstJson.translatedText).toBe('Xin chào cả lớp');
+            expect(upstreamFetch).toHaveBeenCalledTimes(1);
+
+            const secondResp = await workerMod.default.fetch(makeReq(), env);
+            expect(secondResp.status).toBe(200);
+            expect(secondResp.headers.get('X-Translation-Cache')).toBe('HIT');
+            const secondJson = (await secondResp.json()) as { translatedText: string; cached?: boolean };
+            expect(secondJson.translatedText).toBe('Xin chào cả lớp');
+            expect(secondJson.cached).toBe(true);
+            // Upstream LLM must NOT be called a second time
+            expect(upstreamFetch).toHaveBeenCalledTimes(1);
+        });
     });
 });

@@ -193,7 +193,13 @@ describe('Bidirectional Offline Translation Engine', () => {
             { viet: 'đẩy', ethnic: 'mot' },
             { viet: 'vào', ethnic: 'mot' },
             { viet: 'thờ', ethnic: 'kôh' },
-            { viet: 'chào', ethnic: 'kôh' }
+            { viet: 'chào', ethnic: 'kôh' },
+            { viet: 'Thông minh', ethnic: 'Troh', driveId: 'aud-smart' },
+            { viet: 'đến', ethnic: 'troh' },
+            { viet: 'kẻ', ethnic: 'ngế' },
+            { viet: 'người', ethnic: 'ngế' },
+            { viet: 'giống', ethnic: 'túa' },
+            { viet: 'nét', ethnic: 'túa' }
         ];
 
         expect(translateText('tea', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('nước');
@@ -201,6 +207,9 @@ describe('Bidirectional Offline Translation Engine', () => {
         expect(translateText('tíu', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('nơi');
         expect(translateText('mot', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('vào');
         expect(translateText('kôh', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('chào');
+        expect(translateText('troh', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('đến');
+        expect(translateText('ngế', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('người');
+        expect(translateText('túa', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('nét');
     });
 
     it('matches exact Translation Memory pairs in both directions, splits pipe examples, ignores trailing punctuation, and skips parenthetical meta notes', () => {

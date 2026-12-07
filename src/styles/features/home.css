@@ -1236,6 +1236,50 @@ body.dark-mode .translator-pane-target {
     border-left: 2px solid var(--color-primary);
 }
 
+.translator-segments-collapse {
+    width: 100%;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    padding: 0.35rem 0.6rem;
+}
+
+.translator-segments-summary {
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.translator-segments-summary::-webkit-details-marker {
+    display: none;
+}
+
+.translator-segments-summary::before {
+    content: '▸';
+    display: inline-block;
+    transition: transform var(--transition-fast);
+    color: var(--color-primary);
+}
+
+.translator-segments-collapse[open] > .translator-segments-summary::before {
+    transform: rotate(90deg);
+}
+
+.translator-segments-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
 .translator-badge.is-phrase {
     background: rgba(37, 99, 235, 0.12);
     color: #2563eb;

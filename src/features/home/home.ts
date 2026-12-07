@@ -44,7 +44,17 @@ import { eventBus } from '@/utils/event-bus';
 
 const SEARCH_PAGE_SIZE = 30;
 const SUGGESTIONS_DEBOUNCE_MS = 70;
-const AUTO_AI_DEBOUNCE_MS = 750;
+const AUTO_AI_DEBOUNCE_MS = 1400;
+const LONG_SEGMENTS_COLLAPSE_THRESHOLD = 8;
+const FEATURED_PARAGRAPH_VOCAB_LIMIT = 6;
+const MAX_PARAGRAPH_VOCAB_ENTRIES = 18;
+
+const FUNCTION_STOP_WORDS = new Set([
+    'tung', 'a', 'ki', 'dêi', 'cho', 'ƀă', 'bă', 'mâu', 'rêm', 'mê', 'kố', 'kô',
+    'hiăng', 'châ', 'xuân', 'á', 'gá', 'o', 'vâi', 'eh', 'ngin', 'pin', 'pó', 'ti', 'ta', 'ôh',
+    'trong', 'ở', 'mà', 'của', 'là', 'và', 'các', 'mỗi', 'đó', 'này', 'sẽ', 'đã',
+    'được', 'cũng', 'tôi', 'nó', 'em', 'họ', 'bạn', 'với', 'từ', 'về', 'có', 'không'
+]);
 let dictionaryData: DictionaryEntry[] = [];
 let cachedEthnicChipsSource: DictionaryEntry[] | null = null;
 let cachedEthnicChipsLength = -1;
@@ -66,10 +76,10 @@ const VIET_QUICK_CHIPS: QuickChipItem[] = [
 ];
 
 const DEFAULT_ETHNIC_QUICK_CHIPS: QuickChipItem[] = [
-    { query: 'bơ rơ ha', label: 'Bơ rơ ha' },
-    { query: 'bri', label: 'Bri' },
-    { query: 'hnam', label: 'Hnam' },
-    { query: 'đak', label: 'Đak' }
+    { query: 'koh eng', label: 'Koh eng' },
+    { query: 'mơnê', label: 'Mơnê' },
+    { query: 'hngêi', label: 'Hngêi' },
+    { query: 'ka hme', label: 'Ka hme' }
 ];
 
 function isValidOptionalField(value?: string): boolean {
@@ -88,14 +98,14 @@ function getEthnicQuickChips(dictionary: DictionaryEntry[]): QuickChipItem[] {
         return cachedEthnicChipsResult;
     }
 
-    const hasDefaultSamples = DEFAULT_ETHNIC_QUICK_CHIPS.some(
+    const matchedDefaults = DEFAULT_ETHNIC_QUICK_CHIPS.filter(
         (chip) => hasDictionaryMatch(chip.query, 'ethnic_to_viet', dictionary)
     );
-    if (hasDefaultSamples) {
+    if (matchedDefaults.length >= 2) {
         cachedEthnicChipsSource = dictionary;
         cachedEthnicChipsLength = dictionary.length;
-        cachedEthnicChipsResult = DEFAULT_ETHNIC_QUICK_CHIPS;
-        return DEFAULT_ETHNIC_QUICK_CHIPS;
+        cachedEthnicChipsResult = matchedDefaults;
+        return matchedDefaults;
     }
 
     const picked: QuickChipItem[] = [];
@@ -483,37 +493,82 @@ async function mountHome(): Promise<void> {
             } else {
                 translationSegments.hidden = false;
                 const frag = document.createDocumentFragment();
-                if (res.mode !== 'unmatched') {
-                    for (const seg of wordSegments) {
-                        const chip = document.createElement('button');
-                        chip.type = 'button';
-                        chip.className = seg.matched
-                            ? (seg.driveId ? 'translator-seg-chip has-audio' : 'translator-seg-chip')
-                            : 'translator-seg-chip is-unmatched';
-                        const altHint =
-                            seg.alternatives && seg.alternatives.length > 0
-                                ? ` | Nghĩa khác: ${seg.alternatives.join(', ')}`
-                                : '';
-                        chip.title = seg.matched
-                            ? `${seg.source} → ${seg.target}${seg.pronunciation ? ` (${seg.pronunciation})` : ''}${altHint}`
-                            : `Chưa có từ "${seg.source}" trong từ điển`;
+                const buildSegmentChip = (seg: TranslationResult['segments'][number]): HTMLButtonElement => {
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = seg.matched
+                        ? (seg.driveId ? 'translator-seg-chip has-audio' : 'translator-seg-chip')
+                        : 'translator-seg-chip is-unmatched';
+                    const altHint =
+                        seg.alternatives && seg.alternatives.length > 0
+                            ? ` | Nghĩa khác: ${seg.alternatives.join(', ')}`
+                            : '';
+                    chip.title = seg.matched
+                        ? `${seg.source} → ${seg.target}${seg.pronunciation ? ` (${seg.pronunciation})` : ''}${altHint}`
+                        : `Chưa có từ "${seg.source}" trong từ điển`;
 
-                        const labelSpan = document.createElement('span');
-                        labelSpan.textContent = seg.matched ? `${seg.source} → ${seg.target}` : seg.source;
-                        chip.appendChild(labelSpan);
+                    const labelSpan = document.createElement('span');
+                    labelSpan.textContent = seg.matched ? `${seg.source} → ${seg.target}` : seg.source;
+                    chip.appendChild(labelSpan);
 
-                        if (seg.driveId) {
-                            const iconWrap = document.createElement('span');
-                            iconWrap.className = 'translator-seg-audio';
-                            iconWrap.innerHTML = getLucideIcon('volume-2', 'lucide-icon', 13);
-                            chip.appendChild(iconWrap);
-                            chip.addEventListener('click', () => {
-                                playAudioSequence([seg.driveId!]);
-                            });
-                        } else {
-                            chip.disabled = true;
+                    if (seg.driveId) {
+                        const iconWrap = document.createElement('span');
+                        iconWrap.className = 'translator-seg-audio';
+                        iconWrap.innerHTML = getLucideIcon('volume-2', 'lucide-icon', 13);
+                        chip.appendChild(iconWrap);
+                        chip.addEventListener('click', () => {
+                            playAudioSequence([seg.driveId!]);
+                        });
+                    } else {
+                        chip.disabled = true;
+                    }
+                    return chip;
+                };
+
+                if (res.mode !== 'unmatched' && wordSegments.length > 0) {
+                    if (wordSegments.length > LONG_SEGMENTS_COLLAPSE_THRESHOLD) {
+                        const seenKeys = new Set<string>();
+                        const dedupedMatched: TranslationResult['segments'] = [];
+                        for (const seg of wordSegments) {
+                            if (!seg.matched) continue;
+                            const key = `${seg.source.trim().toLowerCase()}||${seg.target.trim().toLowerCase()}`;
+                            if (seenKeys.has(key)) continue;
+                            seenKeys.add(key);
+                            dedupedMatched.push(seg);
                         }
-                        frag.appendChild(chip);
+                        dedupedMatched.sort((a, b) => {
+                            const aAudio = a.driveId ? 1 : 0;
+                            const bAudio = b.driveId ? 1 : 0;
+                            if (aAudio !== bAudio) return bAudio - aAudio;
+                            const aWords = a.source.trim().split(/\s+/).length;
+                            const bWords = b.source.trim().split(/\s+/).length;
+                            return bWords - aWords;
+                        });
+
+                        if (dedupedMatched.length > 0) {
+                            const audioCount = dedupedMatched.filter((s) => Boolean(s.driveId)).length;
+                            const details = document.createElement('details');
+                            details.className = 'translator-segments-collapse';
+                            const summary = document.createElement('summary');
+                            summary.className = 'translator-segments-summary';
+                            summary.textContent =
+                                audioCount > 0
+                                    ? `Phân tích từ vựng trong đoạn (${dedupedMatched.length} từ · ${audioCount} có phát âm)`
+                                    : `Phân tích từ vựng trong đoạn (${dedupedMatched.length} từ)`;
+                            details.appendChild(summary);
+
+                            const chipWrap = document.createElement('div');
+                            chipWrap.className = 'translator-segments-list';
+                            for (const seg of dedupedMatched) {
+                                chipWrap.appendChild(buildSegmentChip(seg));
+                            }
+                            details.appendChild(chipWrap);
+                            frag.appendChild(details);
+                        }
+                    } else {
+                        for (const seg of wordSegments) {
+                            frag.appendChild(buildSegmentChip(seg));
+                        }
                     }
                 }
 
@@ -817,19 +872,60 @@ async function mountHome(): Promise<void> {
             const isLongParagraph = wordCount >= 5 || query.trim().length > 48;
             if (isLongParagraph) {
                 const seen = new Set<string>();
-                const extractedEntries: DictionaryEntry[] = [];
+                const candidates: Array<{ entry: DictionaryEntry; score: number; isStop: boolean }> = [];
                 for (const seg of latestTranslation?.segments ?? []) {
                     if (!seg.matched || !seg.entry) continue;
                     const key = `${seg.entry.viet.toLowerCase()}||${seg.entry.ethnic.toLowerCase()}`;
                     if (seen.has(key)) continue;
                     seen.add(key);
-                    extractedEntries.push(seg.entry);
-                    if (extractedEntries.length >= 16) break;
+
+                    const srcLower = seg.source.trim().toLowerCase();
+                    const tgtLower = seg.target.trim().toLowerCase();
+                    const isMultiWord =
+                        seg.entry.ethnic.trim().split(/\s+/).length >= 2 ||
+                        seg.entry.viet.trim().split(/\s+/).length >= 2;
+                    const isStop =
+                        !isMultiWord &&
+                        (FUNCTION_STOP_WORDS.has(srcLower) || FUNCTION_STOP_WORDS.has(tgtLower));
+                    const score =
+                        (isStop ? 0 : 5) +
+                        (seg.entry.driveId?.trim() ? 4 : 0) +
+                        (isMultiWord ? 3 : 0) +
+                        (seg.entry.exampleViet?.trim() && seg.entry.exampleEthnic?.trim() ? 2 : 0);
+                    candidates.push({ entry: seg.entry, score, isStop });
                 }
+
+                const contentOnly = candidates.filter((c) => !c.isStop);
+                const pool = contentOnly.length >= 3 ? contentOnly : candidates;
+                pool.sort((a, b) => b.score - a.score);
+                const extractedEntries = pool.slice(0, MAX_PARAGRAPH_VOCAB_ENTRIES).map((c) => c.entry);
+
                 if (extractedEntries.length > 0) {
-                    renderWordCards(resultDiv, extractedEntries, direction);
+                    const initialBatch = extractedEntries.slice(0, FEATURED_PARAGRAPH_VOCAB_LIMIT);
+                    const restBatch = extractedEntries.slice(FEATURED_PARAGRAPH_VOCAB_LIMIT);
+                    renderWordCards(resultDiv, initialBatch, direction);
                     if (searchStatus) {
-                        searchStatus.textContent = `Từ vựng trong kho xuất hiện ở đoạn văn (${extractedEntries.length} mục):`;
+                        searchStatus.textContent =
+                            restBatch.length > 0
+                                ? `Từ vựng nổi bật trong đoạn (hiển thị ${initialBatch.length}/${extractedEntries.length} mục):`
+                                : `Từ vựng nổi bật trong đoạn (${extractedEntries.length} mục):`;
+                    }
+                    if (restBatch.length > 0) {
+                        const loadMoreWrap = document.createElement('div');
+                        loadMoreWrap.className = 'load-more-results-wrap';
+                        const loadMoreBtn = document.createElement('button');
+                        loadMoreBtn.type = 'button';
+                        loadMoreBtn.className = 'btn btn-secondary load-more-results-btn';
+                        loadMoreBtn.textContent = `Xem thêm ${restBatch.length} từ vựng trong đoạn`;
+                        loadMoreBtn.addEventListener('click', () => {
+                            loadMoreWrap.remove();
+                            appendWordCards(resultDiv, restBatch, direction);
+                            if (searchStatus) {
+                                searchStatus.textContent = `Từ vựng nổi bật trong đoạn (${extractedEntries.length} mục):`;
+                            }
+                        });
+                        loadMoreWrap.appendChild(loadMoreBtn);
+                        resultDiv.appendChild(loadMoreWrap);
                     }
                     return;
                 }
