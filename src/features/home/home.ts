@@ -29,13 +29,22 @@ import {
     hasOfflineAudioUpdates,
     type AudioPackIndex
 } from '@/services/offline-sync.service';
-import { translateText, type TranslationResult } from '@/services/translation.service';
-import { isAiTranslationConfigured, requestAiTranslation } from '@/services/ai-translation.service';
+import {
+    findSimilarMemoryMatches,
+    translateText,
+    type TranslationResult
+} from '@/services/translation.service';
+import {
+    isAiTranslationConfigured,
+    requestAiTranslation,
+    shouldAutoUpgradeToAi
+} from '@/services/ai-translation.service';
 import { getLucideIcon } from '@/utils/icons';
 import { eventBus } from '@/utils/event-bus';
 
 const SEARCH_PAGE_SIZE = 30;
 const SUGGESTIONS_DEBOUNCE_MS = 70;
+const AUTO_AI_DEBOUNCE_MS = 750;
 let dictionaryData: DictionaryEntry[] = [];
 let cachedEthnicChipsSource: DictionaryEntry[] | null = null;
 let cachedEthnicChipsLength = -1;
@@ -253,8 +262,65 @@ async function mountHome(): Promise<void> {
     let latestTranslation: TranslationResult | null = null;
     let latestDisplayedTranslationText = '';
     let aiTranslationSeq = 0;
+    let autoAiTimer: number | null = null;
     let activeTranslationAudio: HTMLAudioElement | null = null;
     let activeTranslationPlaybackSeq = 0;
+
+    const clearAutoAiTimer = (): void => {
+        if (autoAiTimer !== null) {
+            window.clearTimeout(autoAiTimer);
+            autoAiTimer = null;
+        }
+    };
+
+    const runAiTranslationUpgrade = (
+        rawText: string,
+        direction: SearchDirection,
+        mySeq: number,
+        isAuto: boolean
+    ): void => {
+        if (!rawText || !isAiTranslationConfigured()) return;
+        if (btnAiTranslate) {
+            btnAiTranslate.disabled = true;
+            btnAiTranslate.classList.add('is-loading');
+        }
+
+        void requestAiTranslation(rawText, direction, latestTranslation, dictionaryData)
+            .then((aiRes) => {
+                if (disposed || mySeq !== aiTranslationSeq) return;
+                latestDisplayedTranslationText = aiRes.translatedText;
+                if (translationOutput) {
+                    translationOutput.classList.remove('is-placeholder');
+                    translationOutput.textContent = aiRes.translatedText;
+                }
+                if (translationBadge) {
+                    translationBadge.hidden = false;
+                    translationBadge.className = 'translator-badge is-ai';
+                    translationBadge.textContent = aiRes.fromCache
+                        ? 'Dịch mượt AI (đã lưu)'
+                        : isAuto
+                          ? 'Dịch ngữ cảnh AI'
+                          : 'Dịch mượt bằng AI';
+                }
+                if (btnCopyTranslation) {
+                    btnCopyTranslation.disabled = false;
+                }
+            })
+            .catch((err: unknown) => {
+                if (disposed || mySeq !== aiTranslationSeq) return;
+                if (!isAuto) {
+                    const msg = err instanceof Error ? err.message : 'Không thể dịch bằng AI lúc này.';
+                    showToast(msg, 'warning');
+                }
+            })
+            .finally(() => {
+                if (disposed || mySeq !== aiTranslationSeq) return;
+                if (btnAiTranslate) {
+                    btnAiTranslate.classList.remove('is-loading');
+                    btnAiTranslate.disabled = !wordInput?.value.trim();
+                }
+            });
+    };
 
     const stopTranslationAudio = (): void => {
         activeTranslationPlaybackSeq += 1;
@@ -322,9 +388,10 @@ async function mountHome(): Promise<void> {
     };
 
     const renderTranslationOutput = (query: string, direction: SearchDirection): void => {
-        if (!translationOutput) return;
+        if (disposed || typeof document === 'undefined' || !translationOutput) return;
         const trimmed = query.trim();
-        aiTranslationSeq += 1;
+        clearAutoAiTimer();
+        const currentSeq = ++aiTranslationSeq;
         if (btnAiTranslate) {
             const configured = isAiTranslationConfigured();
             btnAiTranslate.hidden = !configured;
@@ -368,6 +435,10 @@ async function mountHome(): Promise<void> {
                 translationBadge.hidden = false;
                 translationBadge.classList.add('is-exact');
                 translationBadge.textContent = 'Khớp chính xác';
+            } else if (res.mode === 'memory') {
+                translationBadge.hidden = false;
+                translationBadge.classList.add('is-memory');
+                translationBadge.textContent = 'Khớp câu mẫu từ điển';
             } else if (res.mode === 'phrase') {
                 translationBadge.hidden = false;
                 translationBadge.classList.add('is-phrase');
@@ -396,41 +467,81 @@ async function mountHome(): Promise<void> {
 
         if (translationSegments) {
             const wordSegments = res.segments.filter((seg) => !seg.isPunctuation);
-            if (wordSegments.length === 0 || res.mode === 'unmatched') {
+            const similarMemories =
+                res.mode === 'partial' || res.mode === 'unmatched'
+                    ? findSimilarMemoryMatches(trimmed, direction, dictionaryData, 2).filter((m) => m.score >= 0.45)
+                    : [];
+            const hasTopAlternatives = Boolean(res.mode === 'exact' && res.alternatives && res.alternatives.length > 0);
+            const hasContent =
+                (wordSegments.length > 0 && res.mode !== 'unmatched') ||
+                hasTopAlternatives ||
+                similarMemories.length > 0;
+
+            if (!hasContent) {
                 translationSegments.hidden = true;
                 translationSegments.replaceChildren();
             } else {
                 translationSegments.hidden = false;
                 const frag = document.createDocumentFragment();
-                for (const seg of wordSegments) {
-                    const chip = document.createElement('button');
-                    chip.type = 'button';
-                    chip.className = seg.matched
-                        ? (seg.driveId ? 'translator-seg-chip has-audio' : 'translator-seg-chip')
-                        : 'translator-seg-chip is-unmatched';
-                    chip.title = seg.matched
-                        ? `${seg.source} → ${seg.target}${seg.pronunciation ? ` (${seg.pronunciation})` : ''}`
-                        : `Chưa có từ "${seg.source}" trong từ điển`;
+                if (res.mode !== 'unmatched') {
+                    for (const seg of wordSegments) {
+                        const chip = document.createElement('button');
+                        chip.type = 'button';
+                        chip.className = seg.matched
+                            ? (seg.driveId ? 'translator-seg-chip has-audio' : 'translator-seg-chip')
+                            : 'translator-seg-chip is-unmatched';
+                        const altHint =
+                            seg.alternatives && seg.alternatives.length > 0
+                                ? ` | Nghĩa khác: ${seg.alternatives.join(', ')}`
+                                : '';
+                        chip.title = seg.matched
+                            ? `${seg.source} → ${seg.target}${seg.pronunciation ? ` (${seg.pronunciation})` : ''}${altHint}`
+                            : `Chưa có từ "${seg.source}" trong từ điển`;
 
-                    const labelSpan = document.createElement('span');
-                    labelSpan.textContent = seg.matched ? `${seg.source} → ${seg.target}` : seg.source;
-                    chip.appendChild(labelSpan);
+                        const labelSpan = document.createElement('span');
+                        labelSpan.textContent = seg.matched ? `${seg.source} → ${seg.target}` : seg.source;
+                        chip.appendChild(labelSpan);
 
-                    if (seg.driveId) {
-                        const iconWrap = document.createElement('span');
-                        iconWrap.className = 'translator-seg-audio';
-                        iconWrap.innerHTML = getLucideIcon('volume-2', 'lucide-icon', 13);
-                        chip.appendChild(iconWrap);
-                        chip.addEventListener('click', () => {
-                            playAudioSequence([seg.driveId!]);
-                        });
-                    } else {
-                        chip.disabled = true;
+                        if (seg.driveId) {
+                            const iconWrap = document.createElement('span');
+                            iconWrap.className = 'translator-seg-audio';
+                            iconWrap.innerHTML = getLucideIcon('volume-2', 'lucide-icon', 13);
+                            chip.appendChild(iconWrap);
+                            chip.addEventListener('click', () => {
+                                playAudioSequence([seg.driveId!]);
+                            });
+                        } else {
+                            chip.disabled = true;
+                        }
+                        frag.appendChild(chip);
                     }
-                    frag.appendChild(chip);
                 }
+
+                if (hasTopAlternatives && res.alternatives) {
+                    const altBadge = document.createElement('span');
+                    altBadge.className = 'translator-alternatives-note';
+                    altBadge.textContent = `Nghĩa đồng âm khác: ${res.alternatives.join(' · ')}`;
+                    frag.appendChild(altBadge);
+                }
+
+                for (const mem of similarMemories) {
+                    const memNote = document.createElement('span');
+                    memNote.className = 'translator-memory-hint';
+                    memNote.textContent = `Câu mẫu gần nghĩa: "${mem.source}" → ${mem.target}`;
+                    frag.appendChild(memNote);
+                }
+
                 translationSegments.replaceChildren(frag);
             }
+        }
+
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (isOnline && shouldAutoUpgradeToAi(trimmed, res)) {
+            autoAiTimer = window.setTimeout(() => {
+                autoAiTimer = null;
+                if (disposed || currentSeq !== aiTranslationSeq) return;
+                runAiTranslationUpgrade(trimmed, direction, currentSeq, true);
+            }, AUTO_AI_DEBOUNCE_MS);
         }
     };
 
@@ -443,9 +554,10 @@ async function mountHome(): Promise<void> {
             const nextDirection: SearchDirection =
                 directionSelect.value === 'viet_to_ethnic' ? 'ethnic_to_viet' : 'viet_to_ethnic';
             const prevTranslated =
-                latestTranslation && latestTranslation.mode !== 'unmatched' && latestTranslation.translatedText
+                latestDisplayedTranslationText.trim() ||
+                (latestTranslation && latestTranslation.mode !== 'unmatched' && latestTranslation.translatedText
                     ? latestTranslation.translatedText
-                    : '';
+                    : '');
             directionSelect.value = nextDirection;
             syncDirectionLabels(nextDirection);
             if (prevTranslated) {
@@ -484,38 +596,10 @@ async function mountHome(): Promise<void> {
         btnAiTranslate.addEventListener('click', () => {
             const rawText = wordInput.value.trim();
             if (!rawText || !isAiTranslationConfigured()) return;
+            clearAutoAiTimer();
             const direction = directionSelect.value as SearchDirection;
             const mySeq = ++aiTranslationSeq;
-            btnAiTranslate.disabled = true;
-            btnAiTranslate.classList.add('is-loading');
-
-            void requestAiTranslation(rawText, direction, latestTranslation, dictionaryData)
-                .then((aiRes) => {
-                    if (disposed || mySeq !== aiTranslationSeq) return;
-                    latestDisplayedTranslationText = aiRes.translatedText;
-                    if (translationOutput) {
-                        translationOutput.classList.remove('is-placeholder');
-                        translationOutput.textContent = aiRes.translatedText;
-                    }
-                    if (translationBadge) {
-                        translationBadge.hidden = false;
-                        translationBadge.className = 'translator-badge is-ai';
-                        translationBadge.textContent = aiRes.fromCache ? 'Dịch mượt AI (đã lưu)' : 'Dịch mượt bằng AI';
-                    }
-                    if (btnCopyTranslation) {
-                        btnCopyTranslation.disabled = false;
-                    }
-                })
-                .catch((err: unknown) => {
-                    if (disposed || mySeq !== aiTranslationSeq) return;
-                    const msg = err instanceof Error ? err.message : 'Không thể dịch bằng AI lúc này.';
-                    showToast(msg, 'warning');
-                })
-                .finally(() => {
-                    if (disposed || mySeq !== aiTranslationSeq) return;
-                    btnAiTranslate.classList.remove('is-loading');
-                    btnAiTranslate.disabled = !wordInput.value.trim();
-                });
+            runAiTranslationUpgrade(rawText, direction, mySeq, false);
         });
     }
 
@@ -1344,6 +1428,7 @@ async function mountHome(): Promise<void> {
         unsubscribeTab();
         unsubscribeDictionary();
         cancelActiveSpeech();
+        clearAutoAiTimer();
         stopTranslationAudio();
     };
 

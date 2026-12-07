@@ -26,10 +26,111 @@ export interface ParallelExample {
     target: string;
 }
 
+export interface GlossaryEntry {
+    source: string;
+    target: string;
+    alternatives?: string[];
+}
+
+const META_CROSS_REF_REGEX =
+    /^(?:dạng viết khác của|biến thể của|cách viết khác của|xem(?:\s+thêm)?(?:\s|:))/iu;
+const GLOSSARY_TOKEN_REGEX =
+    /(['‘’ʼ]?[\p{L}\p{N}\p{M}]+(?:[-'’‘ʼ][\p{L}\p{N}\p{M}]+)*)/gu;
+const MAX_GLOSSARY_ALTERNATIVES = 4;
+
 function tokenizeForSimilarity(text: string): Set<string> {
     const folded = stripDiacritics(normalizeUnicodeNFC(text).toLowerCase());
     const tokens = folded.match(/[a-z0-9]{2,}/g) || [];
     return new Set(tokens);
+}
+
+function isMetaCrossRef(raw: string): boolean {
+    return META_CROSS_REF_REGEX.test(normalizeUnicodeNFC(raw).trim());
+}
+
+function normalizeGlossaryKey(raw: string): string {
+    return normalizeUnicodeNFC(raw)
+        .replace(/[’‘ʼ`]/g, "'")
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+
+function hasDiacritics(raw: string): boolean {
+    const clean = normalizeUnicodeNFC(raw).toLowerCase();
+    return stripDiacritics(clean).toLowerCase() !== clean;
+}
+
+function extractCleanMeanings(raw: string): string[] {
+    const clean = normalizeUnicodeNFC(raw)
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!clean || isMetaCrossRef(clean)) return [];
+
+    const results: string[] = [];
+    for (const part of clean.split(/[;/]/)) {
+        const trimmed = part.trim();
+        if (!trimmed || isMetaCrossRef(trimmed)) continue;
+
+        const commaParts = trimmed
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
+        const looksLikeGlossList =
+            commaParts.length > 1 &&
+            !/[.?!]$/.test(trimmed) &&
+            commaParts.every((p) => p.split(/\s+/).length <= 4);
+
+        if (looksLikeGlossList) {
+            for (const cp of commaParts) {
+                if (!isMetaCrossRef(cp)) results.push(cp);
+            }
+        } else {
+            results.push(trimmed);
+        }
+    }
+    return results;
+}
+
+function addSensesToMap(map: Map<string, string[]>, key: string, meanings: string[]): void {
+    if (!key) return;
+    let bucket = map.get(key);
+    if (!bucket) {
+        bucket = [];
+        map.set(key, bucket);
+    }
+    const existingKeys = new Set(bucket.map((m) => normalizeGlossaryKey(m)));
+    for (const meaning of meanings) {
+        const mKey = normalizeGlossaryKey(meaning);
+        if (!mKey || existingKeys.has(mKey)) continue;
+        existingKeys.add(mKey);
+        bucket.push(meaning);
+    }
+}
+
+function splitExamplePairs(exampleViet: string, exampleEthnic: string): Array<[string, string]> {
+    const trimmedV = exampleViet.trim();
+    const trimmedE = exampleEthnic.trim();
+    if (!trimmedV || !trimmedE) return [];
+
+    if (trimmedV.includes('|') || trimmedE.includes('|')) {
+        const vietParts = trimmedV
+            .split('|')
+            .map((part) => part.trim())
+            .filter(Boolean);
+        const ethnicParts = trimmedE
+            .split('|')
+            .map((part) => part.trim())
+            .filter(Boolean);
+
+        if (vietParts.length > 0 && vietParts.length === ethnicParts.length) {
+            return vietParts.map((v, idx) => [v, ethnicParts[idx]]);
+        }
+    }
+
+    return [[trimmedV, trimmedE]];
 }
 
 export function selectRelevantExamples(
@@ -46,31 +147,213 @@ export function selectRelevantExamples(
     const seen = new Set<string>();
 
     for (const entry of corpus) {
-        const exV = (entry.exampleViet || '').trim();
-        const exE = (entry.exampleEthnic || '').trim();
-        if (!exV || !exE || exV.length < 8 || exE.length < 8) continue;
+        const pairs = splitExamplePairs(entry.exampleViet || '', entry.exampleEthnic || '');
+        for (const [exV, exE] of pairs) {
+            if (exV.startsWith('(') || exE.startsWith('(')) continue;
+            if (exV.length < 8 || exE.length < 8) continue;
 
-        const source = direction === 'ethnic_to_viet' ? exE : exV;
-        const target = direction === 'ethnic_to_viet' ? exV : exE;
-        const dedupeKey = `${source.toLowerCase()}||${target.toLowerCase()}`;
-        if (seen.has(dedupeKey)) continue;
+            const source = direction === 'ethnic_to_viet' ? exE : exV;
+            const target = direction === 'ethnic_to_viet' ? exV : exE;
+            const dedupeKey = `${source.toLowerCase()}||${target.toLowerCase()}`;
+            if (seen.has(dedupeKey)) continue;
 
-        const exTokens = tokenizeForSimilarity(source);
-        if (exTokens.size === 0) continue;
+            const exTokens = tokenizeForSimilarity(source);
+            if (exTokens.size === 0) continue;
 
-        let overlap = 0;
-        for (const tok of exTokens) {
-            if (queryTokens.has(tok)) overlap += 1;
+            let overlap = 0;
+            for (const tok of exTokens) {
+                if (queryTokens.has(tok)) overlap += 1;
+            }
+            if (overlap === 0) continue;
+
+            const score = overlap / Math.sqrt(exTokens.size);
+            seen.add(dedupeKey);
+            scored.push({ score, source, target });
         }
-        if (overlap === 0) continue;
-
-        const score = overlap / Math.sqrt(exTokens.size);
-        seen.add(dedupeKey);
-        scored.push({ score, source, target });
     }
 
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, maxExamples).map(({ source, target }) => ({ source, target }));
+}
+
+export function buildMultiSenseGlossary(
+    text: string,
+    direction: SearchDirection,
+    offlineDraft?: TranslationResult | null,
+    corpus?: DictionaryEntry[],
+    maxEntries = 100
+): GlossaryEntry[] {
+    if (maxEntries <= 0) return [];
+
+    const exactSenseMap = new Map<string, string[]>();
+    const foldedSenseMap = new Map<string, string[]>();
+
+    if (corpus && corpus.length > 0) {
+        for (const entry of corpus) {
+            if (!entry || !entry.viet || !entry.ethnic) continue;
+            if (isMetaCrossRef(entry.viet)) continue;
+
+            const rawSources =
+                direction === 'ethnic_to_viet'
+                    ? [entry.ethnic, entry.vov4Variant || '']
+                    : [entry.viet];
+            const rawTarget = direction === 'ethnic_to_viet' ? entry.viet : entry.ethnic;
+            const meanings = extractCleanMeanings(rawTarget);
+            if (meanings.length === 0) continue;
+
+            const sourceKeys = new Set<string>();
+            for (const rawSource of rawSources) {
+                const normalizedSource = normalizeUnicodeNFC(rawSource).trim();
+                if (!normalizedSource || isMetaCrossRef(normalizedSource)) continue;
+
+                const fullKey = normalizeGlossaryKey(normalizedSource);
+                if (fullKey && !isMetaCrossRef(fullKey)) sourceKeys.add(fullKey);
+
+                for (const part of normalizedSource.split(/[;,/]/)) {
+                    const partTrimmed = part.trim();
+                    if (!partTrimmed || isMetaCrossRef(partTrimmed)) continue;
+                    const partKey = normalizeGlossaryKey(partTrimmed);
+                    if (partKey && !isMetaCrossRef(partKey)) sourceKeys.add(partKey);
+                }
+            }
+
+            for (const key of sourceKeys) {
+                addSensesToMap(exactSenseMap, key, meanings);
+                const foldedKey = stripDiacritics(key).toLowerCase();
+                if (foldedKey) {
+                    addSensesToMap(foldedSenseMap, foldedKey, meanings);
+                }
+            }
+        }
+    }
+
+    const lookupSenses = (term: string, entryFallback?: DictionaryEntry): string[] => {
+        const key = normalizeGlossaryKey(term);
+        if (!key) return [];
+
+        const exact = exactSenseMap.get(key);
+        if (exact && exact.length > 0) return exact;
+
+        if (entryFallback) {
+            const fallbackRaw =
+                direction === 'ethnic_to_viet'
+                    ? [entryFallback.ethnic, entryFallback.vov4Variant || '']
+                    : [entryFallback.viet];
+            for (const raw of fallbackRaw) {
+                const fbKey = normalizeGlossaryKey(raw);
+                const fbExact = fbKey ? exactSenseMap.get(fbKey) : undefined;
+                if (fbExact && fbExact.length > 0) return fbExact;
+            }
+        }
+
+        if (!hasDiacritics(key) && key.length >= 3) {
+            const folded = stripDiacritics(key).toLowerCase();
+            return foldedSenseMap.get(folded) || [];
+        }
+
+        return [];
+    };
+
+    const collectAlternatives = (allMeanings: string[], primaryTarget: string): string[] => {
+        const primaryKey = normalizeGlossaryKey(primaryTarget);
+        const seen = new Set<string>(primaryKey ? [primaryKey] : []);
+        const alts: string[] = [];
+
+        for (const meaning of allMeanings) {
+            const mKey = normalizeGlossaryKey(meaning);
+            if (!mKey || seen.has(mKey)) continue;
+            seen.add(mKey);
+            alts.push(meaning);
+            if (alts.length >= MAX_GLOSSARY_ALTERNATIVES) break;
+        }
+        return alts;
+    };
+
+    const glossary: GlossaryEntry[] = [];
+    const emittedKeys = new Set<string>();
+
+    if (offlineDraft?.segments && offlineDraft.segments.length > 0) {
+        for (const seg of offlineDraft.segments) {
+            if (glossary.length >= maxEntries) break;
+            if (seg.isPunctuation) continue;
+
+            const src = normalizeUnicodeNFC(seg.source).trim();
+            const srcKey = normalizeGlossaryKey(src);
+            if (!src || !srcKey || emittedKeys.has(srcKey)) continue;
+
+            if (seg.matched) {
+                const tgt = normalizeUnicodeNFC(seg.target).trim();
+                if (!tgt) continue;
+
+                const allMeanings = lookupSenses(src, seg.entry);
+                const alternatives = collectAlternatives(allMeanings, tgt);
+                emittedKeys.add(srcKey);
+                glossary.push(
+                    alternatives.length > 0
+                        ? { source: src, target: tgt, alternatives }
+                        : { source: src, target: tgt }
+                );
+            } else {
+                const allMeanings = lookupSenses(src);
+                if (allMeanings.length === 0) continue;
+
+                const primaryTarget = allMeanings[0];
+                const alternatives = collectAlternatives(allMeanings, primaryTarget);
+                emittedKeys.add(srcKey);
+                glossary.push(
+                    alternatives.length > 0
+                        ? { source: src, target: primaryTarget, alternatives }
+                        : { source: src, target: primaryTarget }
+                );
+            }
+        }
+    } else if (text.trim() && exactSenseMap.size > 0) {
+        const tokens = normalizeUnicodeNFC(text).match(GLOSSARY_TOKEN_REGEX) || [];
+        for (const token of tokens) {
+            if (glossary.length >= maxEntries) break;
+
+            const src = token.trim();
+            const srcKey = normalizeGlossaryKey(src);
+            if (!src || !srcKey || emittedKeys.has(srcKey)) continue;
+
+            const allMeanings = lookupSenses(src);
+            if (allMeanings.length === 0) continue;
+
+            const primaryTarget = allMeanings[0];
+            const alternatives = collectAlternatives(allMeanings, primaryTarget);
+            emittedKeys.add(srcKey);
+            glossary.push(
+                alternatives.length > 0
+                    ? { source: src, target: primaryTarget, alternatives }
+                    : { source: src, target: primaryTarget }
+            );
+        }
+    }
+
+    return glossary;
+}
+
+export function shouldAutoUpgradeToAi(
+    text: string,
+    offlineResult: TranslationResult | null | undefined
+): boolean {
+    if (!isAiTranslationConfigured() || !offlineResult) return false;
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+
+    const mode = offlineResult.mode as string;
+    if (mode === 'exact' || mode === 'memory' || mode === 'empty') {
+        return false;
+    }
+
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    if (wordCount >= 3) {
+        return true;
+    }
+    if ((mode === 'partial' || mode === 'unmatched') && wordCount >= 2) {
+        return true;
+    }
+    return false;
 }
 
 export async function requestAiTranslation(
@@ -99,22 +382,7 @@ export async function requestAiTranslation(
         };
     }
 
-    const glossaryMap = new Map<string, string>();
-    if (offlineDraft?.segments) {
-        for (const seg of offlineDraft.segments) {
-            if (!seg.matched || seg.isPunctuation) continue;
-            const src = seg.source.trim();
-            const tgt = seg.target.trim();
-            if (src && tgt && !glossaryMap.has(src.toLowerCase())) {
-                glossaryMap.set(src.toLowerCase(), tgt);
-            }
-        }
-    }
-
-    const glossary = Array.from(glossaryMap.entries())
-        .slice(0, 100)
-        .map(([source, target]) => ({ source, target }));
-
+    const glossary = buildMultiSenseGlossary(cleanText, direction, offlineDraft, corpus, 100);
     const examples = selectRelevantExamples(cleanText, direction, corpus, 5);
 
     const controller = new AbortController();

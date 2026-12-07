@@ -52,7 +52,7 @@ function buildCorsHeaders(request, env) {
     };
 }
 
-function buildPrompt(text, direction, glossary, examples, draft) {
+export function buildPrompt(text, direction, glossary, examples, draft) {
     const dirLabel =
         direction === 'ethnic_to_viet'
             ? 'tiếng Xơ Đăng sang tiếng Việt tự nhiên'
@@ -61,8 +61,21 @@ function buildPrompt(text, direction, glossary, examples, draft) {
     const glossaryLines = Array.isArray(glossary)
         ? glossary
               .slice(0, 100)
-              .map((g) => `- ${String(g.source || '').trim()} = ${String(g.target || '').trim()}`)
-              .filter((line) => line.length > 5)
+              .map((g) => {
+                  const src = String(g?.source || '').trim();
+                  const tgt = String(g?.target || '').trim();
+                  if (!src || !tgt) return '';
+                  const alts = Array.isArray(g?.alternatives)
+                      ? g.alternatives
+                            .map((a) => String(a || '').trim())
+                            .filter(Boolean)
+                            .slice(0, 4)
+                      : [];
+                  return alts.length > 0
+                      ? `- ${src} = ${tgt} (nghĩa đồng âm khác: ${alts.join(' | ')})`
+                      : `- ${src} = ${tgt}`;
+              })
+              .filter(Boolean)
               .join('\n')
         : '';
 
@@ -84,9 +97,10 @@ function buildPrompt(text, direction, glossary, examples, draft) {
         '- Hệ từ & Thì-Thể: cho (là), xê (phủ định/nghi vấn), chiâng (trở thành), ối (ở/còn), hiăng (đã), kô (sẽ), châ (được), vâ (muốn), ôh tá (không), ƀă/bă (và), tung (trong), a (ở).',
         'Quy tắc bắt buộc:',
         '1. Giữ nguyên tên riêng người, địa danh, số liệu (ví dụ: Phan Điền, Lâm Đồng, Raglai, M’Nông, 290).',
-        '2. Dựa sát vào bảng đối chiếu từ điển bên dưới nhưng phải tự chọn nghĩa phù hợp ngữ cảnh và loại bỏ các nghĩa vô lý do đồng âm.',
-        '3. Sắp xếp lại trật tự câu cho tự nhiên, đúng ngữ pháp ngôn ngữ đích.',
-        '4. Chỉ trả về đúng đoạn văn bản đã dịch, KHÔNG thêm giải thích, lời mở đầu, dấu ngoặc kép thừa hay markdown.'
+        '2. Dựa sát vào bảng đối chiếu từ điển bên dưới và chủ động chọn đúng nghĩa phù hợp ngữ cảnh trong danh sách nghĩa đồng âm khác, KHÔNG lặp lại máy móc bản ghép thô từng từ và loại bỏ các nghĩa vô lý do đồng âm.',
+        '3. TUYỆT ĐỐI KHÔNG tự bịa từ tiếng Xơ Đăng ngoài bảng từ điển, câu ví dụ song ngữ và quy tắc ngữ pháp đã cung cấp; khi gặp khái niệm chưa có trong từ điển, hãy giữ nguyên tên riêng hoặc từ mượn phổ thông phù hợp.',
+        '4. Sắp xếp lại trật tự câu cho tự nhiên, đúng ngữ pháp ngôn ngữ đích.',
+        '5. Chỉ trả về đúng đoạn văn bản đã dịch, KHÔNG thêm giải thích, lời mở đầu, dấu ngoặc kép thừa hay markdown.'
     ].join('\n');
 
     const userParts = [`Văn bản gốc:\n${text}`];

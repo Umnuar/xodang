@@ -1216,6 +1216,26 @@ body.dark-mode .translator-pane-target {
     color: var(--color-primary);
 }
 
+.translator-badge.is-memory {
+    background: rgba(13, 148, 136, 0.14);
+    color: #0f766e;
+}
+
+.translator-alternatives-note,
+.translator-memory-hint {
+    flex-basis: 100%;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    padding: 0.25rem 0.45rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-hover);
+}
+
+.translator-memory-hint {
+    border-left: 2px solid var(--color-primary);
+}
+
 .translator-badge.is-phrase {
     background: rgba(37, 99, 235, 0.12);
     color: #2563eb;

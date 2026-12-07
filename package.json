@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "snapshot": "vite-node scripts/generate-snapshot.ts",
     "dashboard:data": "node scripts/build-dashboard-data.mjs",
-    "seed:supabase": "node scripts/seed-supabase.mjs"
+    "seed:supabase": "node scripts/seed-supabase.mjs",
+    "audit:translation": "node scripts/translation-benchmark.mjs"
   },
   "devDependencies": {
     "happy-dom": "^17.1.0",

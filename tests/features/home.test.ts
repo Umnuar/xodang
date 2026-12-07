@@ -6,6 +6,7 @@ import { APP_CONFIG } from '@/shared/constants/config';
 import * as sheetsService from '@/services/sheets.service';
 import * as speechService from '@/services/speech.service';
 import * as offlineSyncService from '@/services/offline-sync.service';
+import * as aiTranslationService from '@/services/ai-translation.service';
 import { eventBus } from '@/utils/event-bus';
 
 describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20, UX-21)', () => {
@@ -246,6 +247,68 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             expect(mp3?.getAttribute('src')).toBe('https://audio.example.test/forest.mp3?version=1');
         } finally {
             (APP_CONFIG as unknown as Record<string, string>).AUDIO_BASE_URL = originalAudioBase;
+        }
+    });
+
+    it('renders Translation Memory badge, multi-sense homonym alternatives, and auto-upgrades free-form sentences via AI RAG', async () => {
+        vi.useFakeTimers();
+        const originalAiUrl = APP_CONFIG.AI_TRANSLATE_URL;
+        (APP_CONFIG as unknown as Record<string, string>).AI_TRANSLATE_URL = 'https://ai.example.test';
+        try {
+            vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
+                {
+                    viet: 'chào',
+                    ethnic: 'kôh',
+                    exampleViet: 'Em đi vào rừng',
+                    exampleEthnic: 'O lăm tung bri'
+                },
+                { viet: 'thờ', ethnic: 'kôh' },
+                { viet: 'vái', ethnic: 'kôh' },
+                { viet: 'rừng', ethnic: 'bri' },
+                { viet: 'tôi', ethnic: 'á' }
+            ]);
+            const aiSpy = vi.spyOn(aiTranslationService, 'requestAiTranslation').mockResolvedValue({
+                translatedText: 'Á vâ lăm tung bri kố',
+                provider: 'gemini:test',
+                fromCache: false
+            });
+
+            await initHome();
+            const wordInput = document.getElementById('word') as HTMLTextAreaElement;
+            const directionSelect = document.getElementById('direction') as HTMLSelectElement;
+            const translationOutput = document.getElementById('translationOutput')!;
+            const translationBadge = document.getElementById('translationBadge')!;
+            const translationSegments = document.getElementById('translationSegments')!;
+
+            // 1. Translation Memory exact match -> 0 ms, no AI call
+            wordInput.value = 'Em đi vào rừng.';
+            wordInput.dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(900);
+            expect(translationOutput.textContent).toBe('O lăm tung bri');
+            expect(translationBadge.textContent).toBe('Khớp câu mẫu từ điển');
+            expect(aiSpy).not.toHaveBeenCalled();
+
+            // 2. Reverse lookup of homonym "kôh" -> primary "chào" + alternatives note
+            directionSelect.value = 'ethnic_to_viet';
+            wordInput.value = 'kôh';
+            directionSelect.dispatchEvent(new Event('change'));
+            expect(translationOutput.textContent).toBe('chào');
+            expect(translationSegments.textContent).toContain('Nghĩa đồng âm khác');
+            expect(translationSegments.textContent).toContain('thờ');
+
+            // 3. Free-form multi-word sentence -> debounced auto-upgrade via AI RAG
+            directionSelect.value = 'viet_to_ethnic';
+            wordInput.value = 'tôi muốn đi vào rừng hôm nay';
+            directionSelect.dispatchEvent(new Event('change'));
+            await vi.advanceTimersByTimeAsync(800);
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(aiSpy).toHaveBeenCalledTimes(1);
+            expect(translationOutput.textContent).toBe('Á vâ lăm tung bri kố');
+            expect(translationBadge.textContent).toBe('Dịch ngữ cảnh AI');
+        } finally {
+            (APP_CONFIG as unknown as Record<string, string>).AI_TRANSLATE_URL = originalAiUrl;
+            vi.useRealTimers();
         }
     });
 });

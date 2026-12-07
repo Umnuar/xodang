@@ -1,0 +1,420 @@
+{
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "greet-01",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "xin chào",
+      "expectedSubstrings": ["kôh"],
+      "forbiddenSubstrings": ["pa"],
+      "expectRoundTripSubstrings": ["chào"]
+    },
+    {
+      "id": "greet-02",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "chào hỏi",
+      "expectedSubstrings": ["koh eng"],
+      "expectRoundTripSubstrings": ["chào hỏi"]
+    },
+    {
+      "id": "greet-03",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "chào bạn",
+      "expectedSubstrings": ["kôh", "chiĕ"],
+      "forbiddenSubstrings": ["thờ"],
+      "expectRoundTripSubstrings": ["chào", "bạn"]
+    },
+    {
+      "id": "greet-04",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "xin chào bạn",
+      "expectedSubstrings": ["kôh", "chiĕ"],
+      "forbiddenSubstrings": ["pa"],
+      "expectRoundTripSubstrings": ["chào", "bạn"]
+    },
+    {
+      "id": "greet-05",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "xin cảm ơn",
+      "expectedSubstrings": ["mơnê"],
+      "forbiddenSubstrings": ["pa"],
+      "expectRoundTripSubstrings": ["cảm ơn"]
+    },
+    {
+      "id": "greet-06",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "cảm ơn",
+      "expectedSubstrings": ["mơnê"],
+      "expectRoundTripSubstrings": ["cảm ơn"]
+    },
+    {
+      "id": "greet-07",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "xin lỗi",
+      "expectedSubstrings": ["môi ta nhó"],
+      "forbiddenSubstrings": ["pa"],
+      "expectRoundTripSubstrings": ["xin lỗi"]
+    },
+    {
+      "id": "greet-08",
+      "category": "greetings",
+      "direction": "viet_to_ethnic",
+      "input": "tạm biệt",
+      "expectedSubstrings": ["tơkla i ia"],
+      "expectRoundTripSubstrings": ["tạm biệt"]
+    },
+    {
+      "id": "daily-01",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "ăn cơm",
+      "expectedSubstrings": ["ka hme"],
+      "expectRoundTripSubstrings": ["ăn cơm"]
+    },
+    {
+      "id": "daily-02",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "uống nước",
+      "expectedSubstrings": ["âu têa"],
+      "expectRoundTripSubstrings": ["uống nước"]
+    },
+    {
+      "id": "daily-03",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "nước",
+      "expectedSubstrings": ["tea"],
+      "expectRoundTripSubstrings": ["nước"]
+    },
+    {
+      "id": "daily-04",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "cơm",
+      "expectedSubstrings": ["hme"],
+      "expectRoundTripSubstrings": ["cơm"]
+    },
+    {
+      "id": "daily-05",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "đi ngủ",
+      "expectedSubstrings": ["lám koi"],
+      "expectRoundTripSubstrings": ["đi ngủ"]
+    },
+    {
+      "id": "daily-06",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "về nhà",
+      "expectedSubstrings": ["veh", "hngêi"],
+      "expectRoundTripSubstrings": ["về", "nhà"]
+    },
+    {
+      "id": "daily-07",
+      "category": "daily",
+      "direction": "viet_to_ethnic",
+      "input": "xin cơm",
+      "expectedSubstrings": ["pa", "hme"],
+      "forbiddenSubstrings": ["kôh", "mơnê"],
+      "expectRoundTripSubstrings": ["cơm"]
+    },
+    {
+      "id": "family-01",
+      "category": "family",
+      "direction": "viet_to_ethnic",
+      "input": "bố",
+      "expectedSubstrings": ["pa"],
+      "expectRoundTripSubstrings": ["bố"]
+    },
+    {
+      "id": "family-02",
+      "category": "family",
+      "direction": "viet_to_ethnic",
+      "input": "mẹ",
+      "expectedSubstrings": ["nôu"],
+      "expectRoundTripSubstrings": ["mẹ"]
+    },
+    {
+      "id": "family-03",
+      "category": "family",
+      "direction": "viet_to_ethnic",
+      "input": "nhà",
+      "expectedSubstrings": ["hngêi"],
+      "expectRoundTripSubstrings": ["nhà"]
+    },
+    {
+      "id": "family-04",
+      "category": "family",
+      "direction": "viet_to_ethnic",
+      "input": "bố mẹ",
+      "expectedSubstrings": ["pa", "nôu"],
+      "expectRoundTripSubstrings": ["bố", "mẹ"]
+    },
+    {
+      "id": "family-05",
+      "category": "family",
+      "direction": "viet_to_ethnic",
+      "input": "ông bà",
+      "expectedSubstrings": ["ja poa"],
+      "expectRoundTripSubstrings": ["ông bà"]
+    },
+    {
+      "id": "school-01",
+      "category": "school",
+      "direction": "viet_to_ethnic",
+      "input": "đi học",
+      "expectedSubstrings": ["lám hok"],
+      "expectRoundTripSubstrings": ["đi học"]
+    },
+    {
+      "id": "school-02",
+      "category": "school",
+      "direction": "viet_to_ethnic",
+      "input": "đọc sách",
+      "expectedSubstrings": ["pơre hla mơ-éa"],
+      "expectRoundTripSubstrings": ["đọc sách"]
+    },
+    {
+      "id": "school-03",
+      "category": "school",
+      "direction": "viet_to_ethnic",
+      "input": "học sinh",
+      "expectedSubstrings": ["hok trò"],
+      "expectRoundTripSubstrings": ["học sinh"]
+    },
+    {
+      "id": "school-04",
+      "category": "school",
+      "direction": "viet_to_ethnic",
+      "input": "lớp học",
+      "expectedSubstrings": ["khu hok"],
+      "expectRoundTripSubstrings": ["lớp học"]
+    },
+    {
+      "id": "school-05",
+      "category": "school",
+      "direction": "viet_to_ethnic",
+      "input": "bài học",
+      "expectedSubstrings": ["bai hok"],
+      "expectRoundTripSubstrings": ["bài học"]
+    },
+    {
+      "id": "nature-01",
+      "category": "nature",
+      "direction": "viet_to_ethnic",
+      "input": "rừng",
+      "expectedSubstrings": ["kong"],
+      "expectRoundTripSubstrings": ["rừng"]
+    },
+    {
+      "id": "nature-02",
+      "category": "nature",
+      "direction": "viet_to_ethnic",
+      "input": "rừng già",
+      "expectedSubstrings": ["kong i lang"],
+      "expectRoundTripSubstrings": ["rừng già"]
+    },
+    {
+      "id": "nature-03",
+      "category": "nature",
+      "direction": "viet_to_ethnic",
+      "input": "con sông",
+      "expectedSubstrings": ["kroáng têa"],
+      "expectRoundTripSubstrings": ["con sông"]
+    },
+    {
+      "id": "nature-04",
+      "category": "nature",
+      "direction": "viet_to_ethnic",
+      "input": "trời nắng",
+      "expectedSubstrings": ["kong tôu"],
+      "expectRoundTripSubstrings": ["trời", "nắng"]
+    },
+    {
+      "id": "nature-05",
+      "category": "nature",
+      "direction": "viet_to_ethnic",
+      "input": "trời mưa",
+      "expectedSubstrings": ["kong mêi"],
+      "expectRoundTripSubstrings": ["trời", "mưa"]
+    },
+    {
+      "id": "homonym-01",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "kôh",
+      "expectedSubstrings": ["chào"],
+      "forbiddenSubstrings": ["thờ", "vái"],
+      "expectRoundTripSubstrings": ["kôh"]
+    },
+    {
+      "id": "homonym-02",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "tea",
+      "expectedSubstrings": ["nước"],
+      "forbiddenSubstrings": ["vả", "tát"],
+      "expectRoundTripSubstrings": ["tea"]
+    },
+    {
+      "id": "homonym-03",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "klai",
+      "expectedSubstrings": ["gì"],
+      "forbiddenSubstrings": ["làm biếng", "lười"],
+      "expectRoundTripSubstrings": ["klai"]
+    },
+    {
+      "id": "homonym-04",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "tíu",
+      "expectedSubstrings": ["nơi"],
+      "forbiddenSubstrings": ["nếm"],
+      "expectRoundTripSubstrings": ["tíu"]
+    },
+    {
+      "id": "homonym-05",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "mot",
+      "expectedSubstrings": ["vào"],
+      "forbiddenSubstrings": ["đẩy", "rúc"],
+      "expectRoundTripSubstrings": ["mot"]
+    },
+    {
+      "id": "homonym-06",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "pa",
+      "expectedSubstrings": ["bố"],
+      "forbiddenSubstrings": ["lụi", "mổ"],
+      "expectRoundTripSubstrings": ["pa"]
+    },
+    {
+      "id": "homonym-07",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "tôu",
+      "expectedSubstrings": ["nắng"],
+      "forbiddenSubstrings": ["vú", "đòi"],
+      "expectRoundTripSubstrings": ["tôu"]
+    },
+    {
+      "id": "homonym-08",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "hme",
+      "expectedSubstrings": ["cơm"],
+      "expectRoundTripSubstrings": ["hme"]
+    },
+    {
+      "id": "homonym-09",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "hngêi",
+      "expectedSubstrings": ["nhà"],
+      "expectRoundTripSubstrings": ["hngêi"]
+    },
+    {
+      "id": "homonym-10",
+      "category": "homonyms_reverse",
+      "direction": "ethnic_to_viet",
+      "input": "mơnê",
+      "expectedSubstrings": ["cảm ơn"],
+      "expectRoundTripSubstrings": ["mơnê"]
+    },
+    {
+      "id": "dialect-01",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "tơdroăng",
+      "expectedSubstrings": ["chuyện"],
+      "expectRoundTripSubstrings": ["tơdróang"]
+    },
+    {
+      "id": "dialect-02",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "pơkeăng",
+      "expectedSubstrings": ["thuốc"],
+      "expectRoundTripSubstrings": ["pơkeă"]
+    },
+    {
+      "id": "dialect-03",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "pơ-eăng",
+      "expectedSubstrings": ["khen"],
+      "expectRoundTripSubstrings": ["pơ-éang"]
+    },
+    {
+      "id": "dialect-04",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "tơdrăng",
+      "expectedSubstrings": ["thẳng"],
+      "expectRoundTripSubstrings": ["tơdráng"]
+    },
+    {
+      "id": "dialect-05",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "kơchâi",
+      "expectedSubstrings": ["rau"],
+      "expectRoundTripSubstrings": ["kơchai"]
+    },
+    {
+      "id": "dialect-06",
+      "category": "dialect_vov4",
+      "direction": "ethnic_to_viet",
+      "input": "ƀă",
+      "expectedSubstrings": ["và"],
+      "expectRoundTripSubstrings": ["'báng"]
+    },
+    {
+      "id": "proper-01",
+      "category": "proper_nouns",
+      "direction": "ethnic_to_viet",
+      "input": "ối pơlê Dak Ndrung, kong pơlê Lâm Đồng",
+      "expectedSubstrings": ["ở", "làng", "dak ndrung", "lâm đồng"],
+      "forbiddenSubstrings": ["lớp học", "nước"],
+      "expectRoundTripSubstrings": ["dak ndrung", "lâm đồng"]
+    },
+    {
+      "id": "proper-02",
+      "category": "proper_nouns",
+      "direction": "ethnic_to_viet",
+      "input": "Thị Pyơn ối a Kon Tum",
+      "expectedSubstrings": ["thị pyơn", "ở", "kon tum"],
+      "forbiddenSubstrings": ["bí đao"],
+      "expectRoundTripSubstrings": ["thị pyơn", "kon tum"]
+    },
+    {
+      "id": "proper-03",
+      "category": "proper_nouns",
+      "direction": "viet_to_ethnic",
+      "input": "Bạn ở Lâm Đồng",
+      "expectedSubstrings": ["chiĕ", "ối", "lâm đồng"],
+      "expectRoundTripSubstrings": ["bạn", "ở", "lâm đồng"]
+    },
+    {
+      "id": "proper-04",
+      "category": "proper_nouns",
+      "direction": "viet_to_ethnic",
+      "input": "Về nhà ở Kon Tum",
+      "expectedSubstrings": ["veh", "hngêi", "ối", "kon tum"],
+      "expectRoundTripSubstrings": ["về", "nhà", "ở", "kon tum"]
+    }
+  ]
+}
