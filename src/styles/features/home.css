@@ -1175,11 +1175,23 @@ body.dark-mode .translator-pane-target {
 .translator-input-wrap {
     flex: 1;
     position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.translator-input-wrap .clear-search-btn {
+    top: 0;
+    right: 0;
+    transform: none;
 }
 
 .translator-textarea {
     width: 100%;
-    min-height: 92px;
+    flex: 1 0 auto;
+    min-height: 112px;
+    max-height: 560px;
+    box-sizing: border-box;
     border: none;
     background: transparent;
     color: var(--text-primary);
@@ -1187,8 +1199,9 @@ body.dark-mode .translator-pane-target {
     font-size: 1.08rem;
     line-height: 1.55;
     resize: none;
-    padding: 0.1rem 2rem 0.1rem 0;
+    padding: 0.1rem 2.5rem 0.1rem 0;
     outline: none;
+    overflow-y: auto;
 }
 
 .translator-textarea::placeholder {

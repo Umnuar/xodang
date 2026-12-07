@@ -273,6 +273,7 @@ async function mountHome(): Promise<void> {
     let latestDisplayedTranslationText = '';
     let aiTranslationSeq = 0;
     let autoAiTimer: number | null = null;
+    let clearPendingSearchTimers: () => void = () => {};
     let activeTranslationAudio: HTMLAudioElement | null = null;
     let activeTranslationPlaybackSeq = 0;
 
@@ -387,6 +388,19 @@ async function mountHome(): Promise<void> {
         }
     };
 
+    const autoResizeSourceInput = (): void => {
+        if (!(wordInput instanceof HTMLTextAreaElement)) return;
+        if (!wordInput.value) {
+            wordInput.style.minHeight = '';
+            return;
+        }
+        wordInput.style.minHeight = '112px';
+        wordInput.style.height = 'auto';
+        const nextHeight = Math.max(112, Math.min(wordInput.scrollHeight, 560));
+        wordInput.style.minHeight = `${nextHeight}px`;
+        wordInput.style.height = '';
+    };
+
     const syncClearButton = (): void => {
         if (!wordInput) return;
         if (clearSearchBtn) {
@@ -395,6 +409,7 @@ async function mountHome(): Promise<void> {
         if (sourceCharCount) {
             sourceCharCount.textContent = `${wordInput.value.length} / 2000`;
         }
+        autoResizeSourceInput();
     };
 
     const renderTranslationOutput = (query: string, direction: SearchDirection): void => {
@@ -981,7 +996,7 @@ async function mountHome(): Promise<void> {
     }
 
     function executeSearch(query: string, direction: SearchDirection): void {
-        if (!resultDiv) return;
+        if (disposed || typeof document === 'undefined' || !resultDiv) return;
         const trimmed = query.trim();
         const seq = ++latestSearchSeq;
         renderTranslationOutput(trimmed, direction);
@@ -1083,6 +1098,7 @@ async function mountHome(): Promise<void> {
                 suggestionDebounceTimer = undefined;
             }
         };
+        clearPendingSearchTimers = clearSearchTimers;
 
         const handleInputChange = (): void => {
             clearSearchTimers();
@@ -1524,6 +1540,7 @@ async function mountHome(): Promise<void> {
         unsubscribeTab();
         unsubscribeDictionary();
         cancelActiveSpeech();
+        clearPendingSearchTimers();
         clearAutoAiTimer();
         stopTranslationAudio();
     };
