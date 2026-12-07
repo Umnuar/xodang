@@ -1406,6 +1406,10 @@ body.dark-mode .translator-pane-target {
     transition: all var(--transition-fast);
 }
 
+.translator-action-btn[hidden] {
+    display: none;
+}
+
 .translator-action-btn:hover:not(:disabled) {
     border-color: var(--color-primary);
     color: var(--color-primary);
