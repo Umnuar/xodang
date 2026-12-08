@@ -89,8 +89,10 @@ describe('Design Direction A: "Ấn phẩm yên tĩnh" Integrity Verification', 
 
     it('verifies Chatbot has responsive mobile bottom sheet CSS rule', () => {
         const chatCss = fs.readFileSync(path.resolve(__dirname, '../../src/styles/features/chat.css'), 'utf-8');
-        expect(chatCss).toContain('bottom: 64px');
-        expect(chatCss).toContain('max-height: calc(85vh - 64px)');
+        expect(chatCss).toContain('@media (max-width: 768px)');
+        expect(chatCss).toContain('.chat-backdrop');
+        expect(chatCss).toContain('height: 82dvh');
+        expect(chatCss).toContain('max-height: calc(100dvh - 36px)');
     });
 
     it('verifies Onboarding copy is educational and free from AI-slop marketing hype', () => {
