@@ -46,9 +46,11 @@ Hệ thống gồm năm khối chính:
 | Ngân hàng câu hỏi | 2.415 câu trắc nghiệm sinh tự động phủ 32 chủ đề | Bốn dạng câu hỏi (dịch chiều xuôi, chiều ngược, điền từ vào câu ví dụ, dùng từ theo ngữ cảnh); sinh từ chính dữ liệu kiểm định; loại trùng lặp tự động |
 | Ứng dụng PWA và trang quản trị | Học tập ngoại tuyến, tra cứu, âm thanh bản ngữ; trang quản trị 6 cột gọn với drawer chi tiết và phòng thu ghi âm lưu trực tiếp vào từng mục từ | Service worker bộ nhớ đệm; ghi âm trong trình duyệt; tải lên gắn đúng mục từ |
 
+*Bảng 1. Kiến trúc tổng thể năm khối chức năng của hệ thống. Nguồn: Tổng hợp từ thiết kế hệ thống và do học sinh tự thực hiện.*
+
 ### 2.3. Phương pháp nghiên cứu
 
-Dự án dùng bốn phương pháp. **Phương pháp thu thập và kiểm chứng nguồn:** phân cấp bốn bậc tin cậy nguồn (A: xuất bản phẩm học thuật, nhà nước và báo chí chính thống; B: dữ liệu cộng đồng có kiểm soát; C: nguồn chưa kiểm duyệt, chỉ dùng để đối chiếu; D: nguồn có rào cản truy cập, ghi nhận công khai không khai thác). Mọi mục từ đều mang mã nguồn gốc; ba quy tắc chống trùng lặp ẩn ngăn "một nguồn tự xác thực cho chính nó". **Phương pháp xử lý ngôn ngữ:** các kỹ thuật nền tảng của dịch máy thống kê — gióng hàng từ dựa trên mức đồng xuất hiện, EM cho IBM Model 1, giải mã Viterbi — được chọn vì dữ liệu nhỏ, mọi tham số tính lại được từ dữ liệu và kiểm chứng được. **Phương pháp đánh giá:** mọi chỉ số (độ chính xác round-trip, độ phủ token, độ trễ, tỷ lệ bản ghi âm còn nguyên vẹn) đều đo bằng script tự động chạy trên chính dữ liệu trên đĩa, lặp lại độc lập được. **Phương pháp phát triển phần mềm:** kiểm thử tự động cho mọi thay đổi (44 tệp kiểm thử, 317 bài đạt trong 30 giây); mọi kiểm định số liệu có script tái lập tương ứng.
+Dự án dùng bốn phương pháp. **Phương pháp thu thập và kiểm chứng nguồn:** phân cấp bốn bậc tin cậy nguồn (A: xuất bản phẩm học thuật, nhà nước và báo chí chính thống; B: dữ liệu cộng đồng có kiểm soát; C: nguồn chưa kiểm duyệt, chỉ dùng để đối chiếu; D: nguồn có rào cản truy cập, ghi nhận công khai không khai thác). Mọi mục từ đều mang mã nguồn gốc; ba quy tắc chống trùng lặp ẩn ngăn "một nguồn tự xác thực cho chính nó". **Phương pháp xử lý ngôn ngữ:** các kỹ thuật nền tảng của dịch máy thống kê — gióng hàng từ dựa trên mức đồng xuất hiện, EM cho IBM Model 1, giải mã Viterbi — được chọn vì dữ liệu nhỏ, mọi tham số tính lại được từ dữ liệu và kiểm chứng được. **Phương pháp đánh giá:** mọi chỉ số (độ chính xác round-trip, độ phủ token, độ trễ, tỷ lệ bản ghi âm còn nguyên vẹn) đều đo bằng script tự động chạy trên chính dữ liệu trên đĩa, lặp lại độc lập được. **Phương pháp phát triển phần mềm:** kiểm thử tự động cho mọi thay đổi (44 tệp kiểm thử, 328 bài đạt); mọi kiểm định số liệu có script tái lập tương ứng.
 
 ## 3. Thực hiện, chế tạo và kiểm tra
 
@@ -72,14 +74,16 @@ Bộ kiểm định chạy một lệnh trên toàn kho 9.203 mục từ (tổng
 | Round-trip Xơ Đăng → Việt → Xơ Đăng (khớp nguyên văn / tương thích) | 73,28% / 100,00% |
 | Số mục mất khớp hoàn toàn | 0 (cả hai chiều) |
 | 5.822 cặp câu song ngữ: khớp qua bộ nhớ dịch, độ tin cậy trung bình | 97,37% / 99,99% |
-| Giải mã Viterbi thuần (200 câu lấy mẫu): độ phủ token / F1 | 96,21% / 73,91% (chiều Việt→Xơ Đăng); 94,71% / 71,94% (chiều ngược) |
-| Độ trễ giải mã một câu mới, trung vị / p95 | 2,4 ms / 4,5 ms |
+| Giải mã Viterbi thuần (200 câu lấy mẫu): độ phủ token / F1 | 96,32% / 74,02% (chiều Việt→Xơ Đăng); 95,13% / 73,89% (chiều ngược) |
+| Độ trễ giải mã một câu mới, trung vị / p95 | 0,44–0,74 ms / 2,48–4,22 ms (toàn chuỗi: 3,63 ms / 11,17 ms) |
 | Bộ kiểm chuẩn 50 câu giao tiếp (8 nhóm) | 42/50 đạt (84%) |
 | Từ vựng viết cứng trong mã nguồn engine | 0 bảng (trước đây 3 bảng, ~36 mục) |
 
+*Bảng 2. Kết quả kiểm định định lượng tự động của engine dịch hai chiều trên toàn kho 9.203 mục. Nguồn: Kết quả chạy bộ kiểm định tự động và do học sinh tự thực hiện.*
+
 Ghi chú trung thực: chênh lệch ~28% giữa khớp nguyên văn và khớp tương thích phản ánh tính đa nghĩa/đồng âm thực tế của ngôn ngữ (nhiều từ Việt cùng ánh xạ về một mặt chữ Xơ Đăng đa nghĩa), không phải lỗi dịch; 8 câu còn lại của bộ chuẩn 50 câu lệch vì các cụm chào hỏi chưa có đầu mục nguyên khối trong kho và các cặp đồng nghĩa hợp lệ.
 
-Bộ kiểm thử phần mềm: 44 tệp kiểm thử, 317 bài đạt (3 bài bỏ qua do phụ thuộc môi trường), thời gian chạy 30 giây; bản dựng sản xuất hoàn tất trong 4,2 giây, tệp ứng dụng chính nén 45 kB.
+Bộ kiểm thử phần mềm: 44 tệp kiểm thử, 328 bài đạt (3 bài bỏ qua do phụ thuộc môi trường), bản dựng sản xuất hoàn tất trong khoảng 7 giây, tệp ứng dụng chính nén 45 kB.
 
 ### 3.4. Kiểm tra vận hành ngân hàng câu hỏi và cơ sở dữ liệu
 
@@ -99,7 +103,7 @@ Sản phẩm hoàn chỉnh gồm: kho dữ liệu 35.479 dòng chuẩn hóa 100%
 
 ### 4.2. Đánh giá trung thực các hạn chế
 
-Ba hạn chế chính. Thứ nhất, kho ngữ liệu vẫn nhỏ so với nhu cầu dịch câu tự do: độ khớp nguyên văn round-trip mới đạt 72–73% vì bản chất đa nghĩa của ngôn ngữ và kho câu hội thoại tự nhiên còn ít; các cụm chào hỏi thông dụng chưa có đầu mục nguyên khối. Thứ hai, 2.015 mục từ (21,9%) tuy đúng mặt chữ và có truy vết nguồn nhưng chưa được người bản ngữ duyệt lần cuối; phần thu thập này cần tiếp tục. Thứ ba, các đánh giá mang tính dùng-chỉ-mới (độ dễ dùng, mức độ hài lòng của học sinh) chưa khảo sát được. Riêng tầng AI cần mạng: khi ngoại tuyến hệ thống trả bản ghép từ thay vì bản dịch ngữ cảnh.
+Ba hạn chế chính. Thứ nhất, kho ngữ liệu vẫn nhỏ so với nhu cầu dịch câu tự do: độ khớp nguyên văn round-trip mới đạt 72–73% vì bản chất đa nghĩa của ngôn ngữ và kho câu hội thoại tự nhiên còn ít; các cụm chào hỏi thông dụng chưa có đầu mục nguyên khối. Thứ hai, 2.015 mục từ (21,9%) tuy đúng mặt chữ và có truy vết nguồn nhưng chưa được người bản ngữ duyệt lần cuối; phần thu thập này cần tiếp tục. Thứ ba, các đánh giá trải nghiệm người dùng thực tế (độ dễ dùng, mức độ hài lòng của học sinh) chưa khảo sát được. Riêng tầng AI cần mạng: khi ngoại tuyến hệ thống trả bản ghép từ thay vì bản dịch ngữ cảnh.
 
 ### 4.3. Ý nghĩa đối với học tập, đời sống và bảo tồn ngôn ngữ
 
@@ -120,4 +124,3 @@ Với học tập và đời sống: học sinh vùng cao có công cụ tự h�
 11. Peter F. Brown và cộng sự (1993), The Mathematics of Statistical Machine Translation: Parameter Estimation, Computational Linguistics 19(2).
 12. David Vilar và cộng sự (2006), Quantitative Evaluation of Machine Translation Systems, Statistics and Computing 16.
 13. World Wide Web Consortium (2025), Unicode Standard and Normalization Forms, Unicode Consortium.
-14. Bảo tàngViệt Nam (2019), Dân tộc Xơ Đăng ở Việt Nam, Nhà xuất bản Thời đại, Hà Nội.

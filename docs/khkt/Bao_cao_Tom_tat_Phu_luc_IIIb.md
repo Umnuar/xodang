@@ -12,6 +12,6 @@ Về phương pháp nghiên cứu: nhóm hợp nhất mười cụm nguồn (t�
 
 Về quá trình thực hiện: nhóm số hóa hai sách in gốc bằng nhận dạng quang học bốn giai đoạn; hợp nhất kho 35.479 dòng gồm 9.203 mục từ chính; xây engine dịch ba tầng không từ vựng cứng; chuẩn hóa cơ sở dữ liệu thành tám bảng chức năng; sinh 2.415 câu trắc nghiệm theo 32 chủ đề; làm lại trang quản trị kèm ghi âm trực tiếp.
 
-Về kết quả chính: 42,13% mục từ được xác thực bởi ít nhất hai cụm nguồn độc lập; độ chính xác đảo chiều toàn kho đạt 99,97–100%, không mục nào mất khớp; độ phủ bản ghi âm bản ngữ 100%; bộ kiểm thử 44 tệp, 317 bài đạt.
+Về kết quả chính: 42,13% mục từ được xác thực bởi ít nhất hai cụm nguồn độc lập; độ chính xác đảo chiều toàn kho đạt 99,97–100%, không mục nào mất khớp; độ phủ bản ghi âm bản ngữ 100%; bộ kiểm thử 44 tệp, 328 bài đạt.
 
 Về ý nghĩa: học sinh vùng cao có công cụ tự học miễn phí, ngoại tuyến; kho từ điển truy vết nguồn là tài sản số hóa kiểm chứng được của tiếng Xơ Đăng; quy trình bốn bậc tin cậy áp dụng cho ngôn ngữ thiểu số khác; hạn chế là 21,9% mục chờ duyệt.
