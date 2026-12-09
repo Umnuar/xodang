@@ -114,6 +114,27 @@ function createInitialUiState(): DashboardUiState {
     };
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'xodang_dashboard_sidebar_collapsed';
+
+function readStoredSidebarCollapsed(): boolean {
+    try {
+        if (typeof localStorage === 'undefined') return false;
+        const val = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+        return val === '1' || val === 'true';
+    } catch {
+        return false;
+    }
+}
+
+function writeStoredSidebarCollapsed(collapsed: boolean): void {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+    } catch {
+        return;
+    }
+}
+
 let activeAudio: HTMLAudioElement | null = null;
 let teardownListeners: (() => void) | null = null;
 
@@ -234,14 +255,25 @@ export async function initDashboard(): Promise<void> {
         [iconNode('x', 16)]
     );
 
+    const sidebarCollapseBtn = el(
+        'button',
+        {
+            type: 'button',
+            id: 'dashSidebarCollapseBtn',
+            className: 'dash-icon-btn dash-icon-btn-sm dash-sidebar-collapse-btn',
+            'aria-controls': 'dashSidebar'
+        }
+    );
+
     const sidebarHead = el('div', { className: 'dash-sidebar-head' }, [
-        el('div', { className: 'dash-brand' }, [
+        el('div', { className: 'dash-brand', title: 'Từ điển Xơ Đăng — Quản trị nội dung' }, [
             el('div', { className: 'dash-brand-mark' }, [iconNode('book-marked', 18)]),
             el('div', { className: 'dash-brand-copy' }, [
                 el('h1', { className: 'dash-brand-title', textContent: 'Từ điển Xơ Đăng' }),
                 el('p', { className: 'dash-brand-sub', textContent: 'Quản trị nội dung' })
             ])
         ]),
+        sidebarCollapseBtn,
         sidebarCloseBtn
     ]);
 
@@ -252,6 +284,8 @@ export async function initDashboard(): Promise<void> {
         {
             type: 'button',
             className: 'dash-back-link',
+            title: 'Về trang tra cứu',
+            'aria-label': 'Về trang tra cứu',
             onClick: () => {
                 closeSidebar();
                 router.navigate('home');
@@ -412,6 +446,26 @@ export async function initDashboard(): Promise<void> {
         }
         setElementInert(sidebar, isMobileViewport());
     };
+
+    let sidebarCollapsed = readStoredSidebarCollapsed();
+
+    const syncDesktopSidebarCollapsed = (): void => {
+        shell.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+        sidebar.classList.toggle('collapsed', sidebarCollapsed);
+        sidebar.dataset.collapsed = String(sidebarCollapsed);
+        const label = sidebarCollapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên';
+        sidebarCollapseBtn.setAttribute('aria-expanded', String(!sidebarCollapsed));
+        sidebarCollapseBtn.setAttribute('aria-label', label);
+        sidebarCollapseBtn.title = label;
+        sidebarCollapseBtn.replaceChildren(iconNode(sidebarCollapsed ? 'chevron-right' : 'chevron-left', 16));
+    };
+
+    syncDesktopSidebarCollapsed();
+    sidebarCollapseBtn.addEventListener('click', () => {
+        sidebarCollapsed = !sidebarCollapsed;
+        writeStoredSidebarCollapsed(sidebarCollapsed);
+        syncDesktopSidebarCollapsed();
+    });
 
     syncSidebarInert();
     root.replaceChildren(shell);
@@ -813,6 +867,7 @@ export async function initDashboard(): Promise<void> {
                     }
                 }
             };
+            const badgeText = getNavBadgeText(nav.id);
             railNav.appendChild(
                 el(
                     'button',
@@ -820,6 +875,8 @@ export async function initDashboard(): Promise<void> {
                         type: 'button',
                         className: active ? 'dash-rail-item active' : 'dash-rail-item',
                         'aria-current': active ? 'page' : 'false',
+                        'aria-label': nav.label,
+                        title: badgeText && badgeText !== '—' ? `${nav.label} (${badgeText})` : nav.label,
                         onClick: handleNavClick
                     },
                     [
@@ -827,7 +884,7 @@ export async function initDashboard(): Promise<void> {
                             iconNode(nav.icon, 16),
                             el('span', { textContent: nav.label })
                         ]),
-                        el('span', { className: active ? 'dash-pill dash-pill-primary' : 'dash-pill', textContent: getNavBadgeText(nav.id) })
+                        el('span', { className: active ? 'dash-pill dash-pill-primary' : 'dash-pill', textContent: badgeText })
                     ]
                 )
             );

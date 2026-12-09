@@ -999,7 +999,7 @@ async function renderDictionaryCrudPane(
                 onClick: openDetail
             }, [
                 el('div', { className: 'dash-vocab-top' }, [
-                    el('span', { className: 'dash-vocab-vi dash-clamp-1', textContent: row.v }),
+                    el('span', { className: 'dash-vocab-vi', textContent: row.v }),
                     el('span', {
                         className: 'dash-kind-badge',
                         title: formatFriendlyEntryKind(row.kind),
@@ -1009,7 +1009,7 @@ async function renderDictionaryCrudPane(
                         ? el('span', { className: 'dash-pill dash-pill-danger dash-pill-xs', textContent: 'Ẩn' })
                         : null
                 ]),
-                el('div', { className: 'dash-vocab-xd dash-clamp-1', textContent: row.x })
+                el('div', { className: 'dash-vocab-xd', textContent: row.x })
             ]);
 
             const topicCell = row.t

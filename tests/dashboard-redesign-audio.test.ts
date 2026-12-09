@@ -1,3 +1,5 @@
+import * as nodeFs from 'fs';
+import * as nodePath from 'path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import dashboardHtml from '@/features/dashboard/dashboard.html?raw';
 import { APP_CONFIG } from '@/shared/constants/config';
@@ -761,5 +763,160 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
 
         // Original local clip MUST still be intact!
         expect(await resolveLocalAudioUrl(savedLocalId)).not.toBeNull();
+    });
+
+    it('toggles collapsible desktop sidebar, persists state in localStorage, and uses auto table layout without line-clamp truncation', async () => {
+        // 1. Verify dashboard.css uses table-layout: auto everywhere (no fixed clipping) and defines collapsible desktop sidebar
+        const cssPath = (nodePath as unknown as { resolve: (...p: string[]) => string }).resolve(
+            __dirname,
+            '../src/styles/features/dashboard.css'
+        );
+        const dashboardCss = (nodeFs as unknown as { readFileSync: (p: string, enc: string) => string }).readFileSync(
+            cssPath,
+            'utf8'
+        );
+        expect(dashboardCss).toContain('table-layout: auto;');
+        expect(dashboardCss).not.toMatch(/table-layout\s*:\s*fixed/);
+        expect(dashboardCss).toMatch(/\.dash-table-wrap\s*\{[^}]*overflow-x:\s*auto;/s);
+        expect(dashboardCss).toMatch(/\.dash-table-wrap\s*\{[^}]*max-width:\s*100%;/s);
+        expect(dashboardCss).toContain('.dashboard-shell.sidebar-collapsed');
+
+        const fixtures = makeDashboardFixtures();
+        const p0QaFixture = {
+            p0: [
+                {
+                    id: 1,
+                    sheet: 'Tu_Dien',
+                    origRow: '12',
+                    vi: 'Câu tiếng Việt dài cần hiển thị đầy đủ không bị cắt',
+                    xd: 'Bơ rơ ha',
+                    audioId: '',
+                    flag: 'UNACCENTED_VIETNAMESE_LEAK',
+                    note: 'Ghi chú kiểm duyệt đầy đủ để giáo viên đọc hết không bị che mất.'
+                }
+            ],
+            quiz: [
+                {
+                    id: '1',
+                    q: 'Câu hỏi trắc nghiệm dài để kiểm tra không bị cắt dòng trong bảng dữ liệu?',
+                    a: 'Đáp án A đầy đủ',
+                    b: 'Đáp án B đầy đủ',
+                    c: '',
+                    d: '',
+                    ans: 'A',
+                    cat: 'Giao tiếp hằng ngày',
+                    note: 'Giải thích đầy đủ không bị cắt ngắn.'
+                }
+            ],
+            game: [
+                {
+                    id: '1',
+                    mode: 'Thẻ học',
+                    prompt: 'Câu hỏi thẻ học đầy đủ để học sinh và giáo viên đọc rõ',
+                    missingPrompt: false,
+                    answer: 'Bơ rơ ha hơgê',
+                    block: 1,
+                    cat: 'Khối 1',
+                    status: 'OK_DA_CHUAN_HOA_NFC'
+                }
+            ],
+            chat: [
+                {
+                    id: 1,
+                    q: 'Làm sao nói xin chào buổi sáng bằng tiếng Xơ Đăng?',
+                    a: 'Bạn có thể nói Bơ rơ ha hơgê khi gặp mọi người vào buổi sáng.'
+                }
+            ]
+        };
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.endsWith('tudien.json')) return { ok: true, json: async () => fixtures.tudien } as Response;
+                if (url.endsWith('p0-qa.json')) return { ok: true, json: async () => p0QaFixture } as Response;
+                return { ok: true, json: async () => fixtures.overview } as Response;
+            })
+        );
+
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+        const shell = dashboardEl.querySelector<HTMLElement>('.dashboard-shell')!;
+        const sidebar = document.getElementById('dashSidebar')!;
+        const collapseBtn = document.getElementById('dashSidebarCollapseBtn') as HTMLButtonElement | null;
+
+        expect(collapseBtn).not.toBeNull();
+        expect(collapseBtn!.getAttribute('aria-controls')).toBe('dashSidebar');
+        expect(collapseBtn!.getAttribute('aria-expanded')).toBe('true');
+        expect(collapseBtn!.getAttribute('aria-label')).toBe('Thu gọn thanh bên');
+        expect(collapseBtn!.title).toBe('Thu gọn thanh bên');
+        expect(shell.classList.contains('sidebar-collapsed')).toBe(false);
+        expect(sidebar.dataset.collapsed).toBe('false');
+
+        // Every nav item & back link has a tooltip title for collapsed icon-only hover
+        const railItems = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item'));
+        expect(railItems.length).toBe(4);
+        for (const item of railItems) {
+            expect(item.title.trim().length).toBeGreaterThan(0);
+        }
+        const backBtn = dashboardEl.querySelector<HTMLButtonElement>('.dash-back-link')!;
+        expect(backBtn.title).toBe('Về trang tra cứu');
+
+        // Collapse sidebar -> updates classes, ARIA attributes, and persists in localStorage
+        collapseBtn!.click();
+        expect(shell.classList.contains('sidebar-collapsed')).toBe(true);
+        expect(sidebar.classList.contains('collapsed')).toBe(true);
+        expect(sidebar.dataset.collapsed).toBe('true');
+        expect(collapseBtn!.getAttribute('aria-expanded')).toBe('false');
+        expect(collapseBtn!.getAttribute('aria-label')).toBe('Mở rộng thanh bên');
+        expect(collapseBtn!.title).toBe('Mở rộng thanh bên');
+        expect(window.localStorage.getItem('xodang_dashboard_sidebar_collapsed')).toBe('1');
+
+        // Re-initializing Dashboard restores collapsed state from localStorage
+        await initDashboard();
+        const shellReloaded = document.getElementById('dashboard')!.querySelector<HTMLElement>('.dashboard-shell')!;
+        const collapseBtnReloaded = document.getElementById('dashSidebarCollapseBtn') as HTMLButtonElement;
+        expect(shellReloaded.classList.contains('sidebar-collapsed')).toBe(true);
+        expect(collapseBtnReloaded.getAttribute('aria-expanded')).toBe('false');
+
+        // Expand back -> persists '0'
+        collapseBtnReloaded.click();
+        expect(shellReloaded.classList.contains('sidebar-collapsed')).toBe(false);
+        expect(collapseBtnReloaded.getAttribute('aria-expanded')).toBe('true');
+        expect(window.localStorage.getItem('xodang_dashboard_sidebar_collapsed')).toBe('0');
+
+        // Verify Dictionary table, P0 table, and Content tables have ZERO dash-clamp-1 / dash-clamp-2 inside cells
+        const dashRoot = document.getElementById('dashboard')!;
+        dashRoot.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+        await vi.waitFor(() => {
+            expect(dashRoot.querySelector('.dash-table-dict')).not.toBeNull();
+        });
+        expect(dashRoot.querySelectorAll('.dash-table-dict td .dash-clamp-1, .dash-table-dict td .dash-clamp-2')).toHaveLength(0);
+
+        // P0 table
+        dashRoot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click();
+        await vi.waitFor(() => {
+            expect(dashRoot.querySelector('.dash-table-p0')).not.toBeNull();
+        });
+        expect(dashRoot.querySelectorAll('.dash-table-p0 td .dash-clamp-1, .dash-table-p0 td .dash-clamp-2')).toHaveLength(0);
+
+        // Content tab: Quiz, Game, Chat tables
+        dashRoot.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[3].click();
+        await vi.waitFor(() => {
+            expect(dashRoot.querySelector('.dash-table-quiz')).not.toBeNull();
+        });
+        expect(dashRoot.querySelectorAll('.dash-table-quiz td .dash-clamp-1, .dash-table-quiz td .dash-clamp-2')).toHaveLength(0);
+
+        dashRoot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click();
+        await vi.waitFor(() => {
+            expect(dashRoot.querySelector('.dash-table-game')).not.toBeNull();
+        });
+        expect(dashRoot.querySelectorAll('.dash-table-game td .dash-clamp-1, .dash-table-game td .dash-clamp-2')).toHaveLength(0);
+
+        dashRoot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click();
+        await vi.waitFor(() => {
+            expect(dashRoot.querySelector('.dash-table-chat')).not.toBeNull();
+        });
+        expect(dashRoot.querySelectorAll('.dash-table-chat td .dash-clamp-1, .dash-table-chat td .dash-clamp-2')).toHaveLength(0);
     });
 });

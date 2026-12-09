@@ -213,7 +213,7 @@ export function renderP0Section(
                 ]),
                 el('td', null, [
                     el('div', { className: 'dash-td-strong', textContent: item.vi || '(chưa có nghĩa Việt)' }),
-                    item.note ? el('div', { className: 'dash-cell-meta dash-clamp-2', title: cleanFriendlyNote(item.note), textContent: cleanFriendlyNote(item.note) }) : null
+                    item.note ? el('div', { className: 'dash-cell-meta', textContent: cleanFriendlyNote(item.note) }) : null
                 ]),
                 el('td', null, [el('div', { className: 'dash-chip-row' }, statusBadges)]),
                 el('td', null, [
