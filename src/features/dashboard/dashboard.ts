@@ -700,7 +700,7 @@ export async function initDashboard(): Promise<void> {
             if (live) {
                 return formatNumber(live.dictTotal + live.quizTotal + live.gameTotal + live.chatTotal);
             }
-            return formatNumber(overview?.totalRows ?? 35479);
+            return overview ? formatNumber(overview.totalRows) : '—';
         }
         if (tabId === 'contributions') {
             if (state.pendingContributionsCount !== null) {
@@ -714,7 +714,7 @@ export async function initDashboard(): Promise<void> {
             }
             return formatNumber((counts?.Tu_Dien ?? 9203) + persisted.addedEntries.length);
         }
-        const q = live ? live.quizTotal : (counts?.Data_Tracnghiem ?? 221);
+        const q = live?.quizTotal ?? counts?.Data_Tracnghiem ?? 0;
         const g = live ? live.gameTotal : (counts?.Game ?? 153);
         const c = live ? live.chatTotal : (counts?.Data_Chat ?? 39);
         return formatNumber(q + g + c);

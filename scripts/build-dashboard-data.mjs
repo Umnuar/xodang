@@ -3,7 +3,12 @@ import path from 'path';
 import { readXlsxWorkbook } from './dictionary-audit/xlsx-reader.mjs';
 
 const WORKBOOK_PATH = path.resolve('docs/tu-dien-xo-dang-tong.xlsx');
-const OUT_DIR = path.resolve('public/data/dashboard');
+const DATA_DIR = path.resolve('public/data');
+const OUT_DIR = path.join(DATA_DIR, 'dashboard');
+
+function readAppData(filename) {
+    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), 'utf8'));
+}
 
 function isHttpUrl(raw) {
     try {
@@ -191,11 +196,8 @@ function main() {
     const sheetRows = (name) => (wb.sheets.get(name) || []).slice(1);
 
     const sheetCounts = {};
-    let totalRows = 0;
     for (const name of wb.sheetOrder) {
-        const count = sheetRows(name).length;
-        sheetCounts[name] = count;
-        totalRows += count;
+        sheetCounts[name] = sheetRows(name).length;
     }
 
     const tuDienRowsRaw = sheetRows('Tu_Dien');
@@ -248,7 +250,7 @@ function main() {
         return {
             id: cleanText(r[0]),
             mode: cleanText(r[1]),
-            prompt: missingPrompt ? '' : rawPrompt,
+            prompt: missingPrompt ? '' : rawPrompt.replaceAll('Xê Đăng', 'Xơ Đăng'),
             missingPrompt,
             answer: cleanText(r[3]),
             block: Number(cleanText(r[7])) || 1,
@@ -257,7 +259,7 @@ function main() {
         };
     });
 
-    const quiz = sheetRows('Data_Tracnghiem').map((r) => ({
+    const quiz = readAppData('quiz.json').map((r) => ({
         id: cleanText(r[0]),
         q: cleanText(r[1]),
         a: cleanText(r[2]),
@@ -266,16 +268,18 @@ function main() {
         d: cleanText(r[5]),
         ans: cleanText(r[6]),
         cat: cleanText(r[7]),
-        note: cleanText(r[8])
-            .replace(/\bP0:\s*/g, '')
-            .replace(/\bP1:\s*/g, '')
+        note: cleanText(r[10])
     }));
+    const quizTopicCount = readAppData('topics.json').topics.length;
 
-    const chat = sheetRows('Data_Chat').map((r, idx) => ({
+    const chat = readAppData('chat.json').map((r, idx) => ({
         id: idx + 1,
         q: cleanText(r[0]),
         a: cleanText(r[1])
     }));
+    sheetCounts.Data_Tracnghiem = quiz.length;
+    sheetCounts.Data_Chat = chat.length;
+    const totalRows = Object.values(sheetCounts).reduce((sum, count) => sum + count, 0);
 
     const kwicPrioCounts = new Map();
     const kwicOriginCounts = new Map();
@@ -417,6 +421,7 @@ function main() {
         generatedAt: new Date().toISOString(),
         totalRows,
         sheetCounts,
+        quizTopicCount,
         tuDienAudio,
         tuDienStatus: [
             { key: 'DA_XAC_THUC_DA_NGUON', label: 'Đã kiểm chứng nhiều nguồn', count: tuDienStatusCounts.get('DA_XAC_THUC_DA_NGUON') || 0, color: '#1e7e48' },

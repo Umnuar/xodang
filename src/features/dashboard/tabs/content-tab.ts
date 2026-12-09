@@ -374,6 +374,7 @@ function renderQuizPane(
 
         const paged = paginateList(filtered, ctx.state.quizPage, PAGE_SIZE);
         ctx.state.quizPage = paged.page;
+        const topicCount = new Set(items.map((item) => item.cat.trim()).filter(Boolean)).size;
 
         const tbody = el('tbody');
         for (const q of paged.items) {
@@ -487,7 +488,12 @@ function renderQuizPane(
             el('div', { className: 'dash-panel dash-panel-flush' }, [
                 el('div', { className: 'dash-panel-head' }, [
                     el('h3', { className: 'dash-panel-title', textContent: `Ngân hàng câu Trắc nghiệm (${formatNumber(items.length)})` }),
-                    el('span', { className: 'dash-pill', textContent: `${formatNumber(filtered.length)} câu khớp bộ lọc` })
+                    el('span', {
+                        className: 'dash-pill',
+                        textContent: query
+                            ? `${formatNumber(filtered.length)} câu khớp bộ lọc`
+                            : `${formatNumber(topicCount)} chủ đề`
+                    })
                 ]),
                 el('div', { className: 'dash-table-wrap dash-table-wrap-cards dash-table-flush' }, [table]),
                 createPaginationBar(paged.page, paged.totalPages, paged.totalItems, paged.pageSize, (nextPage) => {

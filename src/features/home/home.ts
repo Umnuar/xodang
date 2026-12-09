@@ -1,7 +1,7 @@
-import { fetchDictionaryData, onDictionaryUpdated } from '@/services/sheets.service';
+import { fetchDictionaryData, fetchStaticManifest, onDictionaryUpdated } from '@/services/sheets.service';
 import {
     getSuggestions,
-    hasDictionaryMatch,
+    normalizeUnicodeNFC,
     searchDictionaryPaginated,
     type DictionaryEntry,
     type PaginatedSearchResult,
@@ -56,9 +56,6 @@ const FUNCTION_STOP_WORDS = new Set([
     'được', 'cũng', 'tôi', 'nó', 'em', 'họ', 'bạn', 'với', 'từ', 'về', 'có', 'không'
 ]);
 let dictionaryData: DictionaryEntry[] = [];
-let cachedEthnicChipsSource: DictionaryEntry[] | null = null;
-let cachedEthnicChipsLength = -1;
-let cachedEthnicChipsResult: QuickChipItem[] = [];
 
 interface QuickChipItem {
     query: string;
@@ -66,10 +63,10 @@ interface QuickChipItem {
 }
 
 const VIET_QUICK_CHIPS: QuickChipItem[] = [
-    { query: 'xin chào', label: 'Xin chào' },
+    { query: 'chào hỏi', label: 'Chào hỏi' },
     { query: 'cảm ơn', label: 'Cảm ơn' },
     { query: 'nhà', label: 'Nhà' },
-    { query: 'rừng', label: 'Rừng già' },
+    { query: 'rừng', label: 'Rừng' },
     { query: 'nước', label: 'Nước' },
     { query: 'cơm', label: 'Cơm' },
     { query: 'mẹ', label: 'Mẹ' }
@@ -89,42 +86,25 @@ function isValidOptionalField(value?: string): boolean {
     return lower !== 'null' && lower !== 'undefined';
 }
 
-function getEthnicQuickChips(dictionary: DictionaryEntry[]): QuickChipItem[] {
-    if (dictionary.length === 0) {
-        return DEFAULT_ETHNIC_QUICK_CHIPS;
-    }
-
-    if (cachedEthnicChipsSource === dictionary && cachedEthnicChipsLength === dictionary.length) {
-        return cachedEthnicChipsResult;
-    }
-
-    const matchedDefaults = DEFAULT_ETHNIC_QUICK_CHIPS.filter(
-        (chip) => hasDictionaryMatch(chip.query, 'ethnic_to_viet', dictionary)
-    );
-    if (matchedDefaults.length >= 2) {
-        cachedEthnicChipsSource = dictionary;
-        cachedEthnicChipsLength = dictionary.length;
-        cachedEthnicChipsResult = matchedDefaults;
-        return matchedDefaults;
-    }
-
-    const picked: QuickChipItem[] = [];
-    const seen = new Set<string>();
+function getQuickChips(dictionary: DictionaryEntry[], direction: SearchDirection): QuickChipItem[] {
+    const isViet = direction === 'viet_to_ethnic';
+    const defaults = isViet ? VIET_QUICK_CHIPS : DEFAULT_ETHNIC_QUICK_CHIPS;
+    const headwords = new Map<string, string>();
     for (const entry of dictionary) {
-        const ethnic = (entry.ethnic || '').trim();
-        if (!ethnic || ethnic.length > 20) continue;
-        const key = ethnic.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        picked.push({ query: ethnic, label: ethnic });
-        if (picked.length >= 6) break;
+        if (!isValidOptionalField(entry.viet) || !isValidOptionalField(entry.ethnic)) continue;
+        const headword = normalizeUnicodeNFC(isViet ? entry.viet : entry.ethnic).trim();
+        if (headword.length <= 20) headwords.set(headword.toLowerCase(), headword);
     }
 
-    const result = picked.length > 0 ? picked : DEFAULT_ETHNIC_QUICK_CHIPS;
-    cachedEthnicChipsSource = dictionary;
-    cachedEthnicChipsLength = dictionary.length;
-    cachedEthnicChipsResult = result;
-    return result;
+    const matchedDefaults = defaults.filter((chip) => headwords.has(chip.query));
+    if (matchedDefaults.length > 0) return matchedDefaults;
+
+    const fallback: QuickChipItem[] = [];
+    for (const [query, label] of headwords) {
+        fallback.push({ query, label });
+        if (fallback.length === 6) break;
+    }
+    return fallback;
 }
 
 export function renderNoResult(resultDiv: HTMLElement, keyword: string): void {
@@ -778,13 +758,8 @@ async function mountHome(): Promise<void> {
     }
 
     function renderQuickChips(direction: SearchDirection): void {
-        if (!quickChipsList) return;
-        const chips = direction === 'viet_to_ethnic'
-            ? VIET_QUICK_CHIPS
-            : getEthnicQuickChips(dictionaryData);
-        if (disposed || typeof document === 'undefined') {
-            return;
-        }
+        if (!quickChipsList || disposed) return;
+        const chips = getQuickChips(dictionaryData, direction);
         const fragment = document.createDocumentFragment();
         chips.forEach((chip) => {
             const btn = document.createElement('button');
@@ -839,8 +814,6 @@ async function mountHome(): Promise<void> {
             d => isValidOptionalField(d.exampleViet) || isValidOptionalField(d.exampleEthnic)
         ).length;
         if (statExamples) statExamples.textContent = `${exampleCount}+`;
-        if (statQuestions) statQuestions.textContent = '100+';
-
         void setSearchCorpus(dictionaryData);
 
         const currentDir = (directionSelect?.value as SearchDirection) || 'viet_to_ethnic';
@@ -1671,6 +1644,14 @@ async function mountHome(): Promise<void> {
         });
     }
 
+    if (statQuestions) {
+        void fetchStaticManifest().then((manifest) => {
+            const count = manifest?.chunks.quiz.count;
+            if (!disposed && typeof count === 'number' && count > 0) {
+                statQuestions.textContent = `${count.toLocaleString('vi-VN')}+`;
+            }
+        });
+    }
     await loadDictionaryData();
 }
 

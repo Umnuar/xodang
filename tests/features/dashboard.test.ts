@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'fs';
 import dashboardHtml from '@/features/dashboard/dashboard.html?raw';
 import { router } from '@/router';
 import { APP_CONFIG } from '@/shared/constants/config';
@@ -407,6 +408,71 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         expect(joined).not.toContain('todroang-neo-ai-pole-pola-thoi-su-xa-hoi');
         expect(joined).not.toContain('iva-suc-khoe');
         expect(joined).not.toContain('[CAN_GIAO_VIEN_BO_SUNG_CAU_HOI]');
+    });
+
+    it('QA-002: renders the published quiz bank in Overview and Content', async () => {
+        const data = (path: string) => JSON.parse(fs.readFileSync(`public/data/${path}.json`, 'utf8'));
+        const quiz = data('quiz');
+        const topics = data('topics').topics;
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => ({
+            ok: true,
+            json: async () => data(`dashboard/${String(input).match(/([^/]+)\.json$/)?.[1]}`)
+        })));
+
+        await initDashboard();
+        const count = quiz.length.toLocaleString('vi-VN');
+        expect(document.getElementById('dashboard')?.textContent).toContain(`${count} trắc nghiệm`);
+        expect(document.getElementById('dashboard')?.textContent).toContain(`${topics.length} chủ đề`);
+        document.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[3].click();
+        await vi.waitFor(() => {
+            expect(document.getElementById('dashContentTab-quiz')?.textContent).toContain(count);
+            expect(document.querySelector('#dashContentTabPanel .dash-table-quiz')?.textContent).toContain(quiz[0][1]);
+            expect(document.getElementById('dashContentTabPanel')?.textContent).toContain(`${topics.length} chủ đề`);
+        });
+    });
+
+    it('QA-004 / QA-005 / QA-015: prioritizes headwords, cleans topic options, and replaces the detail drawer', async () => {
+        const fixtures = makeFixtures();
+        const example = { ...fixtures.tudien[0], ex: 'a hngêi' };
+        fixtures.tudien = [
+            example,
+            { ...example, i: 4, v: 'Ngôi nhà', x: 'Hngêi', t: 'DakTo <-> Tou-mo-rong' },
+            { ...example, i: 2, v: 'bếp', x: 'Hngêi plôi', t: 'yes_no_question_marker_hai' },
+            { ...example, i: 3, v: 'nhà', x: 'Hngêi', t: 'Gia đình' }
+        ];
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => ({
+            ok: true,
+            json: async () => String(input).endsWith('tudien.json') ? fixtures.tudien : fixtures.overview
+        })));
+
+        setLocalPreviewUnlocked(true);
+        await initDashboard();
+        document.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+        const detailButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.dash-table-dict button[aria-label^="Chi tiết"]'));
+        await vi.waitFor(() => expect(detailButtons()).toHaveLength(4));
+        const options = Array.from(document.querySelectorAll<HTMLOptionElement>('select[aria-label="Lọc theo chủ đề"] option'), (option) => option.value);
+        expect(options).toContain('Gia đình');
+        expect(options).not.toContain('Vần A');
+        expect(options).not.toContain('yes_no_question_marker_hai');
+        expect(options).not.toContain('DakTo <-> Tou-mo-rong');
+
+        const search = document.querySelector<HTMLInputElement>('.dash-dict-filter-bar input')!;
+        search.value = 'hngêi';
+        search.dispatchEvent(new Event('input'));
+        await vi.waitFor(() => expect(detailButtons()[0]?.getAttribute('aria-label')).toBe('Chi tiết nhà'));
+        expect(detailButtons().map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Chi tiết nhà', 'Chi tiết Ngôi nhà', 'Chi tiết bếp', 'Chi tiết ai'
+        ]);
+
+        detailButtons()[0].click();
+        const firstDrawer = document.querySelector('.dash-drawer-backdrop.open');
+        expect(firstDrawer).not.toBeNull();
+        detailButtons()[2].click();
+        expect(firstDrawer?.isConnected).toBe(false);
+        expect(document.querySelectorAll('.dash-drawer-backdrop.open')).toHaveLength(1);
+        expect(document.querySelector('.dash-detail-title-vi')?.textContent).toBe('bếp');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(document.querySelector('.dash-drawer-backdrop.open')).toBeNull();
     });
 
     it('uses safe maxId+1 insert, blocks duplicate quiz IDs and empty correct options, and uses PATCH on edit (ADM-03 / CDX-02)', async () => {
