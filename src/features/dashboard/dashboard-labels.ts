@@ -18,6 +18,7 @@ export const FIELD_LABELS: Record<string, string> = {
     Nghia_Viet_Chot: 'Nghĩa tiếng Việt đã chọn',
     DakTo_Trang_Thai: 'Cách viết Kon Tum & Trạng thái',
     Chi_Tiet_Muc_Tu: 'Chi tiết mục từ đầy đủ',
+    Giong_Doc: 'Giọng đọc phát âm',
     Them_Muc_Moi: 'Thêm mục mới',
     Xoa_Muc: 'Xóa mục',
     Cap_Nhat_Hoc_Lieu: 'Cập nhật học liệu'
@@ -64,6 +65,40 @@ export const TUDIEN_STATUS_LABELS: Record<string, string> = {
     DA_GIONG_BAO_SONG_NGU_VOV4: 'Đã đối chiếu báo VOV4'
 };
 
+export const TUDIEN_STATUS_SHORT_LABELS: Record<string, string> = {
+    DA_XAC_THUC_DA_NGUON: 'Đã xác thực',
+    CHUAN_NGUON_A: 'Chuẩn gốc',
+    CAN_GIAO_VIEN_DUYET: 'Cần duyệt',
+    DA_KHOI_PHUC_TU_VXD2008: 'Khôi phục 2008',
+    DA_GIONG_CAU: 'Đối chiếu câu',
+    DA_GIONG_CAU_SONG_NGU: 'Câu song ngữ',
+    DA_GIONG_BAO_SONG_NGU_VOV4: 'Báo VOV4'
+};
+
+export const STANDARD_TOPICS: string[] = [
+    'Giao tiếp',
+    'Gia đình',
+    'Đời sống',
+    'Thiên nhiên',
+    'Động vật',
+    'Thực vật',
+    'Ẩm thực',
+    'Cơ thể người',
+    'Số đếm',
+    'Thời gian',
+    'Trường học',
+    'Sức khỏe',
+    'Sản xuất',
+    'Lễ hội & Văn hóa',
+    'Báo VOV4'
+];
+
+export const ENTRY_KIND_SHORT_LABELS: Record<string, string> = {
+    word: 'Từ',
+    phrase: 'Cụm',
+    sentence: 'Câu'
+};
+
 export const SOURCE_CODE_LABELS: Record<string, string> = {
     TUDIEN_APP: 'Bản App',
     TUDIEN_COPYSHEET1: 'Bảng phụ 1',
@@ -104,9 +139,9 @@ export const DASHBOARD_NAV_ITEMS: Array<{
     icon: string;
 }> = [
     { id: 'overview', label: 'Tổng quan', icon: 'bar-chart-2' },
-    { id: 'contributions', label: 'Duyệt đóng góp', icon: 'inbox' },
-    { id: 'dictionary', label: 'Kho Từ điển', icon: 'book-open' },
-    { id: 'content', label: 'Quiz & Trò chơi', icon: 'sliders' }
+    { id: 'contributions', label: 'Đóng góp cộng đồng', icon: 'inbox' },
+    { id: 'dictionary', label: 'Kho từ điển', icon: 'book-open' },
+    { id: 'content', label: 'Ôn tập & Nội dung', icon: 'sliders' }
 ];
 
 export function formatFriendlySource(code: string): string {
@@ -122,6 +157,28 @@ export function formatFriendlyStatus(status: string): string {
     return TUDIEN_STATUS_LABELS[status] || 'Chờ kiểm duyệt';
 }
 
+export function formatShortStatus(status: string): string {
+    return TUDIEN_STATUS_SHORT_LABELS[status] || 'Chờ duyệt';
+}
+
+export function getStatusPillTone(status: string): string {
+    if (status === 'DA_XAC_THUC_DA_NGUON') return 'dash-pill dash-pill-primary';
+    if (status === 'CAN_GIAO_VIEN_DUYET') return 'dash-pill dash-pill-warning';
+    if (
+        status === 'CHUAN_NGUON_A' ||
+        status === 'DA_GIONG_CAU' ||
+        status === 'DA_GIONG_CAU_SONG_NGU' ||
+        status === 'DA_GIONG_BAO_SONG_NGU_VOV4'
+    ) {
+        return 'dash-pill dash-pill-tertiary';
+    }
+    return 'dash-pill';
+}
+
 export function formatFriendlyEntryKind(kind: string | undefined): string {
     return ENTRY_KIND_LABELS[kind || 'word'] || 'Từ đơn';
+}
+
+export function formatShortEntryKind(kind: string | undefined): string {
+    return ENTRY_KIND_SHORT_LABELS[kind || 'word'] || 'Từ';
 }

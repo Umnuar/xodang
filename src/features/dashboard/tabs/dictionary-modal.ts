@@ -1,18 +1,18 @@
-import {
-    isAdminAuthenticated,
-    isSupabaseConfigured,
-    uploadContributionAudio
-} from '@/services/supabase.service';
 import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import { normalizeOrthography } from '../dashboard-data.service';
 import { el, iconNode } from '../dashboard-dom';
-import { ENTRY_KIND_LABELS, TUDIEN_STATUS_LABELS } from '../dashboard-labels';
+import {
+    ENTRY_KIND_LABELS,
+    STANDARD_TOPICS,
+    TUDIEN_STATUS_LABELS
+} from '../dashboard-labels';
 import {
     createDiacriticKeypad,
     nextFieldId,
     renderOrthoBanner
 } from '../dashboard-shared';
 import type { EntryKindValue, TuDienRow } from '../dashboard-types';
+import { createVoiceRecorderWidget, type CapturedAudioClip } from './audio-recorder-modal';
 
 export interface DictionaryFormValues {
     viet: string;
@@ -26,7 +26,13 @@ export interface DictionaryFormValues {
     dakTo: string;
     vov4: string;
     status: string;
+    reviewNote: string;
     hidden: boolean;
+}
+
+export interface DictionarySubmitMeta {
+    pendingClip: CapturedAudioClip | null;
+    previousAudioUrl: string;
 }
 
 export function inferEntryKindFromText(viet: string, ethnic: string): EntryKindValue {
@@ -43,10 +49,12 @@ export function inferEntryKindFromText(viet: string, ethnic: string): EntryKindV
 export function openDictionaryEntryModal(options: {
     mode: 'create' | 'edit';
     initial?: TuDienRow | null;
+    availableTopics?: string[];
     playingAudioId?: string | null;
     playAudio: (id: string) => void;
     notify: (msg: string, variant?: 'success' | 'warning' | 'error' | 'info') => void;
-    onSubmit: (values: DictionaryFormValues) => Promise<void>;
+    registerOverlayCleanup?: (fn: () => void) => () => void;
+    onSubmit: (values: DictionaryFormValues, meta: DictionarySubmitMeta) => Promise<void>;
 }): void {
     const initial = options.initial;
     const defaultKind: EntryKindValue =
@@ -59,11 +67,29 @@ export function openDictionaryEntryModal(options: {
     const ethnicId = nextFieldId('dictEthnic');
     const pronId = nextFieldId('dictPron');
     const topicId = nextFieldId('dictTopic');
+    const topicListId = nextFieldId('dictTopicList');
     const exVietId = nextFieldId('dictExViet');
     const exEthnicId = nextFieldId('dictExEthnic');
     const dakToId = nextFieldId('dictDakTo');
     const vov4Id = nextFieldId('dictVov4');
     const audioFieldId = nextFieldId('dictAudio');
+    const noteId = nextFieldId('dictNote');
+
+    const vietInput = el('input', {
+        id: vietId,
+        className: 'dash-input',
+        type: 'text',
+        placeholder: 'Ví dụ: Xin chào / Con sông / Hôm nay trời đẹp...'
+    });
+    vietInput.value = initial?.v || '';
+
+    const ethnicInput = el('input', {
+        id: ethnicId,
+        className: 'dash-input',
+        type: 'text',
+        placeholder: 'Nhập chữ tiếng Xơ Đăng chuẩn...'
+    });
+    ethnicInput.value = initial?.x || '';
 
     const kindSelect = el('select', { id: kindId, className: 'dash-select' });
     for (const [k, label] of Object.entries(ENTRY_KIND_LABELS)) {
@@ -84,35 +110,29 @@ export function openDictionaryEntryModal(options: {
         statusSelect.appendChild(opt);
     }
 
-    const vietInput = el('input', {
-        id: vietId,
-        className: 'dash-input',
-        type: 'text',
-        placeholder: 'Ví dụ: Xin chào / Con sông / Hôm nay trời đẹp...'
-    });
-    vietInput.value = initial?.v || '';
-
-    const ethnicInput = el('input', {
-        id: ethnicId,
-        className: 'dash-input',
-        type: 'text',
-        placeholder: 'Nhập chữ tiếng Xơ Đăng chuẩn...'
-    });
-    ethnicInput.value = initial?.x || '';
-
     const pronInput = el('input', {
         id: pronId,
         className: 'dash-input',
         type: 'text',
-        placeholder: 'Phiên âm đọc (nếu có)...'
+        placeholder: 'Phiên âm đọc (vd: Kơ-bố)...'
     });
     pronInput.value = initial?.p || '';
+
+    const mergedTopics = Array.from(
+        new Set([...STANDARD_TOPICS, ...(options.availableTopics || []), ...(initial?.t ? [initial.t] : [])])
+    ).filter(Boolean);
+    const topicDataList = el(
+        'datalist',
+        { id: topicListId },
+        mergedTopics.map((topic) => el('option', { value: topic }))
+    );
 
     const topicInput = el('input', {
         id: topicId,
         className: 'dash-input',
         type: 'text',
-        placeholder: 'Chủ đề (vd: Đời sống, Gia đình, Giao tiếp...)'
+        list: topicListId,
+        placeholder: 'Chọn hoặc nhập chủ đề (vd: Giao tiếp, Gia đình...)'
     });
     topicInput.value = initial?.t || '';
 
@@ -152,9 +172,17 @@ export function openDictionaryEntryModal(options: {
         id: audioFieldId,
         className: 'dash-input',
         type: 'text',
-        placeholder: 'Mã file âm thanh hoặc đường dẫn trực tiếp...'
+        placeholder: 'Đường dẫn hoặc mã âm thanh (tự điền khi thu âm / tải tệp)...'
     });
     audioInput.value = initial?.a || '';
+
+    const noteInput = el('textarea', {
+        id: noteId,
+        className: 'dash-input dash-textarea',
+        rows: '2',
+        placeholder: 'Ghi chú kiểm duyệt, ngữ cảnh vùng miền hoặc xác nhận của người bản ngữ...'
+    });
+    noteInput.value = initial?.note || '';
 
     const hiddenCheckbox = el('input', { type: 'checkbox' });
     hiddenCheckbox.checked = Boolean(initial?.hidden);
@@ -166,73 +194,22 @@ export function openDictionaryEntryModal(options: {
     refreshOrtho();
     ethnicInput.addEventListener('input', refreshOrtho);
 
-    const audioFileInput = el('input', {
-        type: 'file',
-        accept: 'audio/*',
-        style: { display: 'none' }
-    });
-    const uploadAudioBtn = el('button', {
-        type: 'button',
-        className: 'dash-btn dash-btn-secondary dash-btn-sm'
-    }, [iconNode('upload', 14), el('span', { textContent: 'Tải lên giọng đọc' })]);
-
-    const initialAudioId = (initial?.a || '').trim();
-    const initialPlaying = Boolean(initialAudioId && options.playingAudioId === initialAudioId);
-
-    const playBtn = el('button', {
-        type: 'button',
-        className: initialPlaying
-            ? 'dash-btn dash-btn-secondary dash-btn-sm is-playing'
-            : 'dash-btn dash-btn-secondary dash-btn-sm',
-        'data-audio-id': initialAudioId,
-        'data-audio-variant': 'button',
-        'data-audio-idle-label': 'Nghe thử',
-        'data-audio-playing-label': 'Đang phát...',
-        'aria-pressed': String(initialPlaying)
-    }, [
-        iconNode(initialPlaying ? 'pause' : 'volume-2', 14),
-        el('span', { textContent: initialPlaying ? 'Đang phát...' : 'Nghe thử' })
-    ]);
-
-    audioInput.addEventListener('input', () => {
-        playBtn.dataset.audioId = audioInput.value.trim();
-    });
-
-    uploadAudioBtn.addEventListener('click', () => {
-        if (!isSupabaseConfigured() || !isAdminAuthenticated()) {
-            options.notify('Chỉ tải tệp âm thanh trực tiếp khi đã đăng nhập quản trị trực tuyến.', 'warning');
-            return;
+    const initialAudioUrl = (initial?.a || '').trim();
+    let pendingClip: CapturedAudioClip | null = null;
+    const voiceWidget = createVoiceRecorderWidget({
+        existingAudioId: initialAudioUrl,
+        playingAudioId: options.playingAudioId,
+        playExistingAudio: options.playAudio,
+        compact: true,
+        notify: options.notify,
+        onClipChanged: (clip) => {
+            pendingClip = clip;
+        },
+        onRemoveExisting: async () => {
+            // Stage removal only — never delete saved audio until form Submit commits.
+            audioInput.value = '';
+            options.notify('Đã đánh dấu gỡ giọng đọc hiện tại. Nhấn Lưu để áp dụng.', 'info');
         }
-        audioFileInput.click();
-    });
-
-    audioFileInput.addEventListener('change', () => {
-        const file = audioFileInput.files?.[0];
-        if (!file) return;
-        void (async () => {
-            uploadAudioBtn.disabled = true;
-            try {
-                const uploaded = await uploadContributionAudio(file, file.name, true);
-                audioInput.value = uploaded.publicUrl;
-                playBtn.dataset.audioId = uploaded.publicUrl;
-                options.notify('Đã tải tệp âm thanh lên kho lưu trữ.', 'success');
-            } catch (err: unknown) {
-                options.notify(err instanceof Error ? err.message : 'Lỗi tải âm thanh.', 'error');
-            } finally {
-                uploadAudioBtn.disabled = false;
-                audioFileInput.value = '';
-            }
-        })();
-    });
-
-    playBtn.addEventListener('click', () => {
-        const val = audioInput.value.trim();
-        if (!val) {
-            options.notify('Chưa có đường dẫn hoặc mã âm thanh.', 'warning');
-            return;
-        }
-        playBtn.dataset.audioId = val;
-        options.playAudio(val);
     });
 
     const normalizeBtn = el('button', {
@@ -243,17 +220,22 @@ export function openDictionaryEntryModal(options: {
             ethnicInput.value = normalizeOrthography(ethnicInput.value);
             exampleEthnicInput.value = normalizeOrthography(exampleEthnicInput.value);
             dakToInput.value = normalizeOrthography(dakToInput.value);
+            vov4Input.value = normalizeOrthography(vov4Input.value);
             refreshOrtho();
         }
     });
 
     let closing = false;
+    let submitting = false;
     const close = (): void => {
         if (closing) return;
         closing = true;
+        unregisterOverlay?.();
+        voiceWidget.destroy();
         closeAccessibleModal(backdrop);
         backdrop.remove();
     };
+    const unregisterOverlay = options.registerOverlayCleanup?.(close);
 
     const cancelBtn = el('button', {
         type: 'button',
@@ -271,11 +253,17 @@ export function openDictionaryEntryModal(options: {
 
     const form = el('form', { className: 'dash-modal dash-modal-wide' }, [
         el('div', { className: 'dash-modal-head' }, [
-            el('h3', {
-                id: titleId,
-                className: 'dash-panel-title',
-                textContent: options.mode === 'create' ? 'Thêm từ / cụm từ / câu mới' : 'Chỉnh sửa mục Từ điển đầy đủ'
-            }),
+            el('div', null, [
+                el('h3', {
+                    id: titleId,
+                    className: 'dash-panel-title',
+                    textContent: options.mode === 'create' ? 'Thêm từ / cụm từ / câu mới' : 'Chỉnh sửa mục Từ điển đầy đủ'
+                }),
+                el('p', {
+                    className: 'dash-panel-sub',
+                    textContent: 'Nhập nghĩa chuẩn, phiên âm, ví dụ và thu âm giọng đọc trực tiếp.'
+                })
+            ]),
             el('button', {
                 type: 'button',
                 className: 'dash-icon-btn',
@@ -284,66 +272,79 @@ export function openDictionaryEntryModal(options: {
             }, [iconNode('x', 16)])
         ]),
         el('div', { className: 'dash-modal-body' }, [
-            el('div', { className: 'dash-form-grid' }, [
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: kindId, textContent: 'Loại mục từ' }),
-                    kindSelect
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: statusId, textContent: 'Trạng thái kiểm duyệt' }),
-                    statusSelect
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: vietId, textContent: 'Nghĩa Tiếng Việt' }),
-                    vietInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: ethnicId, textContent: 'Từ / cụm từ / câu Xơ Đăng' }),
-                    ethnicInput
-                ]),
-                el('div', { className: 'dash-field dash-field-full' }, [
-                    el('span', { className: 'dash-field-label', textContent: 'Chèn nhanh ký tự Xơ Đăng' }),
-                    createDiacriticKeypad(ethnicInput, refreshOrtho),
-                    orthoHost
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: pronId, textContent: 'Phiên âm đọc' }),
-                    pronInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: topicId, textContent: 'Chủ đề' }),
-                    topicInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: exVietId, textContent: 'Ví dụ Tiếng Việt' }),
-                    exampleVietInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: exEthnicId, textContent: 'Ví dụ Tiếng Xơ Đăng' }),
-                    exampleEthnicInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: dakToId, textContent: 'Cách viết Kon Tum / Đăk Tô' }),
-                    dakToInput
-                ]),
-                el('div', { className: 'dash-field' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: vov4Id, textContent: 'Cách viết báo VOV4' }),
-                    vov4Input
-                ]),
-                el('div', { className: 'dash-field dash-field-full' }, [
-                    el('label', { className: 'dash-field-label', htmlFor: audioFieldId, textContent: 'Giọng đọc (mã file hoặc liên kết âm thanh)' }),
-                    audioInput,
-                    audioFileInput,
-                    el('div', { className: 'dash-chip-row', style: { marginTop: '0.25rem' } }, [
-                        uploadAudioBtn,
-                        playBtn,
-                        normalizeBtn
+            el('div', { className: 'dash-form-section' }, [
+                el('div', { className: 'dash-form-grid' }, [
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: vietId, textContent: 'Nghĩa Tiếng Việt *' }),
+                        vietInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: ethnicId, textContent: 'Từ / cụm từ / câu Xơ Đăng *' }),
+                        ethnicInput
+                    ]),
+                    el('div', { className: 'dash-field dash-field-full' }, [
+                        el('div', { className: 'dash-field-head-inline' }, [
+                            el('span', { className: 'dash-field-label', textContent: 'Chèn nhanh ký tự Xơ Đăng' }),
+                            normalizeBtn
+                        ]),
+                        createDiacriticKeypad(ethnicInput, refreshOrtho),
+                        orthoHost
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: kindId, textContent: 'Loại mục từ' }),
+                        kindSelect
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: topicId, textContent: 'Chủ đề' }),
+                        topicInput,
+                        topicDataList
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: pronId, textContent: 'Phiên âm đọc' }),
+                        pronInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: statusId, textContent: 'Trạng thái xác thực' }),
+                        statusSelect
                     ])
-                ]),
-                el('div', { className: 'dash-field dash-field-full' }, [
-                    el('label', { className: 'dash-checkbox-card' }, [
-                        hiddenCheckbox,
-                        el('span', { textContent: 'Tạm ẩn mục này khỏi giao diện tra cứu công khai' })
+                ])
+            ]),
+            el('div', { className: 'dash-form-section' }, [
+                el('div', { className: 'dash-form-section-title', textContent: 'Giọng đọc phát âm' }),
+                voiceWidget.root,
+                el('div', { className: 'dash-field' }, [
+                    el('label', { className: 'dash-field-label', htmlFor: audioFieldId, textContent: 'Đường dẫn hoặc mã âm thanh (tùy chọn)' }),
+                    audioInput
+                ])
+            ]),
+            el('div', { className: 'dash-form-section' }, [
+                el('div', { className: 'dash-form-section-title', textContent: 'Ví dụ, phương ngữ & kiểm duyệt' }),
+                el('div', { className: 'dash-form-grid' }, [
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: exVietId, textContent: 'Ví dụ Tiếng Việt' }),
+                        exampleVietInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: exEthnicId, textContent: 'Ví dụ Tiếng Xơ Đăng' }),
+                        exampleEthnicInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: dakToId, textContent: 'Biến thể Kon Tum / Đăk Tô' }),
+                        dakToInput
+                    ]),
+                    el('div', { className: 'dash-field' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: vov4Id, textContent: 'Biến thể báo VOV4' }),
+                        vov4Input
+                    ]),
+                    el('div', { className: 'dash-field dash-field-full' }, [
+                        el('label', { className: 'dash-field-label', htmlFor: noteId, textContent: 'Ghi chú kiểm duyệt / người bản ngữ' }),
+                        noteInput
+                    ]),
+                    el('div', { className: 'dash-field dash-field-full' }, [
+                        el('label', { className: 'dash-checkbox-card' }, [
+                            hiddenCheckbox,
+                            el('span', { textContent: 'Tạm ẩn mục này khỏi giao diện tra cứu công khai' })
+                        ])
                     ])
                 ])
             ])
@@ -356,33 +357,51 @@ export function openDictionaryEntryModal(options: {
 
     form.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (submitting) return;
         void (async () => {
+            const recState = voiceWidget.getState();
+            if (recState === 'recording' || recState === 'requesting_mic' || recState === 'uploading') {
+                options.notify('Vui lòng dừng hoặc hoàn tất thao tác thu âm trước khi lưu mục từ.', 'warning');
+                return;
+            }
             const vietVal = normalizeOrthography(vietInput.value).trim();
             const ethnicVal = normalizeOrthography(ethnicInput.value).trim();
             if (!vietVal || !ethnicVal) {
                 options.notify('Vui lòng nhập đầy đủ cả Tiếng Việt và Tiếng Xơ Đăng.', 'warning');
                 return;
             }
+            submitting = true;
             submitBtn.disabled = true;
+            voiceWidget.setLocked(true);
             try {
-                await options.onSubmit({
-                    viet: vietVal,
-                    ethnic: ethnicVal,
-                    kind: kindSelect.value as EntryKindValue,
-                    pronunciation: normalizeOrthography(pronInput.value).trim(),
-                    audioUrl: audioInput.value.trim(),
-                    exampleViet: normalizeOrthography(exampleVietInput.value).trim(),
-                    exampleEthnic: normalizeOrthography(exampleEthnicInput.value).trim(),
-                    topic: normalizeOrthography(topicInput.value).trim(),
-                    dakTo: normalizeOrthography(dakToInput.value).trim(),
-                    vov4: normalizeOrthography(vov4Input.value).trim(),
-                    status: statusSelect.value,
-                    hidden: hiddenCheckbox.checked
-                });
+                const clip = pendingClip || voiceWidget.getClip();
+                await options.onSubmit(
+                    {
+                        viet: vietVal,
+                        ethnic: ethnicVal,
+                        kind: kindSelect.value as EntryKindValue,
+                        pronunciation: normalizeOrthography(pronInput.value).trim(),
+                        audioUrl: audioInput.value.trim(),
+                        exampleViet: normalizeOrthography(exampleVietInput.value).trim(),
+                        exampleEthnic: normalizeOrthography(exampleEthnicInput.value).trim(),
+                        topic: normalizeOrthography(topicInput.value).trim(),
+                        dakTo: normalizeOrthography(dakToInput.value).trim(),
+                        vov4: normalizeOrthography(vov4Input.value).trim(),
+                        status: statusSelect.value,
+                        reviewNote: normalizeOrthography(noteInput.value).trim(),
+                        hidden: hiddenCheckbox.checked
+                    },
+                    {
+                        pendingClip: clip,
+                        previousAudioUrl: initialAudioUrl
+                    }
+                );
                 close();
             } catch (err: unknown) {
                 options.notify(err instanceof Error ? err.message : 'Không thể lưu mục Từ điển.', 'error');
+                submitting = false;
                 submitBtn.disabled = false;
+                voiceWidget.setLocked(false);
             }
         })();
     });
