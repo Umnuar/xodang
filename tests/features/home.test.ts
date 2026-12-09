@@ -190,6 +190,17 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
 
         eventBus.emit('dictionary:updated', [{ viet: 'Nước', ethnic: 'Đak' }]);
         expect(chips().map((chip) => chip.textContent)).toEqual(['Nước']);
+
+        const largeCorpus = Array.from({ length: 1200 }, (_, i) => ({
+            viet: `Từ ${i}`,
+            ethnic: `Hngêi ${i}`,
+            driveId: `drv-${i}`,
+            exampleViet: `Ví dụ ${i}`
+        }));
+        eventBus.emit('dictionary:updated', largeCorpus);
+        expect(document.getElementById('stat-words')?.textContent).toBe('1.200+');
+        expect(document.getElementById('stat-audio')?.textContent).toBe('1.200+');
+        expect(document.getElementById('stat-examples')?.textContent).toBe('1.200+');
     });
 
     it('debounces suggestions on input, skips IME composition, and activates first option after ArrowDown opens hidden listbox', async () => {

@@ -804,16 +804,16 @@ async function mountHome(): Promise<void> {
     function applyLoadedCorpus(entries: DictionaryEntry[], shouldRefreshActiveSearch: boolean): void {
         dictionaryData = entries;
 
-        if (dictCount) dictCount.textContent = `${dictionaryData.length}+ từ vựng chuẩn`;
-        if (statWords) statWords.textContent = `${dictionaryData.length}+`;
+        if (dictCount) dictCount.textContent = `${dictionaryData.length.toLocaleString('vi-VN')}+ từ vựng chuẩn`;
+        if (statWords) statWords.textContent = `${dictionaryData.length.toLocaleString('vi-VN')}+`;
 
         const audioCount = filterValidDriveIds(dictionaryData.map(d => d.driveId)).length;
-        if (statAudio) statAudio.textContent = `${audioCount}+`;
+        if (statAudio) statAudio.textContent = `${audioCount.toLocaleString('vi-VN')}+`;
 
         const exampleCount = dictionaryData.filter(
             d => isValidOptionalField(d.exampleViet) || isValidOptionalField(d.exampleEthnic)
         ).length;
-        if (statExamples) statExamples.textContent = `${exampleCount}+`;
+        if (statExamples) statExamples.textContent = `${exampleCount.toLocaleString('vi-VN')}+`;
         void setSearchCorpus(dictionaryData);
 
         const currentDir = (directionSelect?.value as SearchDirection) || 'viet_to_ethnic';
