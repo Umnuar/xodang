@@ -34,6 +34,7 @@ const TIER_PER_TOKEN_SCORE: Record<MatchTier, number> = {
     folded: 3.4,
     induced: 2.8,
     template: 5.0,
+    preserved: 0.0,
     oov: 0.0
 };
 
@@ -156,8 +157,8 @@ export function lookupPhraseCandidates(
             const dialectKey = normalizeDialectKey(exactKey);
             if (!dialectKey) return null;
             const diaHit =
-                (dialectKey !== exactKey ? tables.exact.get(dialectKey) : undefined) ||
-                tables.dialect?.get(dialectKey);
+                tables.dialect?.get(dialectKey) ||
+                (dialectKey !== exactKey ? tables.exact.get(dialectKey) : undefined);
             if (diaHit && diaHit.length > 0) {
                 return {
                     tier: 'dialect',
@@ -184,6 +185,7 @@ export function lookupPhraseCandidates(
 
     // Tier 6: Accent-free ASCII fallback ONLY when the input carries zero diacritics
     if (!hasDiacritics(exactKey)) {
+        if (isTitleCaseWord(phrase)) return null;
         const foldedKey = cleanFoldedKey(exactKey);
         if (foldedKey) {
             const foldHit = tables.folded.get(foldedKey);
@@ -299,20 +301,36 @@ interface ProtectedRange {
 
 /**
  * Identifies protected passthrough spans (numbers, alphanumeric identifiers, ALL-CAPS acronyms,
- * and multi-word TitleCase proper noun runs that are not exact dictionary entries).
+ * and likely proper nouns inferred from title casing and dictionary coverage).
  */
 function findProtectedRanges(
     words: RawToken[],
+    keys: string[],
     direction: SearchDirection,
     index: CorpusIndex
 ): ProtectedRange[] {
     const tables = direction === 'viet_to_ethnic' ? index.vietTables : index.ethnicTables;
     const ranges: ProtectedRange[] = [];
+    const casedWords = words.filter(({ text }) => /\p{L}/u.test(text) && !isProtectedLiteralToken(text));
+    const uppercaseClause = casedWords.length > 0 &&
+        casedWords.every(({ text }) => isAllCapsAcronym(text) || /^\p{Lu}$/u.test(text));
+    const exactPhrases = new Set<number>();
+    if (casedWords.some(({ text }) => isTitleCaseWord(text) || (!uppercaseClause && isAllCapsAcronym(text)))) {
+        for (let i = 0; i < words.length; i += 1) {
+            let key = keys[i];
+            for (let j = i + 1; j < words.length && j - i < tables.maxWords; j += 1) {
+                key += ' ' + keys[j];
+                if (tables.exact.has(key)) {
+                    for (let k = i; k <= j; k += 1) exactPhrases.add(k);
+                }
+            }
+        }
+    }
 
     let w = 0;
     while (w < words.length) {
         const text = words[w].text;
-        const exactKey = cleanPhraseKey(text);
+        const exactKey = keys[w];
 
         // Numbers & alphanumeric codes unless exact dictionary entry
         if (isProtectedLiteralToken(text) && !tables.exact.has(exactKey)) {
@@ -322,37 +340,30 @@ function findProtectedRanges(
         }
 
         // Single ALL-CAPS acronym (not an exact entry)
-        if (isAllCapsAcronym(text) && !tables.exact.has(exactKey)) {
+        if (!uppercaseClause && isAllCapsAcronym(text) && !tables.exact.has(exactKey) && !exactPhrases.has(w)) {
             ranges.push({ startWord: w, endWord: w + 1 });
             w += 1;
             continue;
         }
 
-        // Multi-word TitleCase proper noun runs that are not exact dictionary entries
-        if (isTitleCaseWord(text)) {
+        if (isTitleCaseWord(text) && !exactPhrases.has(w)) {
             let end = w + 1;
-            while (end < words.length && isTitleCaseWord(words[end].text)) {
+            while (end < words.length && isTitleCaseWord(words[end].text) && !exactPhrases.has(end)) {
                 end += 1;
             }
-            if (end - w >= 2) {
-                const phrase = words
-                    .slice(w, end)
-                    .map((t) => t.text)
-                    .join(' ');
-                const phraseKey = cleanPhraseKey(phrase);
-                const exactPhraseExists = Boolean(lookupPhraseCandidates(phrase, direction, index));
-                const allExactEthnicWords =
-                    direction === 'ethnic_to_viet' &&
-                    words.slice(w, end).every((t) => {
-                        const wk = cleanPhraseKey(t.text);
-                        return Boolean(wk && tables.exact.has(wk));
-                    });
-
-                if (!exactPhraseExists && !allExactEthnicWords && !tables.exact.has(phraseKey)) {
-                    ranges.push({ startWord: w, endWord: end });
-                    w = end;
-                    continue;
-                }
+            const runKeys = keys.slice(w, end);
+            const knownCount = runKeys.filter((key) => tables.exact.has(key)).length;
+            // A known opening word can be an ordinary sentence-initial word followed by a name.
+            const preserveRun = knownCount === 0 ||
+                (knownCount < end - w && (w > 0 || (knownCount === 1 && !tables.exact.has(exactKey))));
+            const knownSurface = tables.exact.has(exactKey) ||
+                lookupPhraseCandidates(text, direction, index) ||
+                index.alignment.getInducedBestTarget(direction, exactKey);
+            if ((preserveRun && end - w > 1) || !knownSurface) {
+                const endWord = preserveRun ? end : w + 1;
+                ranges.push({ startWord: w, endWord });
+                w = endWord;
+                continue;
             }
         }
 
@@ -376,10 +387,12 @@ function decodeClauseViterbi(
 
     const tables = direction === 'viet_to_ethnic' ? index.vietTables : index.ethnicTables;
     const targetLm = direction === 'viet_to_ethnic' ? index.ethnicLm : index.vietLm;
+    const sourceLm = direction === 'viet_to_ethnic' ? index.vietLm : index.ethnicLm;
     const maxN = Math.min(L, Math.max(tables.maxWords, 2));
 
     const clauseNormTokens = words.map((w) => cleanPhraseKey(w.text));
-    const protectedRanges = findProtectedRanges(words, direction, index);
+    const asciiVietClause = direction === 'viet_to_ethnic' && !clauseNormTokens.some(hasDiacritics);
+    const protectedRanges = findProtectedRanges(words, clauseNormTokens, direction, index);
     const protectedStartMap = new Map<number, ProtectedRange>();
     const protectedCovered = new Uint8Array(L);
     for (const r of protectedRanges) {
@@ -408,7 +421,7 @@ function decodeClauseViterbi(
                 targetText: phrase,
                 targetTokens: tokenizeNormalizedWords(phrase),
                 matched: false,
-                tier: 'oov',
+                tier: 'preserved',
                 localScore: -0.05 * spanLen
             });
             continue;
@@ -430,20 +443,41 @@ function decodeClauseViterbi(
             const lookup = lookupPhraseCandidates(phrase, direction, index);
             if (lookup && lookup.candidates.length > 0) {
                 anySpanMatchedAtI = true;
-                const isAmbiguous = lookup.candidates.length > 1;
-                // Compute context-aware scores BEFORE top-K pruning for ambiguous spans so
-                // contextual homonym senses can overtake the unconditioned default prior!
-                const scoredCands = lookup.candidates.map((cand) => {
+                const folded = asciiVietClause && lookup.tier === 'exact' && !isTitleCaseWord(phrase)
+                    ? tables.folded.get(clauseNormTokens.slice(i, i + span).join(' '))
+                    : undefined;
+                const exactTargets = folded && new Set(lookup.candidates.map((cand) => cand.targetKey));
+                const candidates = lookup.candidates.map((cand) => ({ cand, tier: lookup.tier }));
+                for (const cand of folded ?? []) {
+                    if (!exactTargets?.has(cand.targetKey)) candidates.push({ cand, tier: 'folded' });
+                }
+                const isAmbiguous = candidates.length > 1;
+                // Compare folded spellings by corpus usage as well as their translation priors.
+                const compareSpellings = asciiVietClause && span === 1 && candidates.some(({ tier }) => tier === 'folded');
+                const spellingFrequency = compareSpellings
+                    ? Math.max(...candidates.map(({ cand }) => sourceLm.unigramCounts.get(cand.sourceKey) ?? 0))
+                    : 0;
+                // Keep the tail monotonic while limiting co-occurrence evidence from a single context token.
+                const excessScale = L - span <= 1 ? 0.04 : 3;
+                const scoredCands = candidates.map(({ cand, tier }) => {
                     const ctxScore = isAmbiguous
                         ? computeClauseContextScore(phrase, cand, clauseNormTokens, direction, index)
                         : 0;
                     const totalSenseScore = cand.basePrior + ctxScore;
-                    return { cand, totalSenseScore };
+                    const compressedSense = totalSenseScore <= 8
+                        ? totalSenseScore
+                        : 8 + excessScale * Math.log1p((totalSenseScore - 8) / excessScale);
+                    const asciiSourcePrior = spellingFrequency > 0
+                        ? 3 * Math.log(((sourceLm.unigramCounts.get(cand.sourceKey) ?? 0) + 1) / (spellingFrequency + 1))
+                        : 0;
+                    const tierScore = asciiVietClause && tier === 'folded' ? 5.85 : TIER_PER_TOKEN_SCORE[tier];
+                    const wordScore = tierScore + Math.max(-2.5, compressedSense) * 0.42 + asciiSourcePrior;
+                    return { cand, tier, wordScore };
                 });
 
                 scoredCands.sort((a, b) => {
-                    const diff = b.totalSenseScore - a.totalSenseScore;
-                    if (Math.abs(diff) > 0.25) return diff;
+                    const diff = b.wordScore - a.wordScore;
+                    if (Math.abs(diff) > 0.1) return diff;
                     if (a.cand.isIdentity !== b.cand.isIdentity) return a.cand.isIdentity ? 1 : -1;
                     if (a.cand.hasAudio !== b.cand.hasAudio) return a.cand.hasAudio ? -1 : 1;
                     if (Math.abs(diff) > 1e-6) return diff;
@@ -452,17 +486,21 @@ function decodeClauseViterbi(
 
                 const rankedAll = scoredCands.map((s) => s.cand);
                 const topK = scoredCands.slice(0, TOP_K_SENSES_PER_EDGE);
-                const tierScore = TIER_PER_TOKEN_SCORE[lookup.tier];
-
-                // Multi-word cohesion bonus rewards genuine dictionary phrases proportionally
-                // to span length without letting weak folded matches swallow strong exact tokens.
-                const cohesionBonus =
-                    span > 1 ? (span - 1) * (lookup.tier === 'exact' ? 1.55 : 0.95) : 0;
-
                 for (let k = 0; k < topK.length; k += 1) {
-                    const { cand, totalSenseScore } = topK[k];
-                    // Normalize sense prior softly onto per-source-token scale
-                    const normalizedSense = Math.max(-2.5, Math.min(8.0, totalSenseScore)) * 0.42;
+                    const { cand, tier, wordScore } = topK[k];
+                    // Attested source bigrams strengthen a dictionary phrase against its individual words.
+                    let cohesionBonus = 0;
+                    if (span > 1) {
+                        const sourceTokens = cand.sourceKey.split(' ');
+                        const copiesSourceWord = sourceTokens.includes(cand.targetKey);
+                        const strongMatch = tier === 'exact' || asciiVietClause;
+                        const bonusPerJoin = strongMatch ? (copiesSourceWord ? 1.55 : 3.1) : 0.95;
+                        cohesionBonus = (span - 1) * bonusPerJoin;
+                        for (let t = 1; strongMatch && !copiesSourceWord && t < sourceTokens.length; t += 1) {
+                            const count = sourceLm.bigramCounts.get(`${sourceTokens[t - 1]}\t${sourceTokens[t]}`) ?? 0;
+                            cohesionBonus += 1.2 * Math.log1p(count);
+                        }
+                    }
                     // Internal target fluency (length-normalized log unigram + internal bigrams)
                     let internalLm = 0;
                     if (cand.targetTokens.length > 1) {
@@ -473,7 +511,7 @@ function decodeClauseViterbi(
                     }
 
                     const localScore =
-                        span * (tierScore + normalizedSense) + cohesionBonus + internalLm;
+                        span * wordScore + cohesionBonus + internalLm;
 
                     const casedTarget = preserveInitialCase(phrase, cand.targetText);
                     const alts = buildAlternativesForCandidate(
@@ -491,7 +529,7 @@ function decodeClauseViterbi(
                         targetText: casedTarget,
                         targetTokens: cand.targetTokens,
                         matched: true,
-                        tier: lookup.tier,
+                        tier,
                         entry: cand.entry,
                         localScore,
                         alternatives: alts
@@ -632,6 +670,7 @@ export interface DecodedTextOutput {
     translatedText: string;
     segments: TranslationSegment[];
     matchedCount: number;
+    preservedCount: number;
     totalCount: number;
 }
 
@@ -647,6 +686,7 @@ export function decodeTextWithViterbi(
     const segments: TranslationSegment[] = [];
     const outputParts: string[] = [];
     let matchedCount = 0;
+    let preservedCount = 0;
     let totalCount = 0;
 
     let i = 0;
@@ -706,6 +746,8 @@ export function decodeTextWithViterbi(
             totalCount += spanWords;
             if (edge.matched) {
                 matchedCount += spanWords;
+            } else if (edge.tier === 'preserved') {
+                preservedCount += spanWords;
             }
         }
 
@@ -717,6 +759,7 @@ export function decodeTextWithViterbi(
         translatedText,
         segments,
         matchedCount,
+        preservedCount,
         totalCount
     };
 }

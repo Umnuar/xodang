@@ -288,7 +288,7 @@ describe('Bidirectional Offline Translation Engine', () => {
         expect(translateText('túa', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('nét');
     });
 
-    it('matches exact Translation Memory pairs in both directions, splits pipe examples, ignores trailing punctuation, and skips parenthetical meta notes', () => {
+    it('matches exact Translation Memory pairs in both directions, preserves query endings and skips parenthetical meta notes', () => {
         const tmCorpus: DictionaryEntry[] = [
             {
                 viet: 'ai',
@@ -347,7 +347,7 @@ describe('Bidirectional Offline Translation Engine', () => {
 
         const e2v2 = translateText('Mơ’nui me kơngăt...', 'ethnic_to_viet', tmCorpus);
         expect(e2v2.mode).toBe('memory');
-        expect(e2v2.translatedText).toBe('Đêm nay trời lạnh.');
+        expect(e2v2.translatedText).toBe('Đêm nay trời lạnh...');
 
         // Folded ASCII fallback works only when input has no diacritics
         const asciiTm = translateText('ai la bo no', 'viet_to_ethnic', tmCorpus);

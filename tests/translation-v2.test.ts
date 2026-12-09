@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_CONFIG } from '@/shared/constants/config';
 import type { DictionaryEntry } from '@/services/dictionary.service';
 import {
@@ -16,12 +16,14 @@ import {
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ORIGINAL_AI_URL = APP_CONFIG.AI_TRANSLATE_URL;
+let fullCorpusFixture: DictionaryEntry[] | undefined;
 
 function setAiTranslateUrl(url: string): void {
     (APP_CONFIG as { AI_TRANSLATE_URL: string }).AI_TRANSLATE_URL = url;
 }
 
 function loadFullCorpus(): DictionaryEntry[] {
+    if (fullCorpusFixture) return fullCorpusFixture;
     const raw = JSON.parse(
         fs.readFileSync(path.join(REPO_ROOT, 'public/data/dashboard/tudien.json'), 'utf8')
     ) as Array<{
@@ -33,7 +35,7 @@ function loadFullCorpus(): DictionaryEntry[] {
         ev?: string;
         ex?: string;
     }>;
-    return raw.map((h) => ({
+    fullCorpusFixture = raw.map((h) => ({
         viet: h.v || '',
         ethnic: h.x || '',
         vov4Variant: h.b || undefined,
@@ -42,6 +44,7 @@ function loadFullCorpus(): DictionaryEntry[] {
         exampleViet: h.ev || undefined,
         exampleEthnic: h.ex || undefined
     }));
+    return fullCorpusFixture;
 }
 
 describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Templates & Performance', () => {
@@ -395,6 +398,11 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
     });
 
     describe('5. Real Full Corpus Verification (9,203 Entries) & Performance Budget', () => {
+        beforeAll(() => {
+            // Cold indexing is separate from the warm translation latency check.
+            getCorpusIndex(loadFullCorpus());
+        }, 15_000);
+
         it('induces primary homonym senses, dialect cognates, RAG bundles, and decodes novel sentences within latency budget', () => {
             const fullCorpus = loadFullCorpus();
             expect(fullCorpus.length).toBeGreaterThan(9000);
@@ -445,6 +453,129 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
             }
             const avgMs = (performance.now() - start) / (10 * probes.length);
             expect(avgMs).toBeLessThan(15);
+        });
+    });
+
+    describe('Real-usage translation regressions', () => {
+        let fullCorpus: DictionaryEntry[];
+
+        beforeAll(() => {
+            fullCorpus = loadFullCorpus();
+            getCorpusIndex(fullCorpus);
+        }, 15_000);
+
+        it('QA-006 translates uppercase and title-cased clauses and separates an opening verb from a name', () => {
+            const corpus: DictionaryEntry[] = [
+                { viet: 'chào', ethnic: 'kôh' },
+                { viet: 'xin', ethnic: 'pa' },
+                { viet: 'bạn', ethnic: 'chiĕ' },
+                { viet: 'tôi', ethnic: 'á' },
+                { viet: 'đi', ethnic: 'lám' },
+                { viet: 'học', ethnic: 'hok' }
+            ];
+            expect(translateText('Chào Minh!', 'viet_to_ethnic', corpus).translatedText).toBe('Kôh Minh!');
+            expect(translateText('XIN CHÀO BẠN', 'viet_to_ethnic', corpus).translatedText.toLowerCase()).toBe('pa kôh chiĕ');
+            for (const input of ['TOI DI HOC', 'Tôi Đi Học']) {
+                expect(translateText(input, 'viet_to_ethnic', corpus).translatedText.toLowerCase()).toBe('á lám hok');
+            }
+            expect(translateText('Việt Nam có 54 dân tộc.', 'viet_to_ethnic', fullCorpus).translatedText)
+                .toMatch(/^Việt Nam /);
+            expect(translateText('Cô Lan dạy học ở Tu Mơ Rông.', 'viet_to_ethnic', fullCorpus).translatedText)
+                .toContain('Tu Mơ Rông.');
+        });
+
+        it('QA-007 protects title-cased names from folded collisions in direct and clause lookup', () => {
+            const corpus: DictionaryEntry[] = [
+                { viet: 'mình', ethnic: 'cha' },
+                { viet: 'lẩn', ethnic: 'hliu' },
+                { viet: 'chào', ethnic: 'kôh' }
+            ];
+            for (const name of ['Minh', 'Lan']) {
+                const standalone = translateText(name, 'viet_to_ethnic', corpus);
+                expect(standalone.translatedText).toBe(name);
+                expect(standalone.segments[0].matchTier).toBe('preserved');
+                expect(translateText(`chào ${name}!`, 'viet_to_ethnic', corpus).translatedText).toBe(`kôh ${name}!`);
+            }
+        });
+
+        it('QA-008 resolves marked dialect forms and attested parenthetical spellings without changing the unmarked headword', () => {
+            const corpus: DictionaryEntry[] = [
+                { viet: 'lớp học', ethnic: 'lam' },
+                { viet: 'đi', ethnic: 'lám' },
+                { viet: 'đi học', ethnic: 'Lám hok (lă hok)', exampleViet: 'Em đi học', exampleEthnic: 'O lă hok' },
+                { viet: 'gánh', ethnic: 'păm' }
+            ];
+            for (const [input, output] of [
+                ['lăm', 'đi'], ['lám', 'đi'], ['lam', 'lớp học'], ['pám', 'gánh'], ['lă hok', 'đi học']
+            ]) {
+                expect(translateText(input, 'ethnic_to_viet', corpus).translatedText.toLowerCase()).toBe(output);
+            }
+            expect(translateText('lă hok', 'ethnic_to_viet', corpus).segments[0].matchTier).toBe('exact');
+        });
+
+        it('QA-009 gives attested folded spans a chance against exact ASCII homographs', () => {
+            const thanks = translateText('cam on ban nhieu', 'viet_to_ethnic', fullCorpus);
+            expect(thanks.segments[0]).toMatchObject({
+                source: 'cam on', matchTier: 'folded', entry: { viet: expect.stringMatching(/^cảm ơn$/i) }
+            });
+            expect(thanks.segments[1]).toMatchObject({
+                source: 'ban', matchTier: 'folded', entry: { viet: expect.stringMatching(/^bạn$/i) }
+            });
+            const school = translateText('toi di hoc o truong', 'viet_to_ethnic', fullCorpus);
+            expect(school.segments[0]).toMatchObject({
+                source: 'toi', matchTier: 'folded', entry: { viet: expect.stringMatching(/^tôi$/i) }
+            });
+        });
+
+        it('QA-010 retains strong contextual sense evidence above the previous ceiling', () => {
+            const result = translateText('gá ối a hngêi', 'ethnic_to_viet', fullCorpus);
+            expect(result.segments.find((segment) => segment.source === 'ối')?.target).toBe('ở');
+        });
+
+        it('QA-012 normalizes display capitalization and keeps an attested phrase together inside a clause', () => {
+            expect(translateText('hôm nay', 'viet_to_ethnic', fullCorpus).translatedText).toBe('hai kố');
+            const result = translateText('hme hai kố', 'ethnic_to_viet', fullCorpus);
+            expect(result.segments).toContainEqual(expect.objectContaining({ source: 'hai kố', target: 'hôm nay' }));
+            expect(translateText('Eh lăm a lăi? Á ôh ti lĕ.', 'ethnic_to_viet', fullCorpus).segments)
+                .toContainEqual(expect.objectContaining({ source: 'ôh ti', target: 'chẳng' }));
+        });
+
+        it('QA-016 applies query punctuation to exact and template TM targets without ending punctuation', () => {
+            const corpus: DictionaryEntry[] = [
+                { viet: 'alpha', ethnic: 'a', exampleViet: 'alpha beta gamma delta', exampleEthnic: 'a b c d' },
+                { viet: 'beta', ethnic: 'b' },
+                { viet: 'gamma', ethnic: 'c' },
+                { viet: 'delta', ethnic: 'd' },
+                { viet: 'epsilon', ethnic: 'e' }
+            ];
+            for (const punctuation of ['!', '?', '.']) {
+                const exact = translateText(`alpha beta gamma delta${punctuation}`, 'viet_to_ethnic', corpus);
+                expect(exact).toMatchObject({ mode: 'memory', translatedText: `a b c d${punctuation}` });
+                const template = translateText(`alpha epsilon gamma delta${punctuation}`, 'viet_to_ethnic', corpus);
+                expect(template).toMatchObject({ mode: 'memory', translatedText: `a e c d${punctuation}` });
+                expect(template.segments[0].matchTier).toBe('template');
+            }
+        });
+
+        it('QA-018 distinguishes preserved literals from unknowns and discounts a direct folded hit', () => {
+            const corpus: DictionaryEntry[] = [
+                { viet: 'đi', ethnic: 'lám' },
+                { viet: 'chó', ethnic: 'choa' }
+            ];
+            const result = translateText('Minh đi 5km 30.', 'viet_to_ethnic', corpus);
+            expect(result).toMatchObject({ confidence: 1, matchedCount: 1, totalCount: 4, mode: 'phrase' });
+            expect(result.segments.filter((segment) => segment.matchTier === 'preserved').map((segment) => segment.source))
+                .toEqual(['Minh', '5km', '30']);
+            expect(translateText('đi 5km qzx', 'viet_to_ethnic', corpus).confidence).toBe(0.5);
+            const folded = translateText('cho', 'viet_to_ethnic', corpus);
+            expect(folded.segments[0].matchTier).toBe('folded');
+            expect(folded.confidence).toBeLessThan(1);
+            const foldedMemory = translateText('toi di', 'viet_to_ethnic', [
+                { viet: 'tôi', ethnic: 'á', exampleViet: 'Tôi đi', exampleEthnic: 'Á lám' }
+            ]);
+            expect(foldedMemory.mode).toBe('memory');
+            expect(foldedMemory.segments[0].matchTier).toBe('folded');
+            expect(foldedMemory.confidence).toBeLessThan(1);
         });
     });
 
