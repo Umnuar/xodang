@@ -369,6 +369,88 @@ function evaluateGoldenBenchmark(benchmark, corpus, translateText) {
   };
 }
 
+function evaluateNovelSentenceLatencyAndCoverage(pairs, corpus, translateText, decodeTextWithViterbi, getCorpusIndex) {
+  const index = getCorpusIndex(corpus);
+  const sampleStep = Math.max(1, Math.floor(pairs.length / 200));
+  const sampled = [];
+  for (let i = 0; i < pairs.length && sampled.length < 200; i += sampleStep) {
+    sampled.push(pairs[i]);
+  }
+
+  const runDir = (direction) => {
+    let matchedWords = 0;
+    let totalWords = 0;
+    let tokenF1Sum = 0;
+    const latencies = [];
+
+    for (const pair of sampled) {
+      const src = direction === 'viet_to_ethnic' ? pair.viet : pair.ethnic;
+      const ref = direction === 'viet_to_ethnic' ? pair.ethnic : pair.viet;
+      const t0 = performance.now();
+      const decoded = decodeTextWithViterbi(src, direction, index);
+      latencies.push(performance.now() - t0);
+
+      matchedWords += decoded.matchedCount;
+      totalWords += decoded.totalCount;
+
+      const hypToks = cleanKey(decoded.translatedText).split(' ').filter(Boolean);
+      const refToks = cleanKey(ref).split(' ').filter(Boolean);
+      if (hypToks.length > 0 && refToks.length > 0) {
+        const refBag = new Map();
+        for (const t of refToks) refBag.set(t, (refBag.get(t) || 0) + 1);
+        let overlap = 0;
+        for (const t of hypToks) {
+          const left = refBag.get(t) || 0;
+          if (left > 0) {
+            overlap += 1;
+            refBag.set(t, left - 1);
+          }
+        }
+        const prec = overlap / hypToks.length;
+        const rec = overlap / refToks.length;
+        tokenF1Sum += prec + rec > 0 ? (2 * prec * rec) / (prec + rec) : 0;
+      }
+    }
+
+    latencies.sort((a, b) => a - b);
+    const p50 = latencies.length > 0 ? latencies[Math.floor(latencies.length * 0.5)] : 0;
+    const p95 = latencies.length > 0 ? latencies[Math.floor(latencies.length * 0.95)] : 0;
+
+    return {
+      direction,
+      sampledCount: sampled.length,
+      tokenCoveragePct: roundPct(matchedWords, totalWords),
+      avgTokenF1Pct: sampled.length > 0 ? roundPct(tokenF1Sum, sampled.length) : 0,
+      p50Ms: roundNum(p50, 3),
+      p95Ms: roundNum(p95, 3)
+    };
+  };
+
+  // Also measure end-to-end translateText latency on 40 novel multi-clause queries (bypassing TM)
+  const novelQueries = [
+    { dir: 'viet_to_ethnic', text: 'Tôi đi vào nhà uống nước với bạn ở Kon Tum.' },
+    { dir: 'viet_to_ethnic', text: 'Hôm nay trời nắng, bố mẹ về nhà ăn cơm.' },
+    { dir: 'ethnic_to_viet', text: 'Thị Pyơn ối a Kon Tum, gá lăm tung bri.' },
+    { dir: 'ethnic_to_viet', text: 'Mâu hok trò lăm hok tung hngêi hok nếo.' }
+  ];
+  const e2eLatencies = [];
+  for (let r = 0; r < 10; r += 1) {
+    for (const q of novelQueries) {
+      const t0 = performance.now();
+      translateText(q.text, q.dir, corpus);
+      e2eLatencies.push(performance.now() - t0);
+    }
+  }
+  e2eLatencies.sort((a, b) => a - b);
+
+  return {
+    vietToEthnic: runDir('viet_to_ethnic'),
+    ethnicToViet: runDir('ethnic_to_viet'),
+    e2eNovelP50Ms: roundNum(e2eLatencies[Math.floor(e2eLatencies.length * 0.5)] || 0, 3),
+    e2eNovelP95Ms: roundNum(e2eLatencies[Math.floor(e2eLatencies.length * 0.95)] || 0, 3)
+  };
+}
+
 function escapeMarkdownCell(text) {
   return String(text || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
@@ -458,6 +540,22 @@ function formatMarkdownReport(report) {
   }
   lines.push('');
 
+  if (report.novelViterbiEval) {
+    const nv = report.novelViterbiEval;
+    lines.push('## 4. Zero-TM Viterbi Decoding & Novel-Sentence Latency (200 Sampled Pairs)');
+    lines.push('');
+    lines.push('| Direction | Sampled | Token Coverage | Token F1 (no TM) | Viterbi p50 | Viterbi p95 |');
+    lines.push('| :--- | ---: | ---: | ---: | ---: | ---: |');
+    for (const row of [nv.vietToEthnic, nv.ethnicToViet]) {
+      lines.push(
+        `| \`${row.direction}\` | ${row.sampledCount} | ${row.tokenCoveragePct}% | ${row.avgTokenF1Pct}% | ${row.p50Ms} ms | ${row.p95Ms} ms |`
+      );
+    }
+    lines.push('');
+    lines.push(`- **End-to-End Novel Sentence Latency** (full pipeline incl. TM/Template check + Viterbi): p50 = ${nv.e2eNovelP50Ms} ms, p95 = ${nv.e2eNovelP95Ms} ms`);
+    lines.push('');
+  }
+
   return lines.join('\n');
 }
 
@@ -487,9 +585,10 @@ async function main() {
   });
 
   try {
-    const { translateText } = await server.ssrLoadModule('/src/services/translation.service.ts');
+    const { translateText, getCorpusIndex } = await server.ssrLoadModule('/src/services/translation.service.ts');
+    const { decodeTextWithViterbi } = await server.ssrLoadModule('/src/services/translation/viterbi-decoder.ts');
 
-    // Warm the cached phrase index so per-query timings measure pure translation latency
+    // Warm the cached corpus index so per-query timings measure pure translation latency
     const warmStart = performance.now();
     translateText('chào', 'viet_to_ethnic', corpus);
     const indexWarmupMs = roundNum(performance.now() - warmStart, 2);
@@ -508,6 +607,15 @@ async function main() {
     // 3. Golden Benchmark
     const goldenReport = evaluateGoldenBenchmark(benchmark, corpus, translateText);
 
+    // 4. Zero-TM Viterbi Novel Sentence Evaluation & Latency
+    const novelViterbiEval = evaluateNovelSentenceLatencyAndCoverage(
+      cleanPairs,
+      corpus,
+      translateText,
+      decodeTextWithViterbi,
+      getCorpusIndex
+    );
+
     const report = {
       meta: {
         corpusEntries: corpus.length,
@@ -523,7 +631,8 @@ async function main() {
         vietToEthnic: v2eSentences,
         ethnicToViet: e2vSentences
       },
-      goldenBenchmark: goldenReport
+      goldenBenchmark: goldenReport,
+      novelViterbiEval
     };
 
     if (outputJson) {

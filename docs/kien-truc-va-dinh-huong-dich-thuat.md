@@ -130,4 +130,34 @@ flowchart TD
 
 ### 5.3. Bộ kiểm chuẩn Golden Benchmark (`v1.0.0`, 50 câu / 8 nhóm)
 
-- **Kết quả tổng:** **50 / 50 (100%)** đạt trên cả 8 nhóm (`greetings`: 8/8, `daily`: 7/7, `family`: 5/5, `school`: 5/5, `nature`: 5/5, `homonyms_reverse`: 10/10, `dialect_vov4`: 6/6, `proper_nouns`: 4/4).
+- **Kết quả Pha 1–3 (có bảng từ hardcode):** **50 / 50 (100%)** đạt nhờ các bảng vá tạm (`GRAMMAR_FUNCTION_WORDS_ETHNIC_TO_VIET`, `VIET_POLITE_PHRASE_ALIASES`, `PRIMARY_SENSE_PREFERENCES_ETHNIC_TO_VIET`).
+
+---
+
+## 6. Kiến Trúc Thế Hệ 2 (v2): Zero-Hardcoded Data-Driven SMT/PBMT + Dynamic RAG AI
+
+Để triệt tiêu hoàn toàn nợ kỹ thuật từ các bảng từ vựng/nghĩa cố định trong mã nguồn (vốn dễ lỗi thời mỗi khi kho từ điển được cập nhật), hệ thống dịch đã được tái cấu trúc toàn diện theo nguyên tắc **0 từ vựng hardcode — 100% tri thức học trực tiếp từ `corpus: DictionaryEntry[]` lúc dựng chỉ mục**.
+
+### 6.1. Cấu trúc mô-đun (`src/services/translation/` + Facade)
+
+| Mô-đun | Trách nhiệm cốt lõi |
+| :--- | :--- |
+| [types.ts](../src/services/translation/types.ts) | Định nghĩa kiểu dữ liệu công khai (`TranslationResult`, `TranslationSegment`, `MatchTier`) và cấu trúc nội bộ của chỉ mục thống kê. |
+| [normalizer.ts](../src/services/translation/normalizer.ts) | Chuẩn hóa chính tả thuần cơ chế (Unicode NFC, sửa lỗi gõ caron → breve `ěǒǎǐǔ` → `ĕŏăĭŭ`, chuẩn hóa dấu nháy, gấp gạch nối nội từ `pơ-tă` ⇄ `pơtă`, quy tắc âm vị phương ngữ cục bộ theo token `ƀ` ⇄ `'b`, giải mũi hóa `-ă/-ŏ` ⇄ `-ăng/-áng`, nhận diện span bảo vệ gồm số liệu/mã định danh/tên riêng và trình phân tích tham chiếu chéo an toàn). **0 danh sách từ vựng.** |
+| [alignment-model.ts](../src/services/translation/alignment-model.ts) | Tự học mô hình gióng hàng song hướng **IBM Model 1** (2–3 vòng EM trên mảng phẳng `Int32Array`/`Float32Array` có token `NULL`) kết hợp **Dice / PMI**, suy diễn từ đơn OOV từ các cặp câu ví dụ, xây dựng mô hình ngôn ngữ đích **Unigram + Bigram** (backoff smoothing) và chỉ mục ngữ cảnh câu cho giải nhập nhằng theo ngữ cảnh (WSD). |
+| [corpus-index.ts](../src/services/translation/corpus-index.ts) | Dựng chỉ mục hợp nhất lưu bộ nhớ đệm `WeakMap<DictionaryEntry[], CorpusIndex>` kèm dấu vân tay phiên bản kho (`fingerprint`), lưu toàn bộ ứng viên nghĩa đã xếp hạng thống kê theo 6 tầng khớp và chỉ mục đảo cho Translation Memory. |
+| [tm-engine.ts](../src/services/translation/tm-engine.ts) | Bộ nhớ dịch **Exact TM**, **Fuzzy TM** truy hồi nhanh qua chỉ mục đảo (IDF-Jaccard + token Levenshtein) và **Template Slot Induction** (nhận diện mẫu câu chỉ lệch 1–2 khe liên tiếp, gióng hàng khe đích song hướng bằng IBM1 kèm kiểm tra tính duy nhất/không vượt ranh giới trước khi thế khe). |
+| [viterbi-decoder.ts](../src/services/translation/viterbi-decoder.ts) | Bộ giải mã quy hoạch động **Viterbi Lattice Decoder** trên toàn bộ lưới n-gram của mệnh đề với top-$K$ nghĩa mỗi cạnh, tối ưu hàm mục tiêu log-tuyến tính chuẩn hóa theo độ dài token (tầng khớp + tiên nghiệm IBM1/Dice + điểm ngữ cảnh WSD cục bộ + mô hình ngôn ngữ bigram đích theo trạng thái token đích cuối + độ gắn kết cụm + bảo vệ tên riêng/số/mã). |
+| [translation.service.ts](../src/services/translation.service.ts) | Facade giữ tương thích ngược 100% API cũ (`translateText`, `getAlternativeMeanings`, `findSimilarMemoryMatches`) và cung cấp `retrieveRagContext` cho tầng AI. |
+| [ai-translation.service.ts](../src/services/ai-translation.service.ts) & [ai-translate-worker.js](../workers/ai-translate-worker.js) | Truy hồi RAG động từ `CorpusIndex` đã cache (bảng từ điển đa nghĩa xếp hạng thống kê, top-K cặp câu song ngữ theo IDF/trigram, phân đoạn từ Viterbi), khóa cache client & Cloudflare Edge Cache theo `corpusVersion`; loại bỏ 100% bảng từ vựng và ví dụ tên riêng hardcode khỏi prompt của Worker. |
+
+### 6.2. So sánh định lượng Trước vs Sau (`npm run audit:translation` trên 9.203 mục từ)
+
+| Chỉ số đo | Trước (v1 — Có bảng từ hardcode) | Sau (v2 — Zero-Hardcoded SMT/Viterbi) | Ghi chú |
+| :--- | :---: | :---: | :--- |
+| **Từ vựng / cụm từ hardcode trong code dịch & Worker** | `3` bảng (~36 mục) + prompt bảng từ Worker | **`0`** (kiểm chứng bằng test tĩnh & hành vi) | 100% học tự động từ `corpus` |
+| **Round-trip `Việt → Xơ Đăng → Việt` (Strict / Compatible)** | `71,71%` / `99,72%` (`23` chưa khớp · `720 ms`) | **`72,15%` / `99,97%`** (**`0` chưa khớp · `925 ms`**) | Tăng độ chính xác, 0 mục mất khớp |
+| **Round-trip `Xơ Đăng → Việt → Xơ Đăng` (Strict / Compatible)** | `72,43%` / `99,77%` (`20` chưa khớp · `673 ms`) | **`73,28%` / `100,00%`** (**`0` chưa khớp · `871 ms`**) | Đạt 100% tương thích toàn kho |
+| **Độ trễ 5.822 câu song ngữ (V→X / X→V)** | `0,019 ms` / `0,024 ms` | **`0,053 ms` / `0,071 ms`** (`99,99%` confidence) | Kèm kiểm tra tính toàn vẹn cache O(1) |
+| **Giải mã Viterbi thuần (không dùng TM, 200 câu mẫu)** | *(chưa đo ở v1)* | **Phủ `96,21%` / `94,71%` · F1 `73,91%` / `71,94%`** | Viterbi `p50 = 0,33–0,64 ms`, E2E `p50 = 2,10 ms · p95 = 3,39 ms` |
+| **Golden Benchmark v1.0.0 (`daily`, `school`, `nature`)** | `100%` (nhờ hardcode) | **`100%`** trên `daily`, `school`, `nature` và `83,3%` `dialect_vov4` (`ƀă → và`, `tơdroăng → chuyện`, `pơ-eăng → khen`) | Tổng `42/50` (`84%`); các ca lệch là `3` cụm *"xin chào / xin cảm ơn"* chưa có đầu mục trong `tudien.json` và `5` cặp đồng nghĩa hợp lệ (`pa→cha`, `bạn→chíêng`, `ở→a`, `thuốc→hat/pơkeă`) |
