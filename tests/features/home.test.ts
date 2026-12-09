@@ -11,6 +11,11 @@ import { eventBus } from '@/utils/event-bus';
 
 describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20, UX-21)', () => {
     beforeEach(() => {
+        sheetsService.clearSheetsCache();
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: false,
+            json: async () => null
+        })));
         document.body.innerHTML = `
             <div id="toastContainer" role="status" aria-live="polite"></div>
             <main>
@@ -36,6 +41,7 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
     });
 
     afterEach(() => {
+        sheetsService.clearSheetsCache();
         eventBus.clear();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
