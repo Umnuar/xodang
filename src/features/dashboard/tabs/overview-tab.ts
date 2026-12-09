@@ -1,7 +1,7 @@
 import { el, iconNode, formatNumber } from '../dashboard-dom';
 import { buildTuDienDonutChart } from '../dashboard-charts';
 import { getCachedKwicData, getCachedP0QaData } from '../dashboard-data.service';
-import { formatFriendlyEntryKind, formatFriendlyStatus } from '../dashboard-labels';
+import { STANDARD_TOPICS, formatFriendlyEntryKind, formatShortStatus } from '../dashboard-labels';
 import { computeVov4Coverage, countReviewedKwicP1, isKwicJudgmentReviewed } from '../dashboard-shared';
 import type {
     DashboardOverviewData,
@@ -187,7 +187,7 @@ function buildRecentActivityPanel(ctx: DashboardContext): HTMLElement {
                             }),
                             el('span', {
                                 className: 'dash-pill dash-pill-secondary',
-                                textContent: formatFriendlyStatus(item.status)
+                                textContent: formatShortStatus(item.status)
                             }),
                             item.updatedAt
                                 ? el('span', {
@@ -254,6 +254,9 @@ export function renderOverviewTab(
               overview.tuDienStatus.reduce((acc, item) => acc + item.count, 0)) +
           ctx.persisted.addedEntries.length;
     const tuDienAudio = live ? live.dictWithAudio : overview.tuDienAudio;
+    const missingAudioCount = Math.max(0, tuDienTotal - tuDienAudio);
+    const audioCoveragePct = tuDienTotal > 0 ? Math.round((tuDienAudio / tuDienTotal) * 1000) / 10 : 0;
+    const topicCount = Math.max(STANDARD_TOPICS.length, overview.vovCategories?.length || 0);
 
     const cachedP0 = getCachedP0QaData();
     const p0Total =
@@ -310,11 +313,28 @@ export function renderOverviewTab(
             'button',
             {
                 type: 'button',
+                className: 'dash-btn dash-btn-record dash-btn-sm',
+                onClick: () =>
+                    ctx.jumpToTab('dictionary', (s) => {
+                        s.dictSubTab = 'entries';
+                        s.tuDienHealthFilter = 'MISSING_AUDIO';
+                        s.tuDienAudioOnly = false;
+                        s.tuDienStudioMode = true;
+                        s.tuDienPage = 1;
+                    })
+            },
+            [iconNode('mic', 15), el('span', { textContent: 'Thu âm nhanh (Phòng thu)' })]
+        ),
+        el(
+            'button',
+            {
+                type: 'button',
                 className: 'dash-btn dash-btn-primary dash-btn-sm',
                 onClick: () =>
                     ctx.jumpToTab('dictionary', (s) => {
                         s.dictSubTab = 'entries';
                         s.tuDienHealthFilter = 'ALL';
+                        s.tuDienStudioMode = false;
                     })
             },
             [iconNode('plus', 15), el('span', { textContent: 'Thêm từ mới' })]
@@ -332,7 +352,7 @@ export function renderOverviewTab(
                     textContent:
                         pendingCount && pendingCount > 0
                             ? `Duyệt ${formatNumber(pendingCount)} đóng góp`
-                            : 'Hàng chờ đóng góp'
+                            : 'Đóng góp cộng đồng'
                 })
             ]
         ),
@@ -346,7 +366,7 @@ export function renderOverviewTab(
                         s.contentSubTab = 'quiz';
                     })
             },
-            [iconNode('help-circle', 15), el('span', { textContent: 'Quản lý trắc nghiệm' })]
+            [iconNode('help-circle', 15), el('span', { textContent: 'Ôn tập & Nội dung' })]
         ),
         el(
             'button',
@@ -365,37 +385,22 @@ export function renderOverviewTab(
             {
                 type: 'button',
                 className: 'dash-kpi-card',
-                onClick: () => ctx.jumpToTab('contributions')
-            },
-            [
-                el('div', { className: 'dash-kpi-head' }, [
-                    el('span', { className: 'dash-kpi-label', textContent: 'Đóng góp chờ duyệt' }),
-                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-secondary' }, [iconNode('inbox', 16)])
-                ]),
-                el('span', { className: 'dash-kpi-num', textContent: pendingNum }),
-                el('span', { className: 'dash-kpi-meta', textContent: pendingSub })
-            ]
-        ),
-        el(
-            'button',
-            {
-                type: 'button',
-                className: 'dash-kpi-card',
                 onClick: () =>
                     ctx.jumpToTab('dictionary', (s) => {
                         s.dictSubTab = 'entries';
                         s.tuDienHealthFilter = 'ALL';
+                        s.tuDienStudioMode = false;
                     })
             },
             [
                 el('div', { className: 'dash-kpi-head' }, [
-                    el('span', { className: 'dash-kpi-label', textContent: 'Từ điển' }),
+                    el('span', { className: 'dash-kpi-label', textContent: 'Kho từ điển' }),
                     el('span', { className: 'dash-kpi-icon dash-kpi-icon-primary' }, [iconNode('book-open', 16)])
                 ]),
                 el('span', { className: 'dash-kpi-num', textContent: formatNumber(tuDienTotal) }),
                 el('span', {
                     className: 'dash-kpi-meta',
-                    textContent: `${formatNumber(tuDienAudio)} mục có phát âm`
+                    textContent: `${formatNumber(tuDienAudio)} mục có giọng đọc (${audioCoveragePct.toFixed(1).replace('.', ',')}%)`
                 })
             ]
         ),
@@ -403,25 +408,25 @@ export function renderOverviewTab(
             'button',
             {
                 type: 'button',
-                className: 'dash-kpi-card',
+                className: 'dash-kpi-card dash-kpi-card-accent',
                 onClick: () =>
                     ctx.jumpToTab('dictionary', (s) => {
-                        s.dictSubTab = 'kwic';
-                        s.dictToolsExpanded = true;
+                        s.dictSubTab = 'entries';
+                        s.tuDienHealthFilter = 'MISSING_AUDIO';
+                        s.tuDienAudioOnly = false;
+                        s.tuDienStudioMode = true;
+                        s.tuDienPage = 1;
                     })
             },
             [
                 el('div', { className: 'dash-kpi-head' }, [
-                    el('span', { className: 'dash-kpi-label', textContent: 'Độ phủ VOV4' }),
-                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-tertiary' }, [iconNode('sparkles', 16)])
+                    el('span', { className: 'dash-kpi-label', textContent: 'Thiếu giọng đọc' }),
+                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-secondary' }, [iconNode('mic', 16)])
                 ]),
-                el('span', { className: 'dash-kpi-num', textContent: `${coverage.formatted}%` }),
-                el('div', { className: 'dash-progress-track' }, [
-                    el('div', { className: 'dash-progress-fill', style: { width: `${coverage.fillPct}%` } })
-                ]),
+                el('span', { className: 'dash-kpi-num', textContent: formatNumber(missingAudioCount) }),
                 el('span', {
                     className: 'dash-kpi-meta',
-                    textContent: `${formatNumber(p0FixedCount)}/${formatNumber(p0Total)} mục lỗi · ${formatNumber(kwicReviewedTotal)}/${formatNumber(kwicTotal)} từ mới`
+                    textContent: missingAudioCount > 0 ? 'Mở phòng thu để đọc & lưu ngay' : 'Tất cả mục đã có giọng đọc'
                 })
             ]
         ),
@@ -441,13 +446,13 @@ export function renderOverviewTab(
             },
             [
                 el('div', { className: 'dash-kpi-head' }, [
-                    el('span', { className: 'dash-kpi-label', textContent: 'Nội dung tương tác' }),
-                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-primary' }, [iconNode('sliders', 16)])
+                    el('span', { className: 'dash-kpi-label', textContent: 'Ôn tập & Chủ đề' }),
+                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-tertiary' }, [iconNode('sliders', 16)])
                 ]),
                 el('span', { className: 'dash-kpi-num', textContent: formatNumber(quizTotal + gameTotal + chatTotal) }),
                 el('span', {
                     className: 'dash-kpi-meta',
-                    textContent: `${formatNumber(quizTotal)} trắc nghiệm · ${formatNumber(gameTotal)} trò chơi · ${formatNumber(chatTotal)} hỏi đáp`
+                    textContent: `${formatNumber(quizTotal)} trắc nghiệm · ${formatNumber(gameTotal)} thẻ học · ${formatNumber(topicCount)} chủ đề`
                 }),
                 missingGameCount > 0
                     ? el('span', {
@@ -455,6 +460,28 @@ export function renderOverviewTab(
                           textContent: `${formatNumber(missingGameCount)} thẻ thiếu câu hỏi`
                       })
                     : null
+            ]
+        ),
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'dash-kpi-card',
+                onClick: () => ctx.jumpToTab('contributions')
+            },
+            [
+                el('div', { className: 'dash-kpi-head' }, [
+                    el('span', { className: 'dash-kpi-label', textContent: 'Đóng góp & Kiểm duyệt' }),
+                    el('span', { className: 'dash-kpi-icon dash-kpi-icon-primary' }, [iconNode('inbox', 16)])
+                ]),
+                el('span', { className: 'dash-kpi-num', textContent: pendingNum }),
+                el('div', { className: 'dash-progress-track' }, [
+                    el('div', { className: 'dash-progress-fill', style: { width: `${coverage.fillPct}%` } })
+                ]),
+                el('span', {
+                    className: 'dash-kpi-meta',
+                    textContent: `${pendingSub} · Kiểm duyệt ${formatNumber(p0FixedCount)}/${formatNumber(p0Total)} (${formatNumber(kwicReviewedTotal)}/${formatNumber(kwicTotal)} từ VOV4)`
+                })
             ]
         )
     ]);

@@ -456,16 +456,16 @@ function renderQuizPane(
 
             tbody.appendChild(
                 el('tr', null, [
-                    el('td', null, [
+                    el('td', { className: 'dash-td-meta-col', 'data-label': 'Mã câu' }, [
                         el('div', { className: 'dash-td-strong', textContent: 'Câu ' + q.id }),
-                        el('div', { className: 'dash-cell-meta', textContent: q.cat || 'Chung' })
+                        el('span', { className: 'dash-topic-tag', title: q.cat || 'Chung', textContent: q.cat || 'Chung' })
                     ]),
-                    el('td', null, [
-                        el('div', { className: 'dash-td-strong', textContent: q.q }),
+                    el('td', { 'data-label': 'Nội dung & Đáp án' }, [
+                        el('div', { className: 'dash-td-strong dash-clamp-2', title: q.q, textContent: q.q }),
                         el('div', { className: 'dash-chip-row dash-cell-tags' }, optionChips),
-                        friendlyNote ? el('div', { className: 'dash-cell-meta', textContent: friendlyNote }) : null
+                        friendlyNote ? el('div', { className: 'dash-cell-meta dash-clamp-1', title: friendlyNote, textContent: friendlyNote }) : null
                     ]),
-                    el('td', { className: 'dash-td-actions' }, [
+                    el('td', { className: 'dash-td-actions', 'data-label': 'Thao tác' }, [
                         el('div', { className: 'dash-row-actions' }, [editBtn, deleteBtn])
                     ])
                 ])
@@ -489,7 +489,7 @@ function renderQuizPane(
                     el('h3', { className: 'dash-panel-title', textContent: `Ngân hàng câu Trắc nghiệm (${formatNumber(items.length)})` }),
                     el('span', { className: 'dash-pill', textContent: `${formatNumber(filtered.length)} câu khớp bộ lọc` })
                 ]),
-                el('div', { className: 'dash-table-wrap dash-table-flush' }, [table]),
+                el('div', { className: 'dash-table-wrap dash-table-wrap-cards dash-table-flush' }, [table]),
                 createPaginationBar(paged.page, paged.totalPages, paged.totalItems, paged.pageSize, (nextPage) => {
                     ctx.state.quizPage = nextPage;
                     renderList();
@@ -755,12 +755,12 @@ function renderGamePane(
 
             tbody.appendChild(
                 el('tr', null, [
-                    el('td', null, [
+                    el('td', { className: 'dash-td-meta-col', 'data-label': 'Thẻ' }, [
                         el('div', { className: 'dash-td-strong', textContent: 'Thẻ ' + item.id }),
                         el('div', { className: 'dash-cell-meta', textContent: `${item.cat || 'Chung'} · Khối ${item.block}` })
                     ]),
-                    el('td', null, [
-                        el('div', { className: 'dash-xd-word', textContent: item.answer }),
+                    el('td', { 'data-label': 'Đáp án Xơ Đăng' }, [
+                        el('div', { className: 'dash-xd-word dash-clamp-1', title: item.answer, textContent: item.answer }),
                         el('div', { className: 'dash-chip-row dash-cell-tags' }, [
                             el('span', {
                                 className: missing ? 'dash-pill dash-pill-danger' : 'dash-pill dash-pill-primary',
@@ -768,13 +768,14 @@ function renderGamePane(
                             })
                         ])
                     ]),
-                    el('td', null, [
-                        el('span', {
-                            className: missing ? 'dash-missing-prompt' : undefined,
+                    el('td', { 'data-label': 'Câu hỏi' }, [
+                        el('div', {
+                            className: missing ? 'dash-missing-prompt' : 'dash-clamp-2',
+                            title: missing ? 'Chưa có câu hỏi tiếng Việt' : item.prompt,
                             textContent: missing ? 'Chưa có câu hỏi tiếng Việt' : item.prompt
                         })
                     ]),
-                    el('td', { className: 'dash-td-actions' }, [
+                    el('td', { className: 'dash-td-actions', 'data-label': 'Thao tác' }, [
                         el('div', { className: 'dash-row-actions' }, [editBtn, deleteBtn])
                     ])
                 ])
@@ -795,7 +796,7 @@ function renderGamePane(
 
         resultsHost.replaceChildren(
             el('div', { className: 'dash-panel dash-panel-flush' }, [
-                el('div', { className: 'dash-table-wrap dash-table-flush' }, [table]),
+                el('div', { className: 'dash-table-wrap dash-table-wrap-cards dash-table-flush' }, [table]),
                 createPaginationBar(paged.page, paged.totalPages, paged.totalItems, paged.pageSize, (nextPage) => {
                     ctx.state.gamePage = nextPage;
                     renderList();
@@ -1011,10 +1012,14 @@ function renderChatPane(
 
             tbody.appendChild(
                 el('tr', null, [
-                    el('td', { className: 'dash-td-muted', textContent: String(sttNum) }),
-                    el('td', { className: 'dash-td-strong', textContent: row.q }),
-                    el('td', null, [el('span', { textContent: row.a })]),
-                    el('td', { className: 'dash-td-actions' }, [
+                    el('td', { className: 'dash-td-muted', 'data-label': 'STT', textContent: String(sttNum) }),
+                    el('td', { className: 'dash-td-strong', 'data-label': 'Câu hỏi mẫu' }, [
+                        el('div', { className: 'dash-clamp-2', title: row.q, textContent: row.q })
+                    ]),
+                    el('td', { 'data-label': 'Câu trả lời' }, [
+                        el('div', { className: 'dash-clamp-2', title: row.a, textContent: row.a })
+                    ]),
+                    el('td', { className: 'dash-td-actions', 'data-label': 'Thao tác' }, [
                         el('div', { className: 'dash-row-actions' }, [editBtn, deleteBtn])
                     ])
                 ])
@@ -1039,7 +1044,7 @@ function renderChatPane(
                     el('h3', { className: 'dash-panel-title', textContent: `Bộ câu hỏi Trợ lý (${formatNumber(items.length)})` }),
                     el('span', { className: 'dash-pill', textContent: `${formatNumber(filtered.length)} cặp` })
                 ]),
-                el('div', { className: 'dash-table-wrap dash-table-flush' }, [table]),
+                el('div', { className: 'dash-table-wrap dash-table-wrap-cards dash-table-flush' }, [table]),
                 createPaginationBar(paged.page, paged.totalPages, paged.totalItems, paged.pageSize, (nextPage) => {
                     ctx.state.chatPage = nextPage;
                     renderTable();
@@ -1191,8 +1196,8 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
 
     const subtabDefs: Array<{ id: ContentSubTabId; title: string }> = [
         { id: 'quiz', title: 'Trắc nghiệm' },
-        { id: 'game', title: 'Trò chơi' },
-        { id: 'chat', title: 'Trợ lý hỏi đáp' }
+        { id: 'game', title: 'Thẻ học & Trò chơi' },
+        { id: 'chat', title: 'Hỏi đáp Chatbot' }
     ];
 
     const subtabsBar = el('div', {
@@ -1272,10 +1277,10 @@ export async function renderContentTab(container: HTMLElement, ctx: DashboardCon
 
     const header = el('div', { className: 'dash-view-head' }, [
         el('div', null, [
-            el('h2', { className: 'dash-view-title', textContent: 'Quiz, Trò chơi & Trợ lý hỏi đáp' }),
+            el('h2', { className: 'dash-view-title', textContent: 'Ôn tập & Nội dung' }),
             el('p', {
                 className: 'dash-view-desc',
-                textContent: 'Quản lý câu hỏi trắc nghiệm, thẻ trò chơi và bộ câu trả lời tự động.'
+                textContent: 'Quản lý câu hỏi trắc nghiệm, thẻ học trò chơi và hỏi đáp tự động của Trợ lý.'
             })
         ])
     ]);

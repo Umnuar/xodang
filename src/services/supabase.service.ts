@@ -106,7 +106,7 @@ export interface SupabaseKwicDecisionRow {
 
 const SESSION_STORAGE_KEY = 'xd_sb_admin_session_v1';
 const STORAGE_BUCKET = 'contributions-audio';
-const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_AUDIO_MIME_TO_EXT: Record<string, string> = {
     'audio/webm': 'webm',
     'audio/ogg': 'ogg',
@@ -115,9 +115,146 @@ const ALLOWED_AUDIO_MIME_TO_EXT: Record<string, string> = {
     'audio/wav': 'wav',
     'audio/flac': 'flac'
 };
+const AUDIO_MIME_ALIASES: Record<string, string> = {
+    'audio/mp3': 'audio/mpeg',
+    'audio/x-mpeg': 'audio/mpeg',
+    'audio/x-wav': 'audio/wav',
+    'audio/wave': 'audio/wav',
+    'audio/vnd.wave': 'audio/wav',
+    'audio/x-m4a': 'audio/mp4',
+    'audio/m4a': 'audio/mp4'
+};
+const EXT_TO_CANONICAL_AUDIO_MIME: Record<string, string> = {
+    webm: 'audio/webm',
+    ogg: 'audio/ogg',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    wav: 'audio/wav',
+    flac: 'audio/flac'
+};
 const ALLOWED_AUDIO_EXTENSIONS = new Set<string>(['webm', 'ogg', 'mp3', 'm4a', 'wav', 'flac']);
 const SAFE_UPLOAD_OBJECT_PATH_REGEX = /^uploads\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/[a-zA-Z0-9._-]+\.(webm|ogg|mp3|m4a|wav|flac)$/;
 const SAFE_DELETE_OBJECT_PATH_REGEX = /^uploads\/[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/;
+
+const LEGACY_TO_MODERN_TABLE_ALIASES: Record<string, string> = {
+    p0_reviews: 'quality_reviews',
+    quiz_items: 'quiz_questions',
+    game_items: 'practice_cards',
+    contributions: 'community_contributions',
+    chat_faqs: 'assistant_faqs'
+};
+const resolvedTableNames = new Map<string, string>();
+
+function resolveTableInPath(
+    url: string,
+    pathAndQuery: string
+): { resolved: string; cacheKey: string | null; primaryTable: string | null; fallbackPath: string | null } {
+    const qIdx = pathAndQuery.indexOf('?');
+    const resource = qIdx >= 0 ? pathAndQuery.slice(0, qIdx) : pathAndQuery;
+    const query = qIdx >= 0 ? pathAndQuery.slice(qIdx) : '';
+    const alias = LEGACY_TO_MODERN_TABLE_ALIASES[resource];
+    if (!alias) {
+        return { resolved: pathAndQuery, cacheKey: null, primaryTable: null, fallbackPath: null };
+    }
+    const cacheKey = `${url}|${resource}`;
+    const cached = resolvedTableNames.get(cacheKey);
+    if (cached) {
+        return {
+            resolved: `${cached}${query}`,
+            cacheKey,
+            primaryTable: resource,
+            fallbackPath: null
+        };
+    }
+    return {
+        resolved: pathAndQuery,
+        cacheKey,
+        primaryTable: resource,
+        fallbackPath: `${alias}${query}`
+    };
+}
+
+function isMissingTableResponse(status: number, bodyText: string, tableName: string): boolean {
+    if (status !== 404) return false;
+    const lower = (bodyText || '').toLowerCase();
+    const mentionsMissingCode =
+        lower.includes('pgrst205') ||
+        lower.includes('42p01') ||
+        lower.includes('could not find the table');
+    if (!mentionsMissingCode) return false;
+    return !tableName || lower.includes(tableName.toLowerCase()) || lower.includes('pgrst205');
+}
+
+export function validateAudioFileOrBlob(
+    blob: Blob,
+    filename?: string
+): { valid: boolean; contentType: string; extension: string; error?: string } {
+    if (!blob || blob.size <= 0) {
+        return {
+            valid: false,
+            contentType: '',
+            extension: '',
+            error: 'Tệp âm thanh trống hoặc chưa có dữ liệu thu âm.'
+        };
+    }
+    if (blob.size > MAX_AUDIO_UPLOAD_BYTES) {
+        return {
+            valid: false,
+            contentType: '',
+            extension: '',
+            error: 'Tệp âm thanh vượt quá giới hạn tối đa 10MB.'
+        };
+    }
+
+    const rawMime = (blob.type || '').split(';')[0].trim().toLowerCase();
+    const mappedMime = AUDIO_MIME_ALIASES[rawMime] || rawMime;
+    const rawName = (filename || '').trim();
+    const lastDot = rawName.lastIndexOf('.');
+    const rawExt = lastDot > 0 ? rawName.slice(lastDot + 1).toLowerCase() : '';
+
+    let contentType = '';
+    if (mappedMime && mappedMime in ALLOWED_AUDIO_MIME_TO_EXT) {
+        contentType = mappedMime;
+    } else if ((!mappedMime || mappedMime === 'application/octet-stream') && rawExt in EXT_TO_CANONICAL_AUDIO_MIME) {
+        contentType = EXT_TO_CANONICAL_AUDIO_MIME[rawExt];
+    }
+
+    if (!contentType || !(contentType in ALLOWED_AUDIO_MIME_TO_EXT)) {
+        return {
+            valid: false,
+            contentType: '',
+            extension: '',
+            error: 'Định dạng âm thanh không được hỗ trợ. Hãy dùng .webm, .mp3, .wav, .m4a, .ogg hoặc .flac.'
+        };
+    }
+
+    // Always derive extension from canonical MIME so storage object name and Content-Type agree.
+    const extension = ALLOWED_AUDIO_MIME_TO_EXT[contentType];
+    return { valid: true, contentType, extension };
+}
+
+export function extractAudioStoragePathFromUrl(audioUrl: string): string | null {
+    const trimmed = (audioUrl || '').trim();
+    if (!trimmed) return null;
+    const { url } = getBaseConfig();
+    if (!url) return null;
+    try {
+        const parsed = new URL(trimmed);
+        const configured = new URL(url);
+        if (parsed.origin !== configured.origin) return null;
+        const prefix = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
+        if (!parsed.pathname.startsWith(prefix)) return null;
+        const rawPath = parsed.pathname.slice(prefix.length);
+        if (!rawPath) return null;
+        const decoded = rawPath
+            .split('/')
+            .map((seg) => decodeURIComponent(seg))
+            .join('/');
+        return isSafeAudioStoragePath(decoded) ? decoded : null;
+    } catch {
+        return null;
+    }
+}
 
 let inFlightRefreshPromise: Promise<SupabaseAdminSession | null> | null = null;
 let sessionEpoch = 0;
@@ -580,20 +717,41 @@ async function restRequest<T>(
         headers['Content-Type'] = 'application/json';
     }
 
-    let res: Response;
-    try {
-        res = await fetchWithTimeout(
-            `${url}/rest/v1/${pathAndQuery}`,
-            {
-                method: options.method || 'GET',
-                headers,
-                body: options.body !== undefined ? JSON.stringify(options.body) : undefined
-            },
-            options.timeoutMs || APP_CONFIG.REQUEST_TIMEOUT_MS
-        );
-    } catch (err: unknown) {
-        const raw = err instanceof Error ? err.message : '';
-        throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kết nối tới máy chủ dữ liệu. Vui lòng thử lại sau.'));
+    const { resolved, cacheKey, primaryTable, fallbackPath } = resolveTableInPath(url, pathAndQuery);
+
+    const executeRequest = async (targetPath: string): Promise<Response> => {
+        try {
+            return await fetchWithTimeout(
+                `${url}/rest/v1/${targetPath}`,
+                {
+                    method: options.method || 'GET',
+                    headers,
+                    body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+                },
+                options.timeoutMs || APP_CONFIG.REQUEST_TIMEOUT_MS
+            );
+        } catch (err: unknown) {
+            const raw = err instanceof Error ? err.message : '';
+            throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kết nối tới máy chủ dữ liệu. Vui lòng thử lại sau.'));
+        }
+    };
+
+    let res = await executeRequest(resolved);
+
+    if (!res.ok && res.status === 404) {
+        const probeText = await res.clone().text().catch(() => '');
+        if (fallbackPath && primaryTable && cacheKey && isMissingTableResponse(res.status, probeText, primaryTable)) {
+            const retryRes = await executeRequest(fallbackPath);
+            if (retryRes.ok) {
+                const aliasTable = LEGACY_TO_MODERN_TABLE_ALIASES[primaryTable];
+                if (aliasTable) {
+                    resolvedTableNames.set(cacheKey, aliasTable);
+                }
+            }
+            res = retryRes;
+        } else if (cacheKey && resolvedTableNames.has(cacheKey) && isMissingTableResponse(res.status, probeText, resolvedTableNames.get(cacheKey) || '')) {
+            resolvedTableNames.delete(cacheKey);
+        }
     }
 
     if (!res.ok) {
@@ -626,7 +784,7 @@ function cleanAudioObjectName(filename: string, contentType: string): string {
     const hasAllowedExt = ALLOWED_AUDIO_EXTENSIONS.has(rawExt);
     const stemRaw = hasAllowedExt ? normalized.slice(0, lastDot) : normalized;
     const stem = (stemRaw.replace(/\.+/g, '_').replace(/^_+|_+$/g, '') || 'audio').slice(0, 100);
-    const ext = hasAllowedExt ? rawExt : defaultExt;
+    const ext = defaultExt;
     const datePrefix = new Date().toISOString().slice(0, 10);
     const rand = Math.random().toString(36).slice(2, 8);
     return `uploads/${datePrefix}/${Date.now()}_${rand}_${stem}.${ext}`;
@@ -647,13 +805,11 @@ export async function uploadContributionAudio(
     if (!url || !anonKey) {
         throw new Error('Chưa cấu hình kho lưu trữ âm thanh trực tuyến.');
     }
-    const contentType = (blob.type || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
-    if (!(contentType in ALLOWED_AUDIO_MIME_TO_EXT)) {
-        throw new Error('Định dạng âm thanh không được hỗ trợ.');
+    const validation = validateAudioFileOrBlob(blob, filename);
+    if (!validation.valid) {
+        throw new Error(validation.error || 'Định dạng âm thanh không được hỗ trợ.');
     }
-    if (blob.size > MAX_AUDIO_UPLOAD_BYTES) {
-        throw new Error('Tệp âm thanh vượt quá giới hạn cho phép.');
-    }
+    const contentType = validation.contentType;
     const objectPath = cleanAudioObjectName(filename, contentType);
     if (!SAFE_UPLOAD_OBJECT_PATH_REGEX.test(objectPath) || objectPath.includes('..')) {
         throw new Error('Tên tệp âm thanh không hợp lệ.');
@@ -685,6 +841,57 @@ export async function uploadContributionAudio(
         path: objectPath,
         publicUrl: `${url}/storage/v1/object/public/${STORAGE_BUCKET}/${objectPath}`
     };
+}
+
+export async function uploadDictionaryEntryAudio(
+    blob: Blob,
+    options: {
+        entryId?: number | null;
+        viet?: string;
+        ethnic?: string;
+        filename?: string;
+    } = {}
+): Promise<{ path: string; publicUrl: string }> {
+    const validation = validateAudioFileOrBlob(blob, options.filename);
+    if (!validation.valid) {
+        throw new Error(validation.error || 'Định dạng âm thanh không được hỗ trợ.');
+    }
+    const rawStem = options.filename || options.ethnic || options.viet || 'entry';
+    const prefix = options.entryId && options.entryId > 0 ? `dict_${options.entryId}_` : 'dict_';
+    const baseName = `${prefix}${rawStem}`;
+    const hasExt = /\.[a-z0-9]{2,5}$/i.test(baseName);
+    const resolvedFilename = hasExt ? baseName : `${baseName}.${validation.extension}`;
+    return uploadContributionAudio(blob, resolvedFilename, true);
+}
+
+export async function deleteSupabaseStorageAudio(audioPathOrUrl: string): Promise<void> {
+    const trimmed = (audioPathOrUrl || '').trim();
+    if (!trimmed) return;
+    const resolvedPath = isSafeAudioStoragePath(trimmed)
+        ? trimmed
+        : extractAudioStoragePathFromUrl(trimmed);
+    if (resolvedPath) {
+        await deleteContributionAudioBestEffort(resolvedPath);
+    }
+}
+
+export async function updateSupabaseDictionaryAudio(
+    entryId: number,
+    audioUrl: string,
+    previousAudioUrl?: string
+): Promise<SupabaseDictionaryRow> {
+    const cleanNext = (audioUrl || '').trim();
+    if (cleanNext.startsWith('local-audio:')) {
+        throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
+    }
+    const updated = await updateSupabaseDictionaryEntry(entryId, { audio_url: cleanNext });
+    const prevPath = previousAudioUrl && previousAudioUrl.trim() !== cleanNext
+        ? extractAudioStoragePathFromUrl(previousAudioUrl)
+        : null;
+    if (prevPath) {
+        await deleteContributionAudioBestEffort(prevPath);
+    }
+    return updated;
 }
 
 export async function submitSupabaseContribution(data: {
@@ -945,9 +1152,10 @@ export interface SupabaseLiveOverviewMetrics {
 }
 
 async function headTableCount(pathWithFilter: string, token: string, url: string, anonKey: string): Promise<number | null> {
-    try {
-        const res = await fetchWithTimeout(
-            `${url}/rest/v1/${pathWithFilter}`,
+    const { resolved, fallbackPath } = resolveTableInPath(url, pathWithFilter);
+    const runHead = async (targetPath: string): Promise<Response> =>
+        fetchWithTimeout(
+            `${url}/rest/v1/${targetPath}`,
             {
                 method: 'HEAD',
                 headers: {
@@ -958,6 +1166,14 @@ async function headTableCount(pathWithFilter: string, token: string, url: string
             },
             APP_CONFIG.REQUEST_TIMEOUT_MS
         );
+    try {
+        let res = await runHead(resolved);
+        if (res.status === 404 && fallbackPath) {
+            const retryRes = await runHead(fallbackPath);
+            if (retryRes.ok) {
+                res = retryRes;
+            }
+        }
         if (!res.ok) return null;
         return parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
     } catch {
@@ -1043,6 +1259,7 @@ export interface SupabaseDictionaryPageParams {
     search?: string;
     kind?: EntryKindOption | 'ALL';
     status?: string;
+    topic?: string;
     audioOnly?: boolean;
     healthFilter?: SupabaseDictionaryHealthFilter;
     showHidden?: boolean;
@@ -1090,6 +1307,12 @@ export async function fetchSupabaseDictionaryPage(
     }
     if (params.status && params.status !== 'ALL') {
         queryParts.push(`status=eq.${encodeURIComponent(params.status)}`);
+    }
+    if (params.topic && params.topic !== 'ALL') {
+        const cleanTopic = sanitizePostgrestPattern(params.topic);
+        if (cleanTopic) {
+            queryParts.push(`topic=ilike.${encodeURIComponent(cleanTopic)}`);
+        }
     }
     const cleanSearch = sanitizePostgrestPattern(params.search || '');
     if (cleanSearch) {
@@ -1166,10 +1389,10 @@ export async function countSupabasePendingContributions(): Promise<number> {
     }
     const token = await getAdminBearerToken();
 
-    let res: Response;
-    try {
-        res = await fetchWithTimeout(
-            `${url}/rest/v1/contributions?select=id&status=eq.pending`,
+    const { resolved, fallbackPath } = resolveTableInPath(url, 'contributions?select=id&status=eq.pending');
+    const runHead = (targetPath: string): Promise<Response> =>
+        fetchWithTimeout(
+            `${url}/rest/v1/${targetPath}`,
             {
                 method: 'HEAD',
                 headers: {
@@ -1181,6 +1404,16 @@ export async function countSupabasePendingContributions(): Promise<number> {
             },
             APP_CONFIG.REQUEST_TIMEOUT_MS
         );
+
+    let res: Response;
+    try {
+        res = await runHead(resolved);
+        if (res.status === 404 && fallbackPath) {
+            const retryRes = await runHead(fallbackPath);
+            if (retryRes.ok || retryRes.status === 416) {
+                res = retryRes;
+            }
+        }
     } catch (err: unknown) {
         const raw = err instanceof Error ? err.message : '';
         throw new Error(humanizeSupabaseError(raw, 0, 'Không thể kiểm tra số lượng đóng góp chờ duyệt.'));
@@ -1332,6 +1565,9 @@ export async function deleteSupabaseContribution(
 export async function createSupabaseDictionaryEntry(
     entry: Omit<SupabaseDictionaryRow, 'id' | 'created_at' | 'updated_at'>
 ): Promise<SupabaseDictionaryRow> {
+    if ((entry.audio_url || '').trim().startsWith('local-audio:')) {
+        throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
+    }
     const rows = await restRequest<SupabaseDictionaryRow[]>(
         'dictionary_entries?select=*',
         {
@@ -1346,6 +1582,9 @@ export async function createSupabaseDictionaryEntry(
             }
         }
     );
+    if (!Array.isArray(rows) || !rows[0]) {
+        throw new Error('Máy chủ không xác nhận đã tạo mục từ mới.');
+    }
     return rows[0];
 }
 
@@ -1353,6 +1592,9 @@ export async function updateSupabaseDictionaryEntry(
     id: number,
     patch: Partial<Omit<SupabaseDictionaryRow, 'id'>>
 ): Promise<SupabaseDictionaryRow> {
+    if (typeof patch.audio_url === 'string' && patch.audio_url.trim().startsWith('local-audio:')) {
+        throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
+    }
     const rows = await restRequest<SupabaseDictionaryRow[]>(
         `dictionary_entries?id=eq.${encodeURIComponent(String(id))}&select=*`,
         {
@@ -1365,6 +1607,9 @@ export async function updateSupabaseDictionaryEntry(
             }
         }
     );
+    if (!Array.isArray(rows) || !rows[0]) {
+        throw new Error('Không tìm thấy mục từ cần cập nhật trên máy chủ.');
+    }
     return rows[0];
 }
 

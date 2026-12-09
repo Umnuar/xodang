@@ -245,7 +245,7 @@ export function renderP0Section(
         el('div', { className: 'dash-panel dash-panel-flush' }, [
             el('div', { className: 'dash-panel-head' }, [
                 el('div', null, [
-                    el('h3', { className: 'dash-panel-title', textContent: `${formatNumber(items.length)} mục lỗi cần sửa gấp` }),
+                    el('h3', { className: 'dash-panel-title', textContent: `Kiểm duyệt chính tả (${formatNumber(items.length)} mục)` }),
                     el('p', {
                         className: 'dash-panel-sub',
                         textContent: 'Chọn ô nhập bên dưới rồi bấm thanh ký tự ở đầu bảng để chèn nhanh chữ Xơ Đăng.'

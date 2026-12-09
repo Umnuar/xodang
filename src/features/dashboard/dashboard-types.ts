@@ -184,6 +184,7 @@ export interface TuDienRow {
     sbId?: number;
     kind?: EntryKindValue;
     hidden?: boolean;
+    note?: string;
 }
 
 export interface KwicJudgment {
@@ -206,6 +207,7 @@ export interface TuDienEdit {
     dakTo: string;
     vov4?: string;
     status: string;
+    reviewNote?: string;
     hidden?: boolean;
     deleted?: boolean;
 }
@@ -266,10 +268,12 @@ export interface DashboardUiState {
     tuDienSearch: string;
     tuDienKindFilter: EntryKindFilter;
     tuDienStatusFilter: string;
+    tuDienTopicFilter: string;
     tuDienAudioOnly: boolean;
     tuDienHealthFilter: DictionaryHealthFilter;
     tuDienShowHidden: boolean;
     tuDienPage: number;
+    tuDienStudioMode: boolean;
     dictToolsExpanded: boolean;
     playingAudioId: string | null;
     unlocked: boolean;
@@ -310,4 +314,6 @@ export interface DashboardContext {
     setPendingCount: (count: number | null) => void;
     setCloudSyncStatus: (status: CloudSyncStatus, detail?: string) => void;
     setP0TotalCount: (count: number) => void;
+    registerViewCleanup: (fn: () => void) => () => void;
+    registerOverlayCleanup: (fn: () => void) => () => void;
 }

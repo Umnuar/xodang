@@ -25,6 +25,11 @@ import {
     SHEET_LABELS
 } from './dashboard-labels';
 import {
+    isLocalAudioRef,
+    resolveLocalAudioUrl,
+    revokeAllLocalAudioUrls
+} from './dashboard-audio-store';
+import {
     invalidateCloudDictionaryCache,
     loadOverviewData,
     normalizeOrthography
@@ -90,10 +95,12 @@ function createInitialUiState(): DashboardUiState {
         tuDienSearch: '',
         tuDienKindFilter: 'ALL',
         tuDienStatusFilter: 'ALL',
+        tuDienTopicFilter: 'ALL',
         tuDienAudioOnly: false,
         tuDienHealthFilter: 'ALL',
         tuDienShowHidden: false,
         tuDienPage: 1,
+        tuDienStudioMode: false,
         dictToolsExpanded: false,
         playingAudioId: null,
         unlocked: isDashboardEditingAllowed(),
@@ -898,20 +905,46 @@ export async function initDashboard(): Promise<void> {
         return true;
     };
 
-    const playAudio = (audioId: string): void => {
-        const url = getAudioUrl(audioId);
-        if (!url) {
-            notify('Mục này chưa có file ghi âm.', 'warning');
-            return;
-        }
+    let audioPlaySeq = 0;
+    const activeViewCleanups = new Set<() => void>();
+    const activeOverlayCleanups = new Set<() => void>();
 
-        if (state.playingAudioId === audioId && activeAudio) {
-            stopActiveAudio();
+    const runCleanups = (bucket: Set<() => void>): void => {
+        const items = Array.from(bucket);
+        bucket.clear();
+        for (const fn of items) {
+            try {
+                fn();
+            } catch {
+                void 0;
+            }
+        }
+    };
+
+    const registerViewCleanup = (fn: () => void): (() => void) => {
+        activeViewCleanups.add(fn);
+        return () => {
+            activeViewCleanups.delete(fn);
+        };
+    };
+
+    const registerOverlayCleanup = (fn: () => void): (() => void) => {
+        activeOverlayCleanups.add(fn);
+        return () => {
+            activeOverlayCleanups.delete(fn);
+        };
+    };
+
+    const stopAndInvalidateAudio = (): void => {
+        audioPlaySeq += 1;
+        stopActiveAudio();
+        if (state.playingAudioId) {
             state.playingAudioId = null;
             syncAudioButtons(null);
-            return;
         }
+    };
 
+    const startAudioPlayback = (audioId: string, url: string): void => {
         stopActiveAudio();
         const audio = new Audio(url);
         activeAudio = audio;
@@ -945,6 +978,44 @@ export async function initDashboard(): Promise<void> {
             });
         }
         syncAudioButtons(state.playingAudioId);
+    };
+
+    const playAudio = (audioId: string): void => {
+        const cleanId = (audioId || '').trim();
+        if (!cleanId) {
+            notify('Mục này chưa có file ghi âm.', 'warning');
+            return;
+        }
+
+        if (state.playingAudioId === cleanId && activeAudio) {
+            audioPlaySeq += 1;
+            stopActiveAudio();
+            state.playingAudioId = null;
+            syncAudioButtons(null);
+            return;
+        }
+
+        const seq = ++audioPlaySeq;
+
+        if (isLocalAudioRef(cleanId)) {
+            void resolveLocalAudioUrl(cleanId).then((localUrl) => {
+                if (seq !== audioPlaySeq) return;
+                if (!localUrl) {
+                    notify('Không tìm thấy bản ghi âm cục bộ cho mục này.', 'warning');
+                    return;
+                }
+                startAudioPlayback(cleanId, localUrl);
+            });
+            return;
+        }
+
+        const url = getAudioUrl(cleanId);
+        if (!url) {
+            notify('Mục này chưa có file ghi âm.', 'warning');
+            return;
+        }
+
+        startAudioPlayback(cleanId, url);
     };
 
     const ctx: DashboardContext = {
@@ -982,10 +1053,14 @@ export async function initDashboard(): Promise<void> {
             if (state.p0TotalCount === count) return;
             state.p0TotalCount = count;
             rerenderOverviewIfActive();
-        }
+        },
+        registerViewCleanup,
+        registerOverlayCleanup
     };
 
     const renderMain = (): void => {
+        runCleanups(activeViewCleanups);
+        stopAndInvalidateAudio();
         const myToken = ++renderToken;
         if (state.activeTab === 'overview') {
             if (overview) {
@@ -1199,14 +1274,12 @@ export async function initDashboard(): Promise<void> {
         const route = typeof sectionId === 'string' ? sectionId : '';
         document.body.classList.toggle('dashboard-mode', route === 'dashboard');
         if (route !== 'dashboard') {
+            runCleanups(activeViewCleanups);
+            runCleanups(activeOverlayCleanups);
             closeSidebar();
             closeQueueDrawer();
             closeAuthModal();
-            stopActiveAudio();
-            if (state.playingAudioId) {
-                state.playingAudioId = null;
-                syncAudioButtons(null);
-            }
+            stopAndInvalidateAudio();
         }
     };
     const unsubscribeTabChange = eventBus.on('tab:change', handleTabChange);
@@ -1214,10 +1287,13 @@ export async function initDashboard(): Promise<void> {
     teardownListeners = () => {
         window.removeEventListener('resize', handleResize);
         unsubscribeTabChange();
+        runCleanups(activeViewCleanups);
+        runCleanups(activeOverlayCleanups);
         closeSidebar();
         closeQueueDrawer();
         closeAuthModal();
-        stopActiveAudio();
+        stopAndInvalidateAudio();
+        revokeAllLocalAudioUrls();
     };
 
     renderChrome();
