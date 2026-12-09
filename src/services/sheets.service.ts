@@ -793,7 +793,10 @@ export async function fetchQuizData(): Promise<string[][]> {
                     normalizeUnicodeNFC(row.option_c || '').trim(),
                     normalizeUnicodeNFC(row.option_d || '').trim(),
                     String(row.correct_answer || 'A'),
-                    normalizeUnicodeNFC(row.category || 'Chung').trim()
+                    normalizeUnicodeNFC(row.category || 'Chung').trim(),
+                    normalizeUnicodeNFC(row.explanation || row.note || '').trim(),
+                    String(row.question_type || ''),
+                    String(row.difficulty || '')
                 ]);
                 memoryCache.set(APP_CONFIG.QUIZ_RANGE, rows);
                 return rows;

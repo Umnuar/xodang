@@ -363,12 +363,12 @@ export default {
 
         const text = String(payload?.text || '').trim();
         const direction = payload?.direction === 'ethnic_to_viet' ? 'ethnic_to_viet' : 'viet_to_ethnic';
-        const corpusVersion = typeof payload?.corpusVersion === 'string' ? payload.corpusVersion.trim() : '';
-        const glossary = Array.isArray(payload?.glossary) ? payload.glossary : [];
-        const examples = Array.isArray(payload?.examples) ? payload.examples : [];
-        const draft = typeof payload?.draft === 'string' ? payload.draft : '';
-        const lockedSentences = Array.isArray(payload?.lockedSentences) ? payload.lockedSentences : [];
-        const segments = Array.isArray(payload?.segments) ? payload.segments : [];
+        const corpusVersion = typeof payload?.corpusVersion === 'string' ? payload.corpusVersion.trim().slice(0, 120) : '';
+        const glossary = Array.isArray(payload?.glossary) ? payload.glossary.slice(0, 60) : [];
+        const examples = Array.isArray(payload?.examples) ? payload.examples.slice(0, 20) : [];
+        const draft = typeof payload?.draft === 'string' ? payload.draft.slice(0, MAX_INPUT_CHARS * 3) : '';
+        const lockedSentences = Array.isArray(payload?.lockedSentences) ? payload.lockedSentences.slice(0, 20) : [];
+        const segments = Array.isArray(payload?.segments) ? payload.segments.slice(0, 80) : [];
 
         if (!text || text.length > MAX_INPUT_CHARS) {
             return Response.json(

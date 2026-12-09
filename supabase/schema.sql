@@ -593,7 +593,7 @@ begin
         trim(coalesce(p_dak_to_variant, '')),
         trim(coalesce(p_vov4_variant, '')),
         'DA_XAC_THUC_DA_NGUON',
-        left(trim(coalesce(p_review_note, '')), 500),
+        '',
         false,
         now()
     )

@@ -1270,16 +1270,23 @@ export async function initDashboard(): Promise<void> {
         })();
     });
 
+    let needsRerenderOnReturn = false;
     const handleTabChange = (sectionId: unknown): void => {
         const route = typeof sectionId === 'string' ? sectionId : '';
         document.body.classList.toggle('dashboard-mode', route === 'dashboard');
         if (route !== 'dashboard') {
+            if (activeViewCleanups.size > 0) {
+                needsRerenderOnReturn = true;
+            }
             runCleanups(activeViewCleanups);
             runCleanups(activeOverlayCleanups);
             closeSidebar();
             closeQueueDrawer();
             closeAuthModal();
             stopAndInvalidateAudio();
+        } else if (needsRerenderOnReturn) {
+            needsRerenderOnReturn = false;
+            renderAll();
         }
     };
     const unsubscribeTabChange = eventBus.on('tab:change', handleTabChange);

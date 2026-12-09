@@ -59,6 +59,9 @@ export interface SupabaseQuizRow {
     correct_answer: 'A' | 'B' | 'C' | 'D';
     category: string;
     note: string;
+    explanation?: string;
+    question_type?: string;
+    difficulty?: string;
     updated_at?: string;
 }
 
@@ -884,7 +887,21 @@ export async function updateSupabaseDictionaryAudio(
     if (cleanNext.startsWith('local-audio:')) {
         throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
     }
-    const updated = await updateSupabaseDictionaryEntry(entryId, { audio_url: cleanNext });
+    const nextPath = cleanNext ? (extractAudioStoragePathFromUrl(cleanNext) || '') : '';
+    let updated: SupabaseDictionaryRow;
+    try {
+        updated = await updateSupabaseDictionaryEntry(entryId, {
+            audio_url: cleanNext,
+            audio_path: nextPath
+        } as Partial<SupabaseDictionaryRow>);
+    } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (msg.includes('audio_path') || msg.includes('column')) {
+            updated = await updateSupabaseDictionaryEntry(entryId, { audio_url: cleanNext });
+        } else {
+            throw err;
+        }
+    }
     const prevPath = previousAudioUrl && previousAudioUrl.trim() !== cleanNext
         ? extractAudioStoragePathFromUrl(previousAudioUrl)
         : null;
@@ -1108,8 +1125,31 @@ export async function fetchSupabaseDictionaryEntries(): Promise<SupabaseDictiona
 }
 
 export async function fetchSupabaseQuizItems(): Promise<SupabaseQuizRow[]> {
-    const rows = await restRequest<SupabaseQuizRow[]>('quiz_items?select=*&order=id.asc');
-    return Array.isArray(rows) ? rows : [];
+    const pageSize = 1000;
+    const maxPages = 10;
+    const fetchAllFromTable = async (tableName: 'quiz_questions' | 'quiz_items'): Promise<SupabaseQuizRow[]> => {
+        const all: SupabaseQuizRow[] = [];
+        for (let page = 0; page < maxPages; page++) {
+            const offset = page * pageSize;
+            const chunk = await restRequest<SupabaseQuizRow[]>(
+                `${tableName}?select=*&order=id.asc&limit=${pageSize}&offset=${offset}`
+            );
+            if (!Array.isArray(chunk) || chunk.length === 0) {
+                break;
+            }
+            all.push(...chunk);
+            if (chunk.length < pageSize) {
+                break;
+            }
+        }
+        return all;
+    };
+
+    try {
+        return await fetchAllFromTable('quiz_questions');
+    } catch {
+        return await fetchAllFromTable('quiz_items');
+    }
 }
 
 export async function fetchSupabaseGameItems(): Promise<SupabaseGameRow[]> {
