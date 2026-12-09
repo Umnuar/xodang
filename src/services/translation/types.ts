@@ -11,6 +11,7 @@ export type MatchTier =
     | 'folded'
     | 'induced'
     | 'template'
+    | 'preserved'
     | 'oov';
 
 export interface TranslationSegment {
@@ -55,6 +56,7 @@ export interface RawToken {
 }
 
 export interface SenseCandidate {
+    sourceKey: string;
     targetText: string;
     targetKey: string;
     targetTokens: string[];

@@ -284,7 +284,7 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             wordInput.value = 'Em đi vào rừng.';
             wordInput.dispatchEvent(new Event('input'));
             await vi.advanceTimersByTimeAsync(900);
-            expect(translationOutput.textContent).toBe('O lăm tung bri');
+            expect(translationOutput.textContent).toBe('O lăm tung bri.');
             expect(translationBadge.textContent).toBe('Khớp câu mẫu từ điển');
             expect(aiSpy).not.toHaveBeenCalled();
 

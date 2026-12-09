@@ -9,7 +9,7 @@ import type { RawToken } from './types';
  */
 
 const WORD_OR_PUNCT_REGEX =
-    /([+-]?\d+(?:[.,:/-]\d+)*%?)|(['‘’ʼ]?[\p{L}\p{N}\p{M}]+(?:[-'’‘ʼ][\p{L}\p{N}\p{M}]+)*)|(\s+)|([^\p{L}\p{N}\p{M}\s]+)/gu;
+    /([+-]?\d+\p{L}[\p{L}\p{N}\p{M}]*|[+-]?\d+(?:[.,:/-]\d+)*%?)|(['‘’ʼ]?[\p{L}\p{N}\p{M}]+(?:[-'’‘ʼ][\p{L}\p{N}\p{M}]+)*)|(\s+)|([^\p{L}\p{N}\p{M}\s]+)/gu;
 
 const EXPLICIT_CROSS_REF_REGEX =
     /^(?:dạng viết khác của|biến thể của|cách viết khác của)\s+(.+)$/iu;
@@ -28,6 +28,8 @@ const INTERNAL_HYPHEN_REGEX = /(?<=[\p{L}\p{M}])-(?=[\p{L}\p{M}])/gu;
 const SEDANG_PREGLOTTAL_MARKER_REGEX = /ƀ|(?:^|\s)'[a-z\u00c0-\u024f\u1e00-\u1eff]/;
 const SEDANG_DIALECT_TOKEN_REGEX =
     /^(?:[tpkmrhl]ơ-?)|[ƀăĕĭŏŭ]|^'[a-z\u00c0-\u024f\u1e00-\u1eff]|(?:oăng|óang|oáng|òang|õang|eăng|éang|eáng|èang|ẽang|iâng|íêng|iếng|ìêng|ĩêng|iăng|íang|iáng|ìang|ĩang|uăn|úan|uán|ùan|ũan)/;
+const DIALECT_REGISTER_CODA_REGEX =
+    /[ăáàảãạĕéèẻẽẹĭíìỉĩịŏóòỏõọŭúùủũụ](?:ng|[mn])$/;
 
 const PURE_NUMBER_REGEX = /^(?:[+-]?\d+(?:[.,:/-]\d+)*%?)$/;
 const CODE_IDENTIFIER_REGEX = /^(?=.*\p{L})(?=.*\d)[\p{L}\d]+(?:[-_./][\p{L}\d]+)*$/u;
@@ -127,7 +129,7 @@ export function normalizePreglottalKey(phraseKey: string): string {
  */
 export function normalizeDialectToken(token: string): string {
     const clean = foldInternalHyphens(token);
-    if (!clean || !SEDANG_DIALECT_TOKEN_REGEX.test(clean)) return clean;
+    if (!SEDANG_DIALECT_TOKEN_REGEX.test(clean) && !DIALECT_REGISTER_CODA_REGEX.test(clean)) return clean;
 
     // Preserve preglottal 'b (distinct phoneme from plain b in Sedang phonology) while
     // unifying ƀ <-> 'b and stripping stray leading glottal marks before non-b consonants.
@@ -216,6 +218,12 @@ export function normalizeTmFoldedKey(raw: string): string {
     return key ? stripDiacritics(key).toLowerCase().replace(/\s+/g, ' ').trim() : '';
 }
 
+export function applyTrailingPunctuation(source: string, target: string, keepTargetEnding = false): string {
+    const ending = source.trimEnd().match(/[.?!…]+$/u)?.[0];
+    if (!ending && keepTargetEnding) return target;
+    return target.trimEnd().replace(/[.?!…]+$/u, '') + (ending ?? '');
+}
+
 export function tokenizeInput(text: string): RawToken[] {
     const normalized = normalizeUnicodeNFC(text);
     const tokens: RawToken[] = [];
@@ -261,9 +269,7 @@ export function countCleanWords(raw: string): number {
 }
 
 export function isTitleCaseWord(word: string): boolean {
-    if (!word || word.length < 2) return false;
-    const first = word[0];
-    return first === first.toUpperCase() && first !== first.toLowerCase();
+    return /^\p{Lu}\p{M}*\p{Ll}[\p{Ll}\p{M}]*(?:[-'’‘ʼ]\p{Ll}[\p{Ll}\p{M}]*)*$/u.test(word);
 }
 
 export function isAllCapsAcronym(word: string): boolean {
@@ -272,33 +278,22 @@ export function isAllCapsAcronym(word: string): boolean {
 }
 
 export function isProtectedLiteralToken(word: string): boolean {
-    return PURE_NUMBER_REGEX.test(word) || CODE_IDENTIFIER_REGEX.test(word);
+    return PURE_NUMBER_REGEX.test(word) || CODE_IDENTIFIER_REGEX.test(word.replace(/^[+-]/, ''));
 }
 
-export function isAllTitleCaseProperName(text: string): boolean {
-    const words = text.split(/\s+/).filter(Boolean);
-    if (words.length >= 2 && words.every((w) => isTitleCaseWord(w))) {
-        return true;
-    }
-    if (words.length === 1 && isAllCapsAcronym(words[0])) {
-        return true;
-    }
-    return false;
+export function hasTitleCaseWords(text: string): boolean {
+    return /^\p{Lu}/u.test(text) && /\s/u.test(text) && text.split(/\s+/).every(isTitleCaseWord);
 }
 
 export function preserveInitialCase(source: string, target: string): string {
     if (!source || !target) return target;
+    const display = hasTitleCaseWords(target) ? target.toLowerCase() : target;
     const firstSrc = source[0];
     if (firstSrc === firstSrc.toUpperCase() && firstSrc !== firstSrc.toLowerCase()) {
-        return target[0].toUpperCase() + target.slice(1);
+        return display[0].toUpperCase() + display.slice(1);
     }
-    if (!isAllTitleCaseProperName(target)) {
-        const firstTgt = target[0];
-        if (firstTgt === firstTgt.toUpperCase() && firstTgt !== firstTgt.toLowerCase()) {
-            return firstTgt.toLowerCase() + target.slice(1);
-        }
-    }
-    return target;
+    if (!/\s/u.test(display) && isAllCapsAcronym(display)) return display;
+    return display[0].toLowerCase() + display.slice(1);
 }
 
 /**

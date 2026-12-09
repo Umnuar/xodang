@@ -1,6 +1,8 @@
 import type { SearchDirection } from '../dictionary.service';
 import {
+    applyTrailingPunctuation,
     hasDiacritics,
+    isTitleCaseWord,
     normalizeOrthography,
     normalizeTmFoldedKey,
     normalizeTmKey,
@@ -40,7 +42,8 @@ export function lookupExactTm(
     const exactHit = tm.exact.get(key);
     if (exactHit) return exactHit;
 
-    if (!hasDiacritics(key)) {
+    const sourceWithoutEnding = sourceText.trim().replace(/[.?!…]+$/u, '').trimEnd();
+    if (!isTitleCaseWord(sourceWithoutEnding) && !hasDiacritics(key)) {
         const foldedKey = normalizeTmFoldedKey(key);
         if (foldedKey) {
             return tm.folded.get(foldedKey) || null;
@@ -540,14 +543,7 @@ export function tryTemplateSlotSubstitution(
             outText = outText.slice(0, startChar) + casedReplacement + outText.slice(endChar);
         }
 
-        // Preserve query's trailing punctuation if template ended with different punctuation
-        const queryEndsPunct = /([.?!…]+)$/u.exec(sourceText.trim());
-        const outEndsPunct = /([.?!…]+)$/u.exec(outText.trim());
-        if (queryEndsPunct && outEndsPunct && queryEndsPunct[1] !== outEndsPunct[1]) {
-            outText = outText.trim().slice(0, -outEndsPunct[1].length) + queryEndsPunct[1];
-        } else if (!queryEndsPunct && outEndsPunct) {
-            outText = outText.trim().slice(0, -outEndsPunct[1].length);
-        }
+        outText = applyTrailingPunctuation(sourceText, outText);
 
         const minSlotConf = replacements.reduce((acc, r) => Math.min(acc, r.confidence), 1);
         const overallConf = Math.round(Math.min(0.96, mem.score * 0.5 + minSlotConf * 0.5) * 100) / 100;

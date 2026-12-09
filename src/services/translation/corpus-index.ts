@@ -671,6 +671,22 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
             const pk = cleanPhraseKey(part);
             if (pk) sourceKeys.add(pk);
         }
+        if (isE2V && fullKey && normalizedSource.includes('(') && exampleSourceTokens.length > 0) {
+            const headword = fullKey.split(' ');
+            const example = ` ${exampleSourceTokens.join(' ')} `;
+            for (const [, spelling] of normalizedSource.matchAll(/\(([^()]*)\)/g)) {
+                const alias = cleanPhraseKey(spelling);
+                if (!alias || !example.includes(` ${alias} `)) continue;
+                const words = alias.split(' ');
+                const sameShape = words.length === headword.length && words.every((word, i) => {
+                    const left = normalizeDialectKey(word);
+                    const right = normalizeDialectKey(headword[i]);
+                    return left === right ||
+                        (/[ăĕĭŏŭ]$/u.test(word) && left === right.replace(/(?:ng|[mn])$/, ''));
+                });
+                if (sameShape) sourceKeys.add(alias);
+            }
+        }
 
         const hasAudio = Boolean(entry.driveId && entry.driveId.trim());
         const sourceIsClean = isSingleCleanTerm(normalizedSource);
@@ -694,6 +710,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
             }
 
             const candidate: SenseCandidate = {
+                sourceKey: key,
                 targetText: primaryTarget,
                 targetKey: primaryTargetKey,
                 targetTokens,

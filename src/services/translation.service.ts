@@ -5,10 +5,15 @@ import {
 } from './dictionary.service';
 import { getCorpusIndex } from './translation/corpus-index';
 import {
+    applyTrailingPunctuation,
     cleanPhraseKey,
     extractCleanTargetGlosses,
     extractCrossRefTarget,
+    hasTitleCaseWords,
+    isProtectedLiteralToken,
+    isTitleCaseWord,
     normalizeOrthography,
+    normalizeTmKey,
     preserveInitialCase,
     tokenizeInput,
     tokenizeNormalizedWords
@@ -32,6 +37,8 @@ import type {
     TranslationResult,
     TranslationSegment
 } from './translation/types';
+
+const FOLDED_MATCH_CONFIDENCE = 0.85;
 
 export type {
     MatchTier,
@@ -150,7 +157,7 @@ function buildDirectTranslationResult(
     if (!lookup || lookup.candidates.length === 0) {
         // Single-word corpus-induced alignment fallback when standalone headword is absent
         const normTokens = tokenizeNormalizedWords(sourceText);
-        if (normTokens.length === 1) {
+        if (normTokens.length === 1 && !isTitleCaseWord(sourceText) && !isProtectedLiteralToken(sourceText)) {
             const singleKey = cleanPhraseKey(sourceText);
             const induced = singleKey ? index.alignment.getInducedBestTarget(direction, singleKey) : null;
             if (induced && induced.targetToken !== singleKey) {
@@ -188,6 +195,9 @@ function buildDirectTranslationResult(
     // (unless it came from a resolved cross-reference, where targetText is already the clean primary gloss)
     const rawResolved = best.targetText;
     if (!rawResolved) return null;
+    const translatedText = hasTitleCaseWords(rawResolved)
+        ? preserveInitialCase(sourceText, rawResolved)
+        : rawResolved;
 
     const alternatives = buildAlternativesForCandidate(
         sourceText,
@@ -199,10 +209,10 @@ function buildDirectTranslationResult(
 
     return {
         sourceText,
-        translatedText: rawResolved,
+        translatedText,
         direction,
         mode: 'exact',
-        confidence: 1,
+        confidence: lookup.tier === 'folded' ? FOLDED_MATCH_CONFIDENCE : 1,
         matchedCount: 1,
         totalCount: 1,
         primaryEntry: best.entry,
@@ -210,7 +220,7 @@ function buildDirectTranslationResult(
         segments: [
             {
                 source: sourceText,
-                target: rawResolved,
+                target: translatedText,
                 matched: true,
                 entry: best.entry,
                 pronunciation: best.entry.pronunciation,
@@ -260,7 +270,7 @@ export function translateText(
                     source: tok.text,
                     target: tok.text,
                     matched: false,
-                    matchTier: 'oov'
+                    matchTier: isProtectedLiteralToken(tok.text) ? 'preserved' : 'oov'
                 });
             } else if (tok.kind === 'punct') {
                 segments.push({
@@ -294,24 +304,26 @@ export function translateText(
     // 2. Exact Translation Memory match from bilingual example pairs
     const tmHit = lookupExactTm(sourceText, direction, index);
     if (tmHit) {
+        const translatedText = applyTrailingPunctuation(sourceText, tmHit.target, true);
+        const folded = tmHit.sourceKey !== normalizeTmKey(sourceText);
         return {
             sourceText,
-            translatedText: tmHit.target,
+            translatedText,
             direction,
             mode: 'memory',
-            confidence: 1,
+            confidence: folded ? FOLDED_MATCH_CONFIDENCE : 1,
             matchedCount: 1,
             totalCount: 1,
             primaryEntry: tmHit.entry,
             segments: [
                 {
                     source: sourceText,
-                    target: tmHit.target,
+                    target: translatedText,
                     matched: true,
                     entry: tmHit.entry,
                     pronunciation: tmHit.entry.pronunciation,
                     driveId: tmHit.entry.driveId,
-                    matchTier: 'exact'
+                    matchTier: folded ? 'folded' : 'exact'
                 }
             ]
         };
@@ -355,14 +367,15 @@ export function translateText(
 
     // 4. Global Viterbi Lattice Decoder
     const decoded = decodeTextWithViterbi(sourceText, direction, index);
+    const translatableCount = decoded.totalCount - decoded.preservedCount;
     const confidence =
-        decoded.totalCount > 0
-            ? Math.round((decoded.matchedCount / decoded.totalCount) * 100) / 100
+        translatableCount > 0
+            ? Math.round((decoded.matchedCount / translatableCount) * 100) / 100
             : 0;
     const mode: TranslationMode =
         decoded.matchedCount === 0
             ? 'unmatched'
-            : decoded.matchedCount === decoded.totalCount
+            : decoded.matchedCount === translatableCount
               ? 'phrase'
               : 'partial';
 
