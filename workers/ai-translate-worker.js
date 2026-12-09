@@ -1,5 +1,8 @@
 /**
  * Cloudflare Worker: Vietnamese <-> Xơ Đăng AI RAG Translation Proxy
+ * Zero-hardcoded lexical prompt: all vocabulary, homonym candidates, bilingual examples,
+ * and offline segmentation hints are retrieved dynamically from the active corpus.
+ *
  * Fallback chain: Gemini API -> Groq API -> Cloudflare Workers AI
  *
  * Environment secrets (configure via `wrangler secret put` or Cloudflare Dashboard):
@@ -20,14 +23,51 @@ const RATE_LIMIT_MAX_REQUESTS = 45;
 const EDGE_CACHE_TTL_SECONDS = 86_400; // 24 hours
 const ipBuckets = new Map();
 
-async function buildEdgeCacheRequest(direction, text) {
-    const normalized = `${direction}::${text.normalize('NFC').replace(/\s+/g, ' ').trim()}`;
+async function buildEdgeCacheRequest(direction, text, corpusVersion = '', evidenceDigest = '') {
+    const normalized = `${corpusVersion}::${evidenceDigest}::${direction}::${text
+        .normalize('NFC')
+        .replace(/\s+/g, ' ')
+        .trim()}`;
     const bytes = new TextEncoder().encode(normalized);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const hex = Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
-    return new Request(`https://cache.xodang-ai-translate.internal/v2/${hex}`, { method: 'GET' });
+    return new Request(`https://cache.xodang-ai-translate.internal/v3/${hex}`, { method: 'GET' });
+}
+
+function summarizeEvidenceDigest(glossary, examples, draft, lockedSentences, segments) {
+    const gSig = Array.isArray(glossary)
+        ? glossary
+              .slice(0, 100)
+              .map((g) => {
+                  const alts = Array.isArray(g?.alternatives)
+                      ? g.alternatives.map((a) => String(a || '').trim()).filter(Boolean).slice(0, 4).join(',')
+                      : '';
+                  return `${String(g?.source || '').trim()}=${String(g?.target || '').trim()}[${alts}]`;
+              })
+              .join('|')
+        : '';
+    const eSig = Array.isArray(examples)
+        ? examples
+              .slice(0, 6)
+              .map((e) => `${String(e?.source || '').trim()}=>${String(e?.target || '').trim()}`)
+              .join('|')
+        : '';
+    const sSig = Array.isArray(segments)
+        ? segments
+              .slice(0, 60)
+              .map((s) => `${String(s?.source || '').trim()}:${String(s?.target || '').trim()}:${s?.matched ? 1 : 0}`)
+              .join('|')
+        : '';
+    const lSig = Array.isArray(lockedSentences)
+        ? lockedSentences
+              .slice(0, 12)
+              .map((l) => `${String(l?.source || '').trim()}=>${String(l?.target || '').trim()}`)
+              .join('|')
+        : '';
+    const dSig = typeof draft === 'string' ? draft.trim() : '';
+    return `${gSig}##${eSig}##${dSig}##${sSig}##${lSig}`;
 }
 
 function getEdgeCache() {
@@ -71,11 +111,19 @@ function buildCorsHeaders(request, env) {
     };
 }
 
-export function buildPrompt(text, direction, glossary, examples, draft, lockedSentences = []) {
+export function buildPrompt(
+    text,
+    direction,
+    glossary,
+    examples,
+    draft,
+    lockedSentences = [],
+    segments = []
+) {
     const dirLabel =
         direction === 'ethnic_to_viet'
             ? 'tiếng Xơ Đăng sang tiếng Việt tự nhiên'
-            : 'tiếng Việt sang tiếng Xơ Đăng chuẩn (ưu tiên biến thể phổ thông / VOV4)';
+            : 'tiếng Việt sang tiếng Xơ Đăng chuẩn theo kho từ điển cung cấp';
 
     const glossaryLines = Array.isArray(glossary)
         ? glossary
@@ -100,10 +148,27 @@ export function buildPrompt(text, direction, glossary, examples, draft, lockedSe
 
     const exampleLines = Array.isArray(examples)
         ? examples
-              .slice(0, 5)
-              .map((ex) => `- ${String(ex.source || '').trim()} => ${String(ex.target || '').trim()}`)
+              .slice(0, 6)
+              .map((ex) => `- ${String(ex?.source || '').trim()} => ${String(ex?.target || '').trim()}`)
               .filter((line) => line.length > 8)
               .join('\n')
+        : '';
+
+    const segmentLines = Array.isArray(segments)
+        ? segments
+              .slice(0, 60)
+              .map((seg) => {
+                  const src = String(seg?.source || '').trim();
+                  const tgt = String(seg?.target || '').trim();
+                  if (!src) return '';
+                  if (seg?.matched) {
+                      const tier = seg?.matchTier ? ` [${String(seg.matchTier)}]` : '';
+                      return `${src} -> ${tgt}${tier}`;
+                  }
+                  return `${src} -> [chưa khớp từ điển]`;
+              })
+              .filter(Boolean)
+              .join(' | ')
         : '';
 
     const lockedLines = Array.isArray(lockedSentences)
@@ -114,28 +179,29 @@ export function buildPrompt(text, direction, glossary, examples, draft, lockedSe
               .join('\n')
         : '';
 
+    // Strictly language-general RAG instructions: ZERO hardcoded vocabulary or proper-noun examples.
     const systemPrompt = [
-        'Bạn là chuyên gia dịch thuật ngôn ngữ Xơ Đăng (Sedang, Tây Nguyên, Việt Nam) – tiếng Việt.',
+        'Bạn là chuyên gia dịch thuật song ngữ Xơ Đăng (Sedang) – tiếng Việt dựa trên ngữ liệu truy hồi động (RAG).',
         `Nhiệm vụ: Dịch chính xác, tự nhiên từ ${dirLabel}.`,
-        'Tóm tắt ngữ pháp tiếng Xơ Đăng (theo tài liệu ngữ pháp Xơ Đăng v3.0):',
-        '- Đại từ: á (tôi), má (hai chúng tôi), ngin/ngiên (chúng tôi), pá/pin/piên (chúng ta), eh (bạn), pó (các bạn), gá (anh ấy/chị ấy/nó), prếi (hai người họ), vâi/mâu vâi (họ/các bạn).',
-        '- Cụm danh từ & sở hữu: [Lượng từ: mâu (các), rêm (mỗi), khu (nhóm)] + Danh từ + Định ngữ + dêi (của) + Chủ sở hữu + ki (mà/mệnh đề quan hệ) + kố/mê (này/đó).',
-        '- Danh hóa cốt lõi: tơdroăng (sự việc/chương trình), túa (phương thức/nét đẹp/mô hình), kế (vật thể).',
-        '- Hệ từ & Thì-Thể: cho (là), xê (phủ định/nghi vấn), chiâng (trở thành), ối (ở/còn), hiăng (đã), kô (sẽ), châ (được), vâ (muốn), ôh tá (không), ƀă/bă (và), tung (trong), a (ở).',
         'Quy tắc bắt buộc:',
-        '1. Giữ nguyên tên riêng người, địa danh, số liệu (ví dụ: Phan Điền, Lâm Đồng, Raglai, M’Nông, 290).',
-        '2. Dựa sát vào bảng đối chiếu từ điển bên dưới và chủ động chọn đúng nghĩa phù hợp ngữ cảnh trong danh sách nghĩa đồng âm khác, KHÔNG lặp lại máy móc bản ghép thô từng từ và loại bỏ các nghĩa vô lý do đồng âm.',
-        '3. TUYỆT ĐỐI KHÔNG tự bịa từ tiếng Xơ Đăng ngoài bảng từ điển, câu ví dụ song ngữ và quy tắc ngữ pháp đã cung cấp; khi gặp khái niệm chưa có trong từ điển, hãy giữ nguyên tên riêng hoặc từ mượn phổ thông phù hợp.',
-        '4. Sắp xếp lại trật tự câu cho tự nhiên, đúng ngữ pháp ngôn ngữ đích.',
+        '1. Giữ nguyên tên riêng người, địa danh, mã định danh, số liệu, đơn vị đo và dấu câu cốt lõi của văn bản gốc.',
+        '2. Dựa sát vào bảng đối chiếu từ điển và danh sách nghĩa đồng âm được truy hồi động bên dưới để chọn đúng nghĩa phù hợp ngữ cảnh câu; KHÔNG lặp lại máy móc bản ghép thô từng từ và loại bỏ các nghĩa đồng âm không hợp ngữ cảnh.',
+        '3. Tham chiếu văn phong, trật tự từ và cấu trúc ngữ pháp trực tiếp từ các cặp câu ví dụ song ngữ đi kèm.',
+        '4. TUYỆT ĐỐI KHÔNG tự bịa từ mới ngoài bảng đối chiếu từ điển và các cặp câu song ngữ đã cung cấp; với khái niệm chưa có trong bảng tra cứu, hãy giữ nguyên tên riêng hoặc cách diễn đạt trung tính an toàn.',
         '5. Chỉ trả về đúng đoạn văn bản đã dịch, KHÔNG thêm giải thích, lời mở đầu, dấu ngoặc kép thừa hay markdown.'
     ].join('\n');
 
     const userParts = [`Văn bản gốc:\n${text}`];
     if (exampleLines) {
-        userParts.push(`Một số câu ví dụ song ngữ mẫu trong kho từ điển (tham khảo văn phong & cấu trúc):\n${exampleLines}`);
+        userParts.push(
+            `Các cặp câu ví dụ song ngữ tương đồng nhất từ kho từ điển (tham khảo cấu trúc & văn phong):\n${exampleLines}`
+        );
     }
     if (glossaryLines) {
-        userParts.push(`Bảng đối chiếu từ điển đã tra sẵn:\n${glossaryLines}`);
+        userParts.push(`Bảng đối chiếu từ điển truy hồi động (đã xếp hạng theo xác suất ngữ liệu):\n${glossaryLines}`);
+    }
+    if (segmentLines) {
+        userParts.push(`Phân đoạn tham khảo từ bộ giải mã offline:\n${segmentLines}`);
     }
     if (lockedLines) {
         userParts.push(
@@ -143,7 +209,7 @@ export function buildPrompt(text, direction, glossary, examples, draft, lockedSe
         );
     }
     if (draft && typeof draft === 'string' && draft.trim()) {
-        userParts.push(`Bản ghép thô tham khảo:\n${draft.trim()}`);
+        userParts.push(`Bản dịch nháp offline tham khảo:\n${draft.trim()}`);
     }
 
     return { systemPrompt, userPrompt: userParts.join('\n\n') };
@@ -297,10 +363,12 @@ export default {
 
         const text = String(payload?.text || '').trim();
         const direction = payload?.direction === 'ethnic_to_viet' ? 'ethnic_to_viet' : 'viet_to_ethnic';
+        const corpusVersion = typeof payload?.corpusVersion === 'string' ? payload.corpusVersion.trim() : '';
         const glossary = Array.isArray(payload?.glossary) ? payload.glossary : [];
         const examples = Array.isArray(payload?.examples) ? payload.examples : [];
         const draft = typeof payload?.draft === 'string' ? payload.draft : '';
         const lockedSentences = Array.isArray(payload?.lockedSentences) ? payload.lockedSentences : [];
+        const segments = Array.isArray(payload?.segments) ? payload.segments : [];
 
         if (!text || text.length > MAX_INPUT_CHARS) {
             return Response.json(
@@ -309,13 +377,20 @@ export default {
             );
         }
 
-        // Check Cloudflare Edge Cache before per-IP rate limit so shared school Wi-Fi
-        // users translating the same sentence/article consume 0 AI quota.
+        // Scope Edge Cache to corpusVersion + retrieved RAG evidence so corpus updates
+        // immediately invalidate cached translations while identical shared-Wi-Fi queries hit cache.
         const edgeCache = getEdgeCache();
         let cacheKeyReq = null;
         if (edgeCache) {
             try {
-                cacheKeyReq = await buildEdgeCacheRequest(direction, text);
+                const evidenceDigest = summarizeEvidenceDigest(
+                    glossary,
+                    examples,
+                    draft,
+                    lockedSentences,
+                    segments
+                );
+                cacheKeyReq = await buildEdgeCacheRequest(direction, text, corpusVersion, evidenceDigest);
                 const cachedResp = await edgeCache.match(cacheKeyReq);
                 if (cachedResp) {
                     const cachedData = await cachedResp.json().catch(() => null);
@@ -343,7 +418,7 @@ export default {
             );
         }
 
-        const prompt = buildPrompt(text, direction, glossary, examples, draft, lockedSentences);
+        const prompt = buildPrompt(text, direction, glossary, examples, draft, lockedSentences, segments);
         const providers = [callGemini, callGroq, callCloudflareAi];
         const diagnostics = [];
         let lastStatus = 503;

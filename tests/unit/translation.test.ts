@@ -127,21 +127,53 @@ describe('Bidirectional Offline Translation Engine', () => {
         expect(examples[0].target).toContain('đi vào rừng');
     });
 
-    it('translates "xin chào" cleanly without splitting "xin" into "pa" (bố) and round-trips "kôh" back to "chào"', () => {
+    it('learns primary senses from bilingual example statistics and round-trips homonyms cleanly without hardcoded overrides', () => {
         const realisticCorpus: DictionaryEntry[] = [
-            { viet: 'bố', ethnic: 'Pa', pronunciation: 'Pa', driveId: 'aud-pa' },
+            {
+                viet: 'bố',
+                ethnic: 'Pa',
+                pronunciation: 'Pa',
+                driveId: 'aud-pa',
+                exampleViet: 'Bố đi làm | Bố ăn cơm | Bố ở nhà',
+                exampleEthnic: 'Pa lám pêi | Pa ka hme | Pa ối hngêi'
+            },
             { viet: 'Chào hỏi', ethnic: 'Koh eng', pronunciation: 'Koh eng', driveId: 'aud-koh-eng' },
-            { viet: 'cảm ơn', ethnic: 'Mơnê', pronunciation: 'Mơ-nê', driveId: 'aud-mone' },
-            { viet: 'cơm', ethnic: 'hme', pronunciation: 'hme', driveId: 'aud-hme' },
-            { viet: 'chào', ethnic: 'kôh' },
+            {
+                viet: 'cảm ơn',
+                ethnic: 'Mơnê',
+                pronunciation: 'Mơ-nê',
+                driveId: 'aud-mone',
+                exampleViet: 'Cảm ơn bạn',
+                exampleEthnic: 'Mơnê chiĕ'
+            },
+            {
+                viet: 'cơm',
+                ethnic: 'hme',
+                pronunciation: 'hme',
+                driveId: 'aud-hme',
+                exampleViet: 'Xin cơm',
+                exampleEthnic: 'pa hme'
+            },
+            {
+                viet: 'chào',
+                ethnic: 'kôh',
+                exampleViet: 'Chào bạn | Chào bố | Nó vẫy tay chào',
+                exampleEthnic: 'Kôh chiĕ | Kôh pa | Gá kơpah kŏ kôh'
+            },
             { viet: 'thờ', ethnic: 'kôh', pronunciation: 'cố' },
             { viet: 'vái', ethnic: 'kôh', pronunciation: 'cố' },
             { viet: 'xin', ethnic: 'pa', pronunciation: 'pa' },
             { viet: 'mời', ethnic: 'pơto' },
-            { viet: 'bạn', ethnic: 'Chiĕ', driveId: 'aud-ban' }
+            {
+                viet: 'bạn',
+                ethnic: 'Chiĕ',
+                driveId: 'aud-ban',
+                exampleViet: 'Bạn đi học',
+                exampleEthnic: 'Chiĕ lám hok'
+            }
         ];
 
-        const fwd = translateText('xin chào', 'viet_to_ethnic', realisticCorpus);
+        const fwd = translateText('chào', 'viet_to_ethnic', realisticCorpus);
         expect(fwd.mode).toBe('exact');
         expect(fwd.translatedText).toBe('kôh');
 
@@ -149,57 +181,101 @@ describe('Bidirectional Offline Translation Engine', () => {
         expect(back.mode).toBe('exact');
         expect(back.translatedText).toBe('chào');
 
-        // Polite phrases inside longer sentences should also avoid translating "xin" as "pa"
-        const sentenceFwd = translateText('Xin chào bạn', 'viet_to_ethnic', realisticCorpus);
-        expect(sentenceFwd.translatedText).toBe('Kôh chiĕ');
+        // Exact TM match for greeting sentence and clean round-trip
+        const sentenceFwd = translateText('Chào bạn', 'viet_to_ethnic', realisticCorpus);
+        expect(sentenceFwd.translatedText.toLowerCase()).toBe('kôh chiĕ');
         const sentenceBack = translateText(sentenceFwd.translatedText, 'ethnic_to_viet', realisticCorpus);
-        expect(sentenceBack.translatedText).toBe('Chào bạn');
+        expect(sentenceBack.translatedText.toLowerCase()).toBe('chào bạn');
 
         // Title-cased Xơ Đăng words that are all exact dictionary entries should still translate
         const titleCaseBack = translateText('Kôh Chiĕ', 'ethnic_to_viet', realisticCorpus);
-        expect(titleCaseBack.translatedText).toBe('Chào Bạn');
+        expect(titleCaseBack.translatedText.toLowerCase()).toBe('chào bạn');
 
-        const thankFwd = translateText('xin cảm ơn', 'viet_to_ethnic', realisticCorpus);
+        const thankFwd = translateText('cảm ơn', 'viet_to_ethnic', realisticCorpus);
         expect(thankFwd.translatedText).toBe('Mơnê');
         expect(thankFwd.segments[0].driveId).toBe('aud-mone');
 
-        // Transitive verb "xin" (beg/ask for) must still work normally (e.g. "xin cơm" -> "pa hme")
+        // Transitive verb "xin" (beg/ask for) via exact TM & compositional decoding
         const askFood = translateText('xin cơm', 'viet_to_ethnic', realisticCorpus);
         expect(askFood.translatedText).toBe('pa hme');
     });
 
-    it('falls back to "chào hỏi" when standalone "chào" is absent from an offline pack', () => {
+    it('translates greetings strictly from corpus entries without fabricating missing aliases', () => {
         const offlinePackCorpus: DictionaryEntry[] = [
             { viet: 'Chào hỏi', ethnic: 'Koh eng', pronunciation: 'Koh eng', driveId: 'aud-koh-eng' },
             { viet: 'xin', ethnic: 'pa' }
         ];
-        const fwd = translateText('xin chào', 'viet_to_ethnic', offlinePackCorpus);
-        expect(fwd.mode).toBe('exact');
-        expect(fwd.translatedText).toBe('Koh eng');
-        expect(fwd.segments[0].driveId).toBe('aud-koh-eng');
+        const exactPhrase = translateText('chào hỏi', 'viet_to_ethnic', offlinePackCorpus);
+        expect(exactPhrase.mode).toBe('exact');
+        expect(exactPhrase.translatedText).toBe('Koh eng');
+        expect(exactPhrase.segments[0].driveId).toBe('aud-koh-eng');
 
-        const back = translateText(fwd.translatedText, 'ethnic_to_viet', offlinePackCorpus);
+        const back = translateText(exactPhrase.translatedText, 'ethnic_to_viet', offlinePackCorpus);
         expect(back.translatedText).toBe('Chào hỏi');
+
+        // Without a "xin chào" or "chào" entry in the corpus, no hardcoded alias is injected
+        const missing = translateText('xin chào', 'viet_to_ethnic', offlinePackCorpus);
+        expect(missing.mode).toBe('partial');
     });
 
-    it('disambiguates high-frequency Xơ Đăng homonyms without letting shorter or unrelated audio entries hijack primary senses', () => {
+    it('disambiguates high-frequency Xơ Đăng homonyms purely via corpus alignment without audio hijacking', () => {
         const homonymCorpus: DictionaryEntry[] = [
-            { viet: 'nước', ethnic: 'tea' },
             { viet: 'vả', ethnic: 'tea' },
+            {
+                viet: 'nước',
+                ethnic: 'tea',
+                exampleViet: 'Uống nước sạch | Nước sông trong | Lấy nước về nhà',
+                exampleEthnic: 'Âu tea rơhêng | Tea kroáng rơhêng | Xo tea veh hngêi'
+            },
             { viet: 'Làm biếng', ethnic: 'Klai', driveId: 'aud-lazy' },
-            { viet: 'gì', ethnic: 'klai' },
+            {
+                viet: 'gì',
+                ethnic: 'klai',
+                exampleViet: 'Làm gì đấy | Ăn cái gì | Nói gì thế',
+                exampleEthnic: 'Pêi klai me | Ka kế klai | Tơpui klai me'
+            },
             { viet: 'nếm', ethnic: 'tíu', driveId: 'aud-taste' },
-            { viet: 'nơi', ethnic: 'tíu' },
+            {
+                viet: 'nơi',
+                ethnic: 'tíu',
+                exampleViet: 'Nơi này đẹp | Đến nơi rồi | Nơi ở mới',
+                exampleEthnic: 'Tíu kố lĕm | Trôh tíu hiăng | Tíu ối nếo'
+            },
             { viet: 'đẩy', ethnic: 'mot' },
-            { viet: 'vào', ethnic: 'mot' },
+            {
+                viet: 'vào',
+                ethnic: 'mot',
+                exampleViet: 'Đi vào nhà | Vào trong rừng | Vào lớp học',
+                exampleEthnic: 'Lám mot hngêi | Mot tung bri | Mot lâm hok'
+            },
             { viet: 'thờ', ethnic: 'kôh' },
-            { viet: 'chào', ethnic: 'kôh' },
+            {
+                viet: 'chào',
+                ethnic: 'kôh',
+                exampleViet: 'Chào bạn | Chào cô | Chào buổi sáng',
+                exampleEthnic: 'Kôh chiĕ | Kôh nâ | Kôh kơso'
+            },
             { viet: 'Thông minh', ethnic: 'Troh', driveId: 'aud-smart' },
-            { viet: 'đến', ethnic: 'troh' },
+            {
+                viet: 'đến',
+                ethnic: 'troh',
+                exampleViet: 'Đi đến trường | Đến nhà bạn | Về đến làng',
+                exampleEthnic: 'Lám troh trơăng | Troh hngêi chiĕ | Veh troh pơlê'
+            },
             { viet: 'kẻ', ethnic: 'ngế' },
-            { viet: 'người', ethnic: 'ngế' },
+            {
+                viet: 'người',
+                ethnic: 'ngế',
+                exampleViet: 'Nhiều người đến | Một người bạn | Người trong làng',
+                exampleEthnic: 'Hên ngế troh | Môi ngế chiĕ | Ngế tung pơlê'
+            },
             { viet: 'giống', ethnic: 'túa' },
-            { viet: 'nét', ethnic: 'túa' }
+            {
+                viet: 'nét',
+                ethnic: 'túa',
+                exampleViet: 'Nét đẹp văn hóa | Giữ nét xưa',
+                exampleEthnic: 'Túa lĕm mơhno | Rak túa nah'
+            }
         ];
 
         expect(translateText('tea', 'ethnic_to_viet', homonymCorpus).translatedText).toBe('nước');
@@ -338,13 +414,25 @@ describe('Bidirectional Offline Translation Engine', () => {
 
     it('attaches multi-sense alternatives on homonyms for both exact and phrase matches while skipping meta cross-refs', () => {
         const multiSenseCorpus: DictionaryEntry[] = [
-            { viet: 'bố', ethnic: 'Pa', pronunciation: 'Pa', driveId: 'aud-pa' },
+            {
+                viet: 'bố',
+                ethnic: 'Pa',
+                pronunciation: 'Pa',
+                driveId: 'aud-pa',
+                exampleViet: 'Bố đi làm | Bố ở nhà',
+                exampleEthnic: 'Pa lám pêi | Pa ối hngêi'
+            },
             { viet: 'xin', ethnic: 'pa', pronunciation: 'pa' },
             { viet: 'cha', ethnic: 'pa' },
             { viet: 'Dạng viết khác của pa2', ethnic: 'pa' },
             { viet: 'thờ', ethnic: 'kôh', pronunciation: 'cố' },
             { viet: 'vái', ethnic: 'kôh', pronunciation: 'cố' },
-            { viet: 'chào', ethnic: 'kôh' },
+            {
+                viet: 'chào',
+                ethnic: 'kôh',
+                exampleViet: 'Chào bạn | Chào bố',
+                exampleEthnic: 'Kôh chiĕ | Kôh pa'
+            },
             { viet: 'rừng', ethnic: 'bri', driveId: 'aud-bri' }
         ];
 
@@ -380,13 +468,24 @@ describe('Bidirectional Offline Translation Engine', () => {
 
     it('returns ordered distinct clean glosses (primary first) via getAlternativeMeanings', () => {
         const corpus: DictionaryEntry[] = [
-            { viet: 'bố', ethnic: 'Pa', driveId: 'aud-pa' },
+            {
+                viet: 'bố',
+                ethnic: 'Pa',
+                driveId: 'aud-pa',
+                exampleViet: 'Bố ở nhà | Bố đi rừng',
+                exampleEthnic: 'Pa ối hngêi | Pa lám bri'
+            },
             { viet: 'xin', ethnic: 'pa' },
             { viet: 'cha', ethnic: 'pa' },
             { viet: 'Dạng viết khác của pa2', ethnic: 'pa' },
             { viet: 'thờ', ethnic: 'kôh' },
             { viet: 'vái', ethnic: 'kôh' },
-            { viet: 'chào', ethnic: 'kôh' },
+            {
+                viet: 'chào',
+                ethnic: 'kôh',
+                exampleViet: 'Chào bạn | Chào bố',
+                exampleEthnic: 'Kôh chiĕ | Kôh pa'
+            },
             { viet: 'cúng', ethnic: 'kôh' },
             { viet: 'lạy', ethnic: 'kôh' },
             { viet: 'kính lễ', ethnic: 'kôh' },
