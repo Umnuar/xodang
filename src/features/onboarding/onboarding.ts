@@ -165,10 +165,13 @@ export class OnboardingController {
 
     private updateSlideUI(): void {
         this.slides.forEach((slide, idx) => {
-            if (idx === this.currentSlide) {
-                slide.classList.add('active');
+            const isActive = idx === this.currentSlide;
+            slide.classList.toggle('active', isActive);
+            slide.toggleAttribute('inert', !isActive);
+            if (isActive) {
+                slide.removeAttribute('aria-hidden');
             } else {
-                slide.classList.remove('active');
+                slide.setAttribute('aria-hidden', 'true');
             }
         });
 

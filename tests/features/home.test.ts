@@ -73,7 +73,7 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         });
 
         const updatedFirstChip = document.querySelector('#quickChipsList .suggest-chip')?.textContent;
-        expect(updatedFirstChip).toBe('Xin chào');
+        expect(updatedFirstChip).toBe('Rừng');
 
         eventBus.emit('tab:change', 'quiz');
 
@@ -155,6 +155,35 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         ]);
         expect(document.getElementById('stat-words')!.textContent).toBe('2+');
         expect(document.getElementById('result')!.textContent).toContain('Bri Mới');
+    });
+
+    it('QA-001 / QA-003: offers translatable chips and reads the quiz count from the data manifest', async () => {
+        const manifest = {
+            chunks: { words: {}, phrases: {}, chat: {}, quiz: { count: 2415 } }
+        };
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: true,
+            json: async () => manifest
+        })));
+        vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
+            { viet: 'Chào hỏi', ethnic: 'Koh eng' },
+            { viet: 'Nhà', ethnic: 'Hngêi' }
+        ]);
+
+        await initHome();
+        const chips = () => Array.from(document.querySelectorAll<HTMLButtonElement>('#quickChipsList button'));
+        expect(chips().map((chip) => chip.textContent)).toEqual(['Chào hỏi', 'Nhà']);
+        for (const [index, chip] of chips().entries()) {
+            chip.click();
+            expect(document.getElementById('translationOutput')?.textContent?.toLowerCase()).toBe(['koh eng', 'hngêi'][index]);
+            expect(document.querySelector('#result .word-card')).not.toBeNull();
+        }
+        await vi.waitFor(() => {
+            expect(document.getElementById('stat-questions')?.textContent).toBe('2.415+');
+        });
+
+        eventBus.emit('dictionary:updated', [{ viet: 'Nước', ethnic: 'Đak' }]);
+        expect(chips().map((chip) => chip.textContent)).toEqual(['Nước']);
     });
 
     it('debounces suggestions on input, skips IME composition, and activates first option after ArrowDown opens hidden listbox', async () => {

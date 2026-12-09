@@ -158,7 +158,7 @@ function isValidManifest(candidate: unknown): candidate is StaticDictManifest {
     );
 }
 
-async function fetchStaticManifest(): Promise<StaticDictManifest | null> {
+export async function fetchStaticManifest(): Promise<StaticDictManifest | null> {
     if (inFlightManifestPromise) {
         return inFlightManifestPromise;
     }

@@ -13,6 +13,8 @@ export function closeInstallModal(): void {
     if (modal) {
         modal.style.display = 'none';
         closeAccessibleModal(modal);
+        modal.setAttribute('aria-hidden', 'true');
+        modal.setAttribute('inert', '');
     }
 }
 
@@ -27,6 +29,8 @@ export function openInstallModal(guideType: 'ios' | 'warning'): void {
     if (warningGuide) warningGuide.style.display = guideType === 'warning' ? 'block' : 'none';
 
     modal.style.display = 'flex';
+    modal.removeAttribute('aria-hidden');
+    modal.removeAttribute('inert');
     const closeBtn = modal.querySelector<HTMLElement>('.modal-close-btn');
     openAccessibleModal(modal, {
         onClose: closeInstallModal,

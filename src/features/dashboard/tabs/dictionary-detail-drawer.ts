@@ -10,6 +10,8 @@ import {
 import { humanizeTrace, nextFieldId, openDashboardConfirmModal } from '../dashboard-shared';
 import type { DashboardContext, TuDienRow } from '../dashboard-types';
 
+let activeCloseDetailDrawer: (() => void) | null = null;
+
 export function openDictionaryDetailDrawer(options: {
     row: TuDienRow;
     ctx: DashboardContext;
@@ -19,6 +21,7 @@ export function openDictionaryDetailDrawer(options: {
     onToggleHidden: () => Promise<void>;
     onDelete: () => Promise<void>;
 }): void {
+    activeCloseDetailDrawer?.();
     const { row, ctx } = options;
     const titleId = nextFieldId('dashDetailDrawerTitle');
     let closed = false;
@@ -26,6 +29,7 @@ export function openDictionaryDetailDrawer(options: {
     const close = (): void => {
         if (closed) return;
         closed = true;
+        activeCloseDetailDrawer = null;
         unregisterOverlay();
         closeAccessibleModal(backdrop);
         backdrop.remove();
@@ -205,6 +209,7 @@ export function openDictionaryDetailDrawer(options: {
     });
 
     document.body.appendChild(backdrop);
+    activeCloseDetailDrawer = close;
     openAccessibleModal(backdrop, {
         onClose: close,
         initialFocus: closeBtn,

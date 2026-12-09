@@ -1,7 +1,7 @@
 import { el, iconNode, formatNumber } from '../dashboard-dom';
 import { buildTuDienDonutChart } from '../dashboard-charts';
 import { getCachedKwicData, getCachedP0QaData } from '../dashboard-data.service';
-import { STANDARD_TOPICS, formatFriendlyEntryKind, formatShortStatus } from '../dashboard-labels';
+import { formatFriendlyEntryKind, formatShortStatus } from '../dashboard-labels';
 import { computeVov4Coverage, countReviewedKwicP1, isKwicJudgmentReviewed } from '../dashboard-shared';
 import type {
     DashboardOverviewData,
@@ -256,9 +256,8 @@ export function renderOverviewTab(
     const tuDienAudio = live ? live.dictWithAudio : overview.tuDienAudio;
     const missingAudioCount = Math.max(0, tuDienTotal - tuDienAudio);
     const audioCoveragePct = tuDienTotal > 0 ? Math.round((tuDienAudio / tuDienTotal) * 1000) / 10 : 0;
-    const topicCount = Math.max(STANDARD_TOPICS.length, overview.vovCategories?.length || 0);
-
     const cachedP0 = getCachedP0QaData();
+    const topicCount = overview.quizTopicCount ?? new Set(cachedP0?.quiz.map((item) => item.cat)).size;
     const p0Total =
         cachedP0?.p0.length ??
         ctx.state.p0TotalCount ??
@@ -269,7 +268,7 @@ export function renderOverviewTab(
         cachedKwic?.length ??
         overview.sheetCounts?.Tu_Don_VOV4_KWIC_Cho_Duyet ??
         overview.kwicPriority.reduce((acc, item) => acc + item.count, 0);
-    const quizTotal = live ? live.quizTotal : (overview.sheetCounts?.Data_Tracnghiem ?? 221);
+    const quizTotal = live?.quizTotal ?? overview.sheetCounts?.Data_Tracnghiem ?? cachedP0?.quiz.length ?? 0;
     const gameTotal = live ? live.gameTotal : (overview.sheetCounts?.Game ?? 153);
     const chatTotal = live ? live.chatTotal : (overview.sheetCounts?.Data_Chat ?? 39);
     const missingGameCount = overview.gameStatus?.missingPrompt ?? 14;

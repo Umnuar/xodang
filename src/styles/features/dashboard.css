@@ -3383,7 +3383,9 @@ body.dark-mode .dash-local-sync-dot {
     }
 
     .dash-dict-filter-bar .dash-select {
-        max-width: none;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
     }
 
     .dash-studio-xd {

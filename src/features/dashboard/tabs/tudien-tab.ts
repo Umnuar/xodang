@@ -153,6 +153,14 @@ function buildSearchBlob(row: TuDienRow): string {
     );
 }
 
+function rankHeadwordMatch(row: TuDienRow, query: string): number {
+    const headwords = [row.v, row.x, row.d, row.b].map((value) =>
+        normalizeOrthography((value || '').trim().toLowerCase())
+    );
+    if (headwords.includes(query)) return 2;
+    return headwords.some((value) => value.startsWith(query)) ? 1 : 0;
+}
+
 function buildCloudPageCacheKey(ctx: DashboardContext): string {
     return JSON.stringify([
         ctx.state.tuDienPage,
@@ -195,9 +203,11 @@ async function renderDictionaryCrudPane(
     const topicSelect = el('select', { className: 'dash-select', 'aria-label': 'Lọc theo chủ đề' });
     const populateTopicOptions = (extraTopics: string[] = []): void => {
         const currentVal = ctx.state.tuDienTopicFilter || 'ALL';
-        const allTopics = Array.from(new Set([...STANDARD_TOPICS, ...extraTopics]))
-            .map((t) => t.trim())
-            .filter(Boolean)
+        const allTopics = Array.from(new Set([...STANDARD_TOPICS, ...extraTopics].map((t) => t.trim())))
+            .filter((topic) => topic &&
+                !/^[a-z0-9_]*_[a-z0-9_]*$/i.test(topic) &&
+                !/(?:<[-=]>|↔|⇔)/u.test(topic) &&
+                !/^Vần\s+\p{L}$/iu.test(topic))
             .sort((a, b) => a.localeCompare(b, 'vi'));
         topicSelect.replaceChildren();
         const allOpt = el('option', { textContent: 'Mọi chủ đề' });
@@ -1193,7 +1203,12 @@ async function renderDictionaryCrudPane(
             return blob.includes(query);
         });
 
-        const paged = paginateList(filtered, ctx.state.tuDienPage, PAGE_SIZE);
+        const ranked = query
+            ? filtered.map((row) => ({ row, rank: rankHeadwordMatch(row, query) }))
+                .sort((a, b) => b.rank - a.rank || (a.rank > 0 ? a.row.v.length - b.row.v.length : 0))
+                .map(({ row }) => row)
+            : filtered;
+        const paged = paginateList(ranked, ctx.state.tuDienPage, PAGE_SIZE);
         ctx.state.tuDienPage = paged.page;
         renderRowsTable(paged.items, paged.page, paged.totalPages, paged.totalItems);
     };

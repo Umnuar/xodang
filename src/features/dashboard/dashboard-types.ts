@@ -83,6 +83,7 @@ export interface DashboardOverviewData {
     generatedAt: string;
     totalRows: number;
     sheetCounts: Record<string, number>;
+    quizTopicCount?: number;
     tuDienAudio: number;
     tuDienStatus: StatusBucket[];
     kwicPriority: StatusBucket[];
