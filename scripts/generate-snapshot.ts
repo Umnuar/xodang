@@ -24,6 +24,8 @@ export interface StaticDictManifest {
         phrases: StaticChunkMeta;
         quiz: StaticChunkMeta;
         chat: StaticChunkMeta;
+        topics?: StaticChunkMeta;
+        practiceCards?: StaticChunkMeta;
     };
 }
 

@@ -1,0 +1,296 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T06:33:12.375Z",
+  "totalTopics": 32,
+  "totalQuestions": 2415,
+  "topics": [
+    {
+      "slug": "gia-dinh",
+      "name": "Gia đình",
+      "description": "Xưng hô thân tộc, cha mẹ, ông bà, anh chị em và quan hệ họ hàng.",
+      "sortOrder": 1,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 54
+    },
+    {
+      "slug": "thoi-gian-thu-ngay",
+      "name": "Thời gian & Thứ ngày",
+      "description": "Các thứ trong tuần, buổi trong ngày, mùa, tháng năm và mốc thời gian.",
+      "sortOrder": 2,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 83
+    },
+    {
+      "slug": "so-dem-luong-tu",
+      "name": "Số đếm & Lượng từ",
+      "description": "Số đếm cơ bản, đơn vị đo lường và từ chỉ số lượng.",
+      "sortOrder": 3,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 54
+    },
+    {
+      "slug": "con-vat",
+      "name": "Con vật",
+      "description": "Gia súc, gia cầm, thú rừng, chim chóc, cá và côn trùng.",
+      "sortOrder": 4,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 98
+    },
+    {
+      "slug": "cay-coi-nong-nghiep",
+      "name": "Cây cối & Nông nghiệp",
+      "description": "Cây rừng, hoa quả, cây lương thực và hoạt động nương rẫy.",
+      "sortOrder": 5,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 177
+    },
+    {
+      "slug": "am-thuc-do-uong",
+      "name": "Ẩm thực & Đồ uống",
+      "description": "Món ăn truyền thống, thức uống, hương vị và chế biến.",
+      "sortOrder": 6,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 84
+    },
+    {
+      "slug": "co-the-nguoi",
+      "name": "Cơ thể người",
+      "description": "Các bộ phận trên cơ thể và giác quan.",
+      "sortOrder": 7,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 68
+    },
+    {
+      "slug": "giao-duc-truong-hoc",
+      "name": "Giáo dục & Trường học",
+      "description": "Thầy cô, học sinh, môn học, lớp học và hoạt động học tập.",
+      "sortOrder": 8,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 48
+    },
+    {
+      "slug": "sinh-hoat-hang-ngay",
+      "name": "Sinh hoạt hằng ngày",
+      "description": "Ăn uống, ngủ nghỉ, tắm giặt và nếp sống thường nhật.",
+      "sortOrder": 9,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 54
+    },
+    {
+      "slug": "do-dung-gia-dinh",
+      "name": "Đồ dùng gia đình",
+      "description": "Vật dụng trong nhà, đồ bếp và vật dụng cá nhân.",
+      "sortOrder": 10,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 65
+    },
+    {
+      "slug": "dung-cu-lao-dong",
+      "name": "Dụng cụ lao động",
+      "description": "Nông cụ, công cụ sản xuất và đồ nghề thường dùng.",
+      "sortOrder": 11,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 45
+    },
+    {
+      "slug": "phuong-tien-giao-thong",
+      "name": "Phương tiện & Giao thông",
+      "description": "Xe cộ, thuyền bè, đường sá và việc đi lại.",
+      "sortOrder": 12,
+      "isActive": true,
+      "questionCount": 51,
+      "entryCount": 20
+    },
+    {
+      "slug": "mau-sac",
+      "name": "Màu sắc",
+      "description": "Màu cơ bản và sắc thái mô tả màu sắc phong phú.",
+      "sortOrder": 13,
+      "isActive": true,
+      "questionCount": 75,
+      "entryCount": 31
+    },
+    {
+      "slug": "am-thanh-tu-tuong-thanh",
+      "name": "Âm thanh & Từ tượng thanh",
+      "description": "Tiếng động tự nhiên, tiếng kêu và từ mô phỏng âm thanh.",
+      "sortOrder": 14,
+      "isActive": true,
+      "questionCount": 71,
+      "entryCount": 28
+    },
+    {
+      "slug": "thien-nhien-thoi-tiet",
+      "name": "Thiên nhiên & Thời tiết",
+      "description": "Mưa nắng, gió bão, sông suối, rừng núi và bầu trời.",
+      "sortOrder": 15,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 53
+    },
+    {
+      "slug": "dia-ly-buon-lang",
+      "name": "Địa lý & Buôn làng",
+      "description": "Địa hình, địa danh, thôn làng và không gian cư trú.",
+      "sortOrder": 16,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 77
+    },
+    {
+      "slug": "nha-cua-xay-dung",
+      "name": "Nhà cửa & Xây dựng",
+      "description": "Kiến trúc nhà sàn, vật liệu và hoạt động dựng nhà.",
+      "sortOrder": 17,
+      "isActive": true,
+      "questionCount": 46,
+      "entryCount": 24
+    },
+    {
+      "slug": "quan-ao-trang-phuc",
+      "name": "Quần áo & Trang phục",
+      "description": "Áo quần, vải vóc, trang sức và việc ăn mặc.",
+      "sortOrder": 18,
+      "isActive": true,
+      "questionCount": 61,
+      "entryCount": 31
+    },
+    {
+      "slug": "giao-tiep-chao-hoi",
+      "name": "Giao tiếp & Chào hỏi",
+      "description": "Lời chào, cảm ơn, xin lỗi, hỏi thăm và cách nói chuyện.",
+      "sortOrder": 19,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 46
+    },
+    {
+      "slug": "cam-xuc-tam-trang",
+      "name": "Cảm xúc & Tâm trạng",
+      "description": "Vui buồn, yêu thương, lo lắng và trạng thái tình cảm.",
+      "sortOrder": 20,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 67
+    },
+    {
+      "slug": "tinh-cach-pham-chat",
+      "name": "Tính cách & Phẩm chất",
+      "description": "Đức tính tốt đẹp, thái độ sống và phẩm chất con người.",
+      "sortOrder": 21,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 42
+    },
+    {
+      "slug": "suc-khoe-y-te",
+      "name": "Sức khỏe & Y tế",
+      "description": "Bệnh tật, thuốc men, chăm sóc sức khỏe và khám chữa bệnh.",
+      "sortOrder": 22,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 54
+    },
+    {
+      "slug": "van-hoa-le-hoi",
+      "name": "Văn hóa & Lễ hội",
+      "description": "Phong tục, cồng chiêng, lễ hội và đời sống tinh thần.",
+      "sortOrder": 23,
+      "isActive": true,
+      "questionCount": 70,
+      "entryCount": 39
+    },
+    {
+      "slug": "nghe-nghiep-lao-dong",
+      "name": "Nghề nghiệp & Lao động",
+      "description": "Công việc, nghề nghiệp và hoạt động sản xuất.",
+      "sortOrder": 24,
+      "isActive": true,
+      "questionCount": 24,
+      "entryCount": 12
+    },
+    {
+      "slug": "xa-hoi-cong-dong",
+      "name": "Xã hội & Cộng đồng",
+      "description": "Đời sống tập thể, đoàn kết và quan hệ cộng đồng.",
+      "sortOrder": 25,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 43
+    },
+    {
+      "slug": "kinh-te-mua-ban",
+      "name": "Kinh tế & Mua bán",
+      "description": "Trao đổi hàng hóa, tiền bạc, chợ búa và thương mại.",
+      "sortOrder": 26,
+      "isActive": true,
+      "questionCount": 68,
+      "entryCount": 38
+    },
+    {
+      "slug": "phap-luat-hanh-chinh",
+      "name": "Pháp luật & Hành chính",
+      "description": "Quy định, tổ chức hành chính và quản lý xã hội.",
+      "sortOrder": 27,
+      "isActive": true,
+      "questionCount": 52,
+      "entryCount": 28
+    },
+    {
+      "slug": "vi-tri-phuong-huong",
+      "name": "Vị trí & Phương hướng",
+      "description": "Trên dưới, trong ngoài, trái phải và phương hướng.",
+      "sortOrder": 28,
+      "isActive": true,
+      "questionCount": 48,
+      "entryCount": 23
+    },
+    {
+      "slug": "hanh-dong-co-ban",
+      "name": "Hành động cơ bản",
+      "description": "Các động từ thông dụng trong giao tiếp và đời sống.",
+      "sortOrder": 29,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 303
+    },
+    {
+      "slug": "tinh-tu-trang-thai",
+      "name": "Tính từ & Trạng thái",
+      "description": "Kích thước, hình dáng, tính chất và mức độ sự vật.",
+      "sortOrder": 30,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 215
+    },
+    {
+      "slug": "dai-tu-tu-noi",
+      "name": "Đại từ & Từ nối",
+      "description": "Đại từ nhân xưng, từ để hỏi, liên từ và trợ từ câu.",
+      "sortOrder": 31,
+      "isActive": true,
+      "questionCount": 85,
+      "entryCount": 46
+    },
+    {
+      "slug": "tu-duy-nhan-thuc",
+      "name": "Tư duy & Nhận thức",
+      "description": "Suy nghĩ, ghi nhớ, hiểu biết, quyết định và kỹ năng.",
+      "sortOrder": 32,
+      "isActive": true,
+      "questionCount": 64,
+      "entryCount": 32
+    }
+  ]
+}

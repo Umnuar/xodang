@@ -1,30 +1,72 @@
-# Hướng dẫn Setup Supabase & Lộ trình Feature Tiếp Theo
+# Hướng dẫn Setup Supabase, Tái cấu trúc CSDL & Lộ trình Feature
 
 Tài liệu này lưu lại:
-1. **Quy trình cài đặt Supabase Free từ đầu** để chạy thật cho Từ điển Xơ Đăng.
-2. **Danh sách các tính năng (Roadmap)** sẽ triển khai sau khi Supabase đi vào hoạt động.
+1. **Sơ đồ Database chuẩn hóa theo miền chức năng** (`supabase/schema.sql` + `supabase/migrations/002_functional_schema_restructure.sql`).
+2. **Quy trình cài đặt mới hoặc nâng cấp an toàn Supabase production** (backup → migrate → seed).
+3. **Danh sách các tính năng (Roadmap)** đã và sẽ triển khai.
 
 ---
 
-## Phần 1: Hướng dẫn Setup Supabase Free (5 bước)
+## Phần 1: Sơ đồ Database chuẩn hóa theo chức năng
 
-### Bước 1: Tạo Project trên Supabase
-1. Đăng nhập [supabase.com](https://supabase.com) (không cần thẻ tín dụng) → chọn **New Project**.
-2. Chọn Region gần Việt Nam nhất: **Southeast Asia (Singapore)**.
-3. Lưu lại mật khẩu Database (chỉ dùng nội bộ nếu cần kết nối trực tiếp).
+Toàn bộ bảng trong `public` được đặt tên theo đúng chức năng nghiệp vụ (loại bỏ tên bảng theo file/bước nội bộ cũ như `p0_reviews`, `kwic_decisions`, `quiz_items`, `game_items`, `chat_faqs`, `contributions`):
 
-### Bước 2: Chạy Schema & Storage Policies
-1. Vào **SQL Editor** → **New query**.
-2. Copy toàn bộ nội dung file [`supabase/schema.sql`](../supabase/schema.sql) dán vào và bấm **Run**.
-3. Script sẽ tự động khởi tạo:
-   - Toàn bộ bảng: `admin_users`, `dictionary_entries`, `contributions`, `quiz_items`, `game_items`, `chat_faqs`, `p0_reviews`.
-   - Toàn bộ RLS policies & RPC (`approve_contribution`, `reject_contribution`).
-   - Storage bucket `contributions-audio` (public read, giới hạn 10 MB, chỉ nhận các định dạng audio hợp lệ).
+| Bảng mới (Chức năng) | Thay thế bảng cũ | Mục đích | Quyền truy cập (RLS) |
+| --- | --- | --- | --- |
+| `admin_users` | *(giữ nguyên)* | Quản trị viên hệ thống gắn `auth.users(id)` | Chỉ admin đọc chính mình |
+| `study_topics` | *(mới)* | Danh mục 32 chủ đề học tập & phân loại từ điển (`slug`, `name`, `description`, `sort_order`, `is_active`) | Công khai đọc (`is_active`), admin toàn quyền |
+| `dictionary_entries` | *(mở rộng)* | Kho từ điển trung tâm — bổ sung `audio_path`, `topic_id`, `review_notes` hỗ trợ ghi âm trực tiếp ở Dashboard | Công khai đọc mục không ẩn, admin toàn quyền |
+| `quiz_questions` | `quiz_items` | Ngân hàng câu hỏi trắc nghiệm chuẩn hóa (`topic_id`, `question_type`, `difficulty`, `explanation`, `source_entry_id`) | Công khai đọc, admin toàn quyền |
+| `practice_cards` | `game_items` | Thẻ ôn tập & dữ liệu trò chơi gắn `topic_id` | Công khai đọc, admin toàn quyền |
+| `community_contributions` | `contributions` | Đóng góp từ vựng & giọng nói cộng đồng + RPC `approve_contribution` / `reject_contribution` | Công khai gửi (`pending`), admin duyệt/xóa |
+| `quality_reviews` | `p0_reviews` + `kwic_decisions` | Hợp nhất hàng đợi kiểm duyệt chất lượng (`review_type in ('orthography','lexicon','audio','general')`, `priority`, `source_ref`) | Chỉ admin toàn quyền |
+| `assistant_faqs` | `chat_faqs` | Kho hỏi đáp nhanh cho trợ lý học tập | Công khai đọc, admin toàn quyền |
 
-### Bước 3: Tạo tài khoản Admin đầu tiên
-1. Vào **Authentication** → **Users** → **Add user** → **Create new user**.
-2. Nhập email + mật khẩu Admin và tick **Auto Confirm User**.
-3. Quay lại **SQL Editor**, chạy lệnh sau (thay đúng email vừa tạo):
+---
+
+## Phần 2: Quy trình Nâng cấp Supabase Production An Toàn (Zero-Downtime)
+
+> **Lưu ý:** Migration `002_functional_schema_restructure.sql` **idempotent** (chạy lại nhiều lần không lỗi, không trùng lặp) và **KHÔNG xóa bảng cũ** để đảm bảo 100% tương thích ngược trong lúc chuyển đổi frontend.
+
+### Bước 1: Backup toàn bộ Supabase production ra file JSON
+Đảm bảo `.env.local` có `VITE_SUPABASE_URL` (hoặc `SUPABASE_URL`) và `SUPABASE_SERVICE_ROLE_KEY`, sau đó chạy:
+```bash
+node scripts/backup-supabase.mjs
+```
+- Mặc định xuất ra `backups/supabase-backup-<timestamp>.json` (chứa toàn bộ cả bảng cũ lẫn bảng mới, tự động phân trang >1.000 dòng, kèm SHA-256 từng bảng).
+- Có thể chạy thử trước không cần kết nối mạng bằng `node scripts/backup-supabase.mjs --dry-run`.
+
+### Bước 2: Chạy Migration tái cấu trúc CSDL
+1. Mở **Supabase Dashboard** → **SQL Editor** → **New query**.
+2. Dán toàn bộ nội dung file [`supabase/migrations/002_functional_schema_restructure.sql`](../supabase/migrations/002_functional_schema_restructure.sql) và bấm **Run**.
+3. Migration sẽ tự động:
+   - Tạo đủ 8 bảng chuẩn chức năng và mở rộng `dictionary_entries` (`audio_path`, `topic_id`, `review_notes`).
+   - Di chuyển 100% dữ liệu từ `contributions`, `quiz_items`, `game_items`, `chat_faqs`, `p0_reviews`, `kwic_decisions` sang các bảng mới.
+   - Backfill `audio_path` từ `audio_url` Supabase Storage và liên kết `topic_id`.
+   - Cài đặt trigger `touch_updated_at`, RLS, RPC `approve_contribution` / `reject_contribution` (có fallback an toàn nếu vẫn còn bản ghi cũ chưa chuyển) và chính sách Storage cho cả đóng góp công khai lẫn ghi âm trực tiếp bởi admin (`dictionary/...`).
+
+### Bước 3: Chạy Seed cập nhật 32 chủ đề & ngân hàng câu hỏi mới
+Script `scripts/seed-supabase.mjs` tự động phát hiện DB đã chạy migration 002 (`functional`) hay vẫn đang ở schema cũ (`legacy`), mặc định dùng `resolution=ignore-duplicates` cho `dictionary_entries` và `quality_reviews` để **tuyệt đối không ghi đè bất kỳ chỉnh sửa, giọng đọc hay trạng thái ẩn/hiện nào mà admin đã sửa trực tiếp trên production** (chỉ ghi đè từ điển khi truyền rõ cờ `--overwrite-dictionary`):
+```bash
+# Kiểm tra trước (không ghi lên DB):
+node scripts/seed-supabase.mjs --dry-run
+
+# Nạp dữ liệu chuẩn hóa lên Supabase:
+npm run seed:supabase
+```
+
+### Bước 4: Chuyển đổi frontend (`supabase.service.ts`) và dọn bảng cũ sau khi ổn định
+- Trong giai đoạn chuyển tiếp sau khi chạy Migration `002`, các bảng cũ vẫn được giữ nguyên và RPC `approve_contribution` / `reject_contribution` đồng bộ trạng thái trên cả `community_contributions` lẫn `contributions` (cùng chính sách Storage kiểm tra cả hai bảng) để dashboard cũ không bị kẹt trạng thái `pending`.
+- Lưu ý: file `supabase/schema.sql` dành cho cài đặt mới đi kèm phiên bản frontend đã chuyển sang 8 bảng mới; với hệ thống production đang chạy frontend cũ, luôn nâng cấp qua `002_functional_schema_restructure.sql` trước rồi mới deploy bản frontend đọc bảng mới.
+- Chỉ sau khi toàn bộ frontend đã chuyển sang 8 bảng mới và kiểm thử ổn định mới lên kế hoạch dọn bảng legacy ở đợt sau.
+
+---
+
+## Phần 3: Setup Supabase Free từ đầu (cho môi trường mới)
+
+1. Tạo Project mới trên [supabase.com](https://supabase.com) (Region: **Southeast Asia (Singapore)**).
+2. Vào **SQL Editor** → chạy toàn bộ [`supabase/schema.sql`](../supabase/schema.sql).
+3. Vào **Authentication** → **Users** → tạo user Admin (tick **Auto Confirm User**), sau đó chạy SQL:
    ```sql
    insert into public.admin_users (user_id, email, display_name)
    select id, email, 'Admin'
@@ -32,66 +74,28 @@ Tài liệu này lưu lại:
    where lower(email) = lower('your-admin@example.com')
    on conflict (user_id) do nothing;
    ```
-
-### Bước 4: Nạp dữ liệu ban đầu (Seed DB)
-1. Vào **Project Settings** → **API** để lấy 3 giá trị:
-   - `Project URL`
-   - `anon public` key
-   - `service_role` secret key *(tuyệt đối không đưa vào frontend hay commit lên Git)*
-2. Cấu hình file `.env.local` ở máy local:
-   ```env
-   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<anon-public-key>
-   SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-   ```
-3. Chạy lệnh nạp 9.203 từ + Quiz + Game + Chat FAQ lên Supabase:
+4. Cấu hình `.env.local` (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) rồi chạy:
    ```bash
+   node scripts/generate-quiz-bank.mjs
    npm run seed:supabase
    ```
-4. Chạy `npm run dev`, mở `/dashboard.html` và đăng nhập bằng tài khoản Admin ở Bước 3 để xác nhận dữ liệu live đã lên đủ.
-
-### Bước 5: Cấu hình GitHub Actions cho GitHub Pages
-Vào GitHub Repo → **Settings** → **Secrets and variables** → **Actions**:
-- **Variables** (hoặc Secrets):
-  - `VITE_SUPABASE_URL` = `https://<project-ref>.supabase.co`
-- **Secrets**:
-  - `VITE_SUPABASE_ANON_KEY` = `<anon-public-key>`
-  - `SUPABASE_SERVICE_ROLE_KEY` = `<service-role-key>` *(dùng cho các workflow tự động hóa sau này như keepalive & đồng bộ audio)*
-
-Sau đó push hoặc chạy tay workflow [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) để deploy bản kết nối Supabase Cloud.
+5. Cấu hình GitHub Actions (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) và chạy workflow [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
 
 ---
 
-## Phần 2: Danh sách Feature & Lộ trình Triển khai (Backlog)
+## Phần 4: Danh sách Feature & Lộ trình Triển khai (Backlog)
 
 ### Nhóm A — Vận hành & Tối ưu Supabase Free *(Đã hoàn thành)*
 - [x] **Workflow chống Pause sau 7 ngày (`.github/workflows/supabase-keepalive.yml`)**
-  - GitHub Actions ping nhẹ Supabase 2 lần/tuần để DB Free chạy 24/7 không bị ngủ.
 - [x] **Tự động đồng bộ Audio mới từ Supabase Storage → Git (`.github/workflows/sync-supabase-audio.yml` + `scripts/sync-supabase-audio.mjs`)**
-  - Quét các bản ghi đã duyệt (`dictionary_entries`) có `audio_url` trỏ tới `contributions-audio`.
-  - Tải file về runner, dùng `ffmpeg` chuẩn hóa sang `.webm` (xử lý cả `.m4a` từ iOS/Safari), lưu vào `public/audio/<id>.webm` và đóng gói lại `public/audio-pack.bin`.
-  - Commit & push lên `main` để GitHub Pages deploy; chỉ sau khi URL mới trên Pages trả HTTP 200 mới cập nhật `audio_url` trên Supabase về `<id>` ngắn gọn và tùy chọn xóa file tạm trên Storage.
-  - Không đụng tới audio đang `pending` trong `contributions`.
 - [x] **Incremental Sync (`updated_at > lastSyncedAt`)**
-  - Nâng cấp luồng đồng bộ client chỉ tải phần chênh lệch vài KB mỗi khi DB thay đổi thay vì kéo lại toàn bộ 9.203 từ (~0,5 MB), tự động fallback full sync nếu có hard delete.
+- [x] **Tái cấu trúc CSDL theo miền chức năng (`002_functional_schema_restructure.sql`) + Backup tự động (`scripts/backup-supabase.mjs`) + Dual-mode Seed (`scripts/seed-supabase.mjs`)**
 
-### Nhóm B — Dashboard Gói 1 (Tinh gọn + Sống động) *(Đã hoàn thành)*
-- [x] **Số liệu KPI Live ở tab `Tổng quan`**
-  - Thay số tĩnh từ `overview.json` bằng đếm live song song qua `HEAD + count=exact` (~100 byte/bảng).
-- [x] **Thanh Tác vụ nhanh (Quick Actions) & Hoạt động gần đây**
-  - Nút tắt: `+ Thêm từ mới`, `Duyệt N đóng góp`, `Quản lý trắc nghiệm`, `Xuất bảng tính`.
-  - Danh sách 10 cập nhật mới nhất theo `updated_at DESC` có thể bấm nhảy thẳng sang mục từ đó.
-- [x] **Sức khỏe kho từ có thể bấm lọc**
-  - Thay biểu đồ KWIC/VOV4 tĩnh bằng thanh tiến độ hành động được (`Có giọng đọc`, `Có phiên âm`, `Có câu ví dụ`, `Đã xác thực đa nguồn`) — bấm vào nhảy thẳng sang `Kho Từ điển` đã lọc sẵn.
-  - Chip lọc nhanh trong `Kho Từ điển`: `Thiếu giọng đọc`, `Thiếu phiên âm`, `Thiếu ví dụ`, `Cần rà soát`.
-- [x] **Dọn gọn Topbar & tách dữ liệu rà soát cũ**
-  - Ẩn nút `Nhật ký (0)` và `Xuất CSV` trên Topbar khi chạy Supabase Cloud.
-  - Gộp `Sửa gấp` + `Chốt từ mới báo VOV4` sau nút phụ `"Dọn dữ liệu gốc"` tách khỏi luồng quản trị hằng ngày.
-- [x] **Mobile Bottom Nav 4 tab (`<= 900px`)**
-  - Thanh điều hướng cố định đáy màn hình (Tổng quan · Đóng góp · Từ điển · Nội dung).
+### Nhóm B — Dashboard Gói 1 & Gói 2 *(Đã hoàn thành)*
+- [x] Số liệu KPI Live, Thanh tác vụ nhanh, Hoạt động gần đây, Sức khỏe kho từ, Mobile Bottom Nav 4 tab.
+- [x] Bulk Actions & Nhập hàng loạt CSV/JSON chuẩn hóa NFC/breve.
 
-### Nhóm C — Dashboard Gói 2 (Tăng tốc nhập liệu) *(Đã hoàn thành)*
-- [x] **Bulk Actions (Thao tác hàng loạt)**
-  - Checkbox chọn nhiều dòng (kèm chọn tất cả trên trang) trong `Kho Từ điển` để Xác thực / Ẩn / Hiện lại / Xóa hàng loạt cả chế độ Cloud và Local.
-- [x] **Nhập lô CSV/JSON trực tiếp trên web**
-  - Modal **"Nhập hàng loạt"** ngay trong `Kho Từ điển`, hỗ trợ chọn tệp hoặc dán trực tiếp, có bảng xem trước và tự động chuẩn hóa chính tả tiếng Xơ Đăng (Unicode NFC/caron → breve) trước khi lưu.
+### Nhóm C — Ngân hàng Ôn tập & Chủ đề chuẩn hóa *(Đã hoàn thành)*
+- [x] Chuẩn hóa **32 chủ đề học tập** (`public/data/topics.json` & bảng `study_topics`).
+- [x] Mở rộng ngân hàng câu hỏi lên **2.400+ câu hỏi đã kiểm định** phủ đủ 4 dạng (`vi_to_xd`, `xd_to_vi`, `fill_example`, `topic_usage`), cân bằng A/B/C/D ~25%, 0 trùng lặp, 0 câu 2 đáp án đúng.
+- [x] Nâng cấp UI học & trắc nghiệm hỗ trợ tìm kiếm/lọc chủ đề, hiển thị số câu từng chủ đề và chọn độ dài lượt luyện (5 / 10 / 20 / 30 câu).
