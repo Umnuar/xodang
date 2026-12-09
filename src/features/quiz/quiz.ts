@@ -4,6 +4,7 @@ import { fetchQuizData } from '@/services/sheets.service';
 import {
     parseQuizRows,
     groupQuestionsByTopic,
+    filterTopicsByQuery,
     selectQuizQuestions,
     evaluateQuiz,
     type QuizQuestion
@@ -15,6 +16,8 @@ import { eventBus } from '@/utils/event-bus';
 import { getLucideIcon } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 
+const INITIAL_VISIBLE_TOPICS = 12;
+
 let allQuestions: QuizQuestion[] = [];
 let topicsMap = new Map<string, QuizQuestion[]>();
 let currentTopic = '';
@@ -25,6 +28,9 @@ let quizTimerId: ReturnType<typeof setInterval> | null = null;
 let timeElapsedSeconds = 0;
 let isQuizActive = false;
 let isLoadingQuiz = false;
+let topicFilterQuery = '';
+let showAllTopics = false;
+let selectedSessionSize = 10;
 
 function formatTime(totalSeconds: number): string {
     const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -42,9 +48,17 @@ export async function initQuiz(): Promise<void> {
     timeElapsedSeconds = 0;
     isQuizActive = false;
     isLoadingQuiz = false;
+    topicFilterQuery = '';
+    showAllTopics = false;
+    selectedSessionSize = 10;
 
     const topicSelection = document.getElementById('studyQuizTopicSelection');
     const topicsGrid = document.getElementById('studyQuizTopicsGrid');
+    const topicSearchInput = document.getElementById('quizTopicSearchInput') as HTMLInputElement | null;
+    const sessionSizeSelect = document.getElementById('quizSessionSizeSelect') as HTMLSelectElement | null;
+    const topicSummary = document.getElementById('quizTopicSummary');
+    const topicsMoreWrap = document.getElementById('quizTopicsMoreWrap');
+    const topicsShowMoreBtn = document.getElementById('quizTopicsShowMoreBtn');
     const studyInterface = document.getElementById('studyInterface');
     const quizInterface = document.getElementById('quizInterface');
     const quizResult = document.getElementById('quizResult');
@@ -72,6 +86,33 @@ export async function initQuiz(): Promise<void> {
     const btnConfirmQuizExit = document.getElementById('btnConfirmQuizExit');
 
     const flashcardManager = new FlashcardManager();
+
+    if (sessionSizeSelect) {
+        const parsed = Number.parseInt(sessionSizeSelect.value, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+            selectedSessionSize = parsed;
+        }
+        sessionSizeSelect.addEventListener('change', () => {
+            const nextVal = Number.parseInt(sessionSizeSelect.value, 10);
+            if (Number.isFinite(nextVal) && nextVal > 0) {
+                selectedSessionSize = nextVal;
+            }
+        });
+    }
+
+    if (topicSearchInput) {
+        topicSearchInput.addEventListener('input', () => {
+            topicFilterQuery = topicSearchInput.value.trim();
+            renderTopicGrid();
+        });
+    }
+
+    if (topicsShowMoreBtn) {
+        topicsShowMoreBtn.addEventListener('click', () => {
+            showAllTopics = !showAllTopics;
+            renderTopicGrid();
+        });
+    }
 
     function closeQuizExitConfirm(): void {
         if (!quizExitConfirmModal) return;
@@ -110,6 +151,7 @@ export async function initQuiz(): Promise<void> {
     function renderTopicErrorState(): void {
         if (!topicsGrid) return;
         topicsGrid.replaceChildren();
+        if (topicsMoreWrap) topicsMoreWrap.style.display = 'none';
 
         const errorBox = document.createElement('div');
         errorBox.className = 'quiz-load-error';
@@ -159,8 +201,45 @@ export async function initQuiz(): Promise<void> {
             return;
         }
 
+        const filteredEntries = filterTopicsByQuery(topicsMap, topicFilterQuery);
+
+        if (topicSummary) {
+            if (topicFilterQuery) {
+                topicSummary.textContent = `Hiển thị ${filteredEntries.length}/${topicsMap.size} chủ đề`;
+            } else {
+                topicSummary.textContent = `${topicsMap.size} chủ đề · ${allQuestions.length.toLocaleString('vi-VN')} câu hỏi`;
+            }
+        }
+
+        if (filteredEntries.length === 0) {
+            if (topicsMoreWrap) topicsMoreWrap.style.display = 'none';
+            const emptyBox = document.createElement('div');
+            emptyBox.className = 'quiz-load-error';
+
+            const msg = document.createElement('p');
+            msg.textContent = `Không tìm thấy chủ đề nào khớp với "${topicFilterQuery}".`;
+
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'quiz-retry-load-btn';
+            clearBtn.textContent = 'Xóa bộ lọc';
+            clearBtn.addEventListener('click', () => {
+                topicFilterQuery = '';
+                if (topicSearchInput) topicSearchInput.value = '';
+                renderTopicGrid();
+            });
+
+            emptyBox.appendChild(msg);
+            emptyBox.appendChild(clearBtn);
+            topicsGrid.appendChild(emptyBox);
+            return;
+        }
+
+        const shouldLimit = !topicFilterQuery && !showAllTopics && filteredEntries.length > INITIAL_VISIBLE_TOPICS;
+        const visibleEntries = shouldLimit ? filteredEntries.slice(0, INITIAL_VISIBLE_TOPICS) : filteredEntries;
+
         const fragment = document.createDocumentFragment();
-        topicsMap.forEach((questions, topicName) => {
+        visibleEntries.forEach(([topicName, questions]) => {
             const card = document.createElement('button');
             card.type = 'button';
             card.className = 'topic-card study-quiz-topic-card';
@@ -187,6 +266,24 @@ export async function initQuiz(): Promise<void> {
         });
 
         topicsGrid.appendChild(fragment);
+
+        if (topicsMoreWrap && topicsShowMoreBtn) {
+            if (!topicFilterQuery && filteredEntries.length > INITIAL_VISIBLE_TOPICS) {
+                topicsMoreWrap.style.display = 'flex';
+                const remaining = filteredEntries.length - INITIAL_VISIBLE_TOPICS;
+                const span = topicsShowMoreBtn.querySelector('span');
+                const label = showAllTopics
+                    ? 'Thu gọn danh sách chủ đề'
+                    : `Xem tất cả ${filteredEntries.length} chủ đề (+${remaining})`;
+                if (span) {
+                    span.textContent = label;
+                } else {
+                    topicsShowMoreBtn.textContent = label;
+                }
+            } else {
+                topicsMoreWrap.style.display = 'none';
+            }
+        }
     }
 
     function returnToTopicSelection(): void {
@@ -231,7 +328,7 @@ export async function initQuiz(): Promise<void> {
             return;
         }
 
-        currentQuizQuestions = selectQuizQuestions(topicQuestions, 5);
+        currentQuizQuestions = selectQuizQuestions(topicQuestions, selectedSessionSize);
         currentQuestionIndex = 0;
         userAnswers = new Array(currentQuizQuestions.length).fill(null);
         isQuizActive = true;
@@ -504,6 +601,15 @@ export async function initQuiz(): Promise<void> {
                 itemDiv.appendChild(qTitle);
                 itemDiv.appendChild(userAns);
                 itemDiv.appendChild(correctAns);
+
+                if (item.explanation) {
+                    const expEl = document.createElement('p');
+                    expEl.style.fontSize = '0.85rem';
+                    expEl.style.opacity = '0.85';
+                    expEl.textContent = item.explanation;
+                    itemDiv.appendChild(expEl);
+                }
+
                 fragment.appendChild(itemDiv);
             });
 

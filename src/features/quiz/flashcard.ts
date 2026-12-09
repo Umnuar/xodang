@@ -291,23 +291,30 @@ export class FlashcardManager {
         }
     }
 
+    private getUnlockTarget(total: number): number {
+        if (total <= 0) return 0;
+        return Math.min(Math.ceil(total * 0.7), 7);
+    }
+
     private updateProgress(): void {
         const total = this.cards.length;
         const studied = Math.min(this.studiedCards.size, total);
         const percent = total > 0 ? Math.min(100, Math.round((studied / total) * 100)) : 0;
+        const unlockTarget = this.getUnlockTarget(total);
 
         const studyCompletion = document.getElementById('studyCompletion');
         const startQuizBtn = document.getElementById('startQuizBtn') as HTMLButtonElement | null;
 
         if (studyCompletion) studyCompletion.textContent = `${percent}% đã học`;
 
-        const isReady = percent >= 70;
+        const isReady = total > 0 && studied >= unlockTarget;
         if (startQuizBtn) {
             startQuizBtn.disabled = !isReady;
             if (isReady) {
                 startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra</span>`;
             } else {
-                startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra (cần học thêm ${70 - percent}%)</span>`;
+                const remaining = Math.max(1, unlockTarget - studied);
+                startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra (ôn thêm ${remaining} thẻ)</span>`;
             }
         }
 

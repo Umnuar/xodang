@@ -1,9 +1,14 @@
+export type QuizQuestionType = 'vi_to_xd' | 'xd_to_vi' | 'fill_example' | 'topic_usage';
+
 export interface QuizQuestion {
     id: string;
     question: string;
     options: string[];
     correctAnswer: number;
     topic: string;
+    questionType?: QuizQuestionType;
+    difficulty?: 1 | 2 | 3;
+    explanation?: string;
 }
 
 export interface QuizEvaluationItem {
@@ -12,6 +17,7 @@ export interface QuizEvaluationItem {
     correctAnswer: number;
     options: string[];
     isCorrect: boolean;
+    explanation?: string;
 }
 
 export interface QuizSummary {
@@ -23,6 +29,13 @@ export interface QuizSummary {
     details: QuizEvaluationItem[];
 }
 
+const VALID_QUESTION_TYPES = new Set<QuizQuestionType>([
+    'vi_to_xd',
+    'xd_to_vi',
+    'fill_example',
+    'topic_usage'
+]);
+
 function parseRawCorrectSlot(rawAnswer: string | undefined): number | null {
     const normalized = (rawAnswer ?? '').trim().toUpperCase();
     if (/^[A-D]$/.test(normalized)) {
@@ -32,6 +45,16 @@ function parseRawCorrectSlot(rawAnswer: string | undefined): number | null {
         return Number.parseInt(normalized, 10) - 1;
     }
     return null;
+}
+
+function normalizeSearchToken(input: string): string {
+    return input
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'd')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 export function parseQuizRows(rows: string[][]): QuizQuestion[] {
@@ -53,13 +76,30 @@ export function parseQuizRows(rows: string[][]): QuizQuestion[] {
         const id = rawId || String(index + 1);
         const topic = (row[7] ?? '').trim() || 'Khác';
 
-        questions.push({
+        const parsedQuestion: QuizQuestion = {
             id,
             question,
             options: validEntries.map((entry) => entry.text),
             correctAnswer: mappedIndex + 1,
             topic
-        });
+        };
+
+        const rawType = (row[8] ?? '').trim() as QuizQuestionType;
+        if (VALID_QUESTION_TYPES.has(rawType)) {
+            parsedQuestion.questionType = rawType;
+        }
+
+        const rawDiff = Number.parseInt((row[9] ?? '').trim(), 10);
+        if (rawDiff === 1 || rawDiff === 2 || rawDiff === 3) {
+            parsedQuestion.difficulty = rawDiff;
+        }
+
+        const rawExplanation = (row[10] ?? '').trim();
+        if (rawExplanation) {
+            parsedQuestion.explanation = rawExplanation;
+        }
+
+        questions.push(parsedQuestion);
     });
     return questions;
 }
@@ -74,6 +114,24 @@ export function groupQuestionsByTopic(questions: QuizQuestion[]): Map<string, Qu
         topics.get(topic)!.push(q);
     }
     return topics;
+}
+
+export function filterTopicsByQuery(
+    topicsMap: Map<string, QuizQuestion[]>,
+    query: string
+): Array<[string, QuizQuestion[]]> {
+    const entries = Array.from(topicsMap.entries());
+    const needle = normalizeSearchToken(query);
+    if (!needle) {
+        return entries;
+    }
+    return entries.filter(([topicName]) => normalizeSearchToken(topicName).includes(needle));
+}
+
+export function normalizeQuizSessionLength(requested: number, available: number): number {
+    if (available <= 0) return 0;
+    const safeRequested = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 10;
+    return Math.min(safeRequested, available);
 }
 
 export function shuffleQuestionOptions(question: QuizQuestion): QuizQuestion {
@@ -103,13 +161,15 @@ export function shuffleQuestionOptions(question: QuizQuestion): QuizQuestion {
     };
 }
 
-export function selectQuizQuestions(pool: QuizQuestion[], count: number = 5): QuizQuestion[] {
+export function selectQuizQuestions(pool: QuizQuestion[], count: number = 10): QuizQuestion[] {
+    const targetCount = normalizeQuizSessionLength(count, pool.length);
+    if (targetCount === 0) return [];
     const shuffled = [...pool];
     for (let i = shuffled.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
-    const selected = shuffled.length <= count ? shuffled : shuffled.slice(0, count);
+    const selected = shuffled.length <= targetCount ? shuffled : shuffled.slice(0, targetCount);
     return selected.map(shuffleQuestionOptions);
 }
 
@@ -128,13 +188,17 @@ export function evaluateQuiz(
             score++;
         }
 
-        details.push({
+        const detail: QuizEvaluationItem = {
             question: question.question,
             userAnswer,
             correctAnswer: question.correctAnswer,
             options: question.options,
             isCorrect
-        });
+        };
+        if (question.explanation) {
+            detail.explanation = question.explanation;
+        }
+        details.push(detail);
     });
 
     const total = questions.length;

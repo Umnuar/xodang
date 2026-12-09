@@ -1,7 +1,7 @@
 <section id="quiz" class="container" aria-label="Học và kiểm tra kiến thức tiếng Xơ Đăng">
     <header class="quiz-header-top">
         <h1>Học và Kiểm Tra Tiếng Xơ Đăng</h1>
-        <p class="quiz-subtitle">Ôn tập từ vựng Xơ Đăng theo chủ đề qua thẻ flashcard, sau đó kiểm tra nhanh qua bài trắc nghiệm 5 câu.</p>
+        <p class="quiz-subtitle">Ôn tập từ vựng Xơ Đăng theo chủ đề qua thẻ flashcard, sau đó kiểm tra kiến thức với 10, 20 hoặc 30 câu hỏi trắc nghiệm.</p>
         <div class="study-progress-bar" role="progressbar" aria-label="Tiến độ học tập tổng thể" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div class="study-progress-fill" id="studyProgressFill" style="width: 0%"></div>
         </div>
@@ -17,7 +17,36 @@
             </h2>
             <p class="section-desc">Chọn một chủ đề để mở bộ thẻ từ vựng và bài kiểm tra trắc nghiệm:</p>
         </div>
+        <div class="quiz-topic-toolbar" style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 1rem;">
+            <input
+                type="search"
+                id="quizTopicSearchInput"
+                placeholder="Tìm nhanh chủ đề ôn tập..."
+                aria-label="Tìm nhanh chủ đề ôn tập"
+                autocomplete="off"
+                style="flex: 1 1 220px; min-height: 44px; padding: 0.55rem 0.9rem; border-radius: var(--radius-md, 8px); border: 1px solid var(--border-default, #d1d5db); background: var(--bg-surface, #fff); color: var(--text-primary, inherit); font: inherit;"
+            />
+            <label style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--text-secondary, inherit);">
+                <span>Số câu mỗi lượt:</span>
+                <select
+                    id="quizSessionSizeSelect"
+                    aria-label="Số câu mỗi lượt kiểm tra"
+                    style="min-height: 44px; padding: 0.45rem 0.75rem; border-radius: var(--radius-md, 8px); border: 1px solid var(--border-default, #d1d5db); background: var(--bg-surface, #fff); color: var(--text-primary, inherit); font: inherit; font-weight: 600;"
+                >
+                    <option value="5">5 câu</option>
+                    <option value="10" selected>10 câu</option>
+                    <option value="20">20 câu</option>
+                    <option value="30">30 câu</option>
+                </select>
+            </label>
+            <span id="quizTopicSummary" style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary, inherit);"></span>
+        </div>
         <div class="study-quiz-topics-grid" id="studyQuizTopicsGrid"></div>
+        <div id="quizTopicsMoreWrap" style="display: none; justify-content: center; margin-top: 1.25rem;">
+            <button type="button" id="quizTopicsShowMoreBtn" class="quiz-control-btn btn-secondary">
+                <span>Xem thêm chủ đề</span>
+            </button>
+        </div>
     </div>
 
     <div id="studyInterface" class="study-interface" style="display: none;">
@@ -64,7 +93,7 @@
                 </div>
                 <div class="guide-step">
                     <span class="guide-step-num">4</span>
-                    <span>Học đạt từ 70% số thẻ để mở bài thi</span>
+                    <span>Ôn tập các thẻ đầu tiên để mở bài kiểm tra</span>
                 </div>
             </div>
         </div>
