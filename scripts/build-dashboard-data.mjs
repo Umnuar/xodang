@@ -6,6 +6,40 @@ const WORKBOOK_PATH = path.resolve('docs/tu-dien-xo-dang-tong.xlsx');
 const DATA_DIR = path.resolve('public/data');
 const OUT_DIR = path.join(DATA_DIR, 'dashboard');
 
+// Curated polite-communication supplements derived verbatim from attested VXD2008 entries
+const CURATED_COMMUNICATION_SUPPLEMENTS = [
+    {
+        v: 'xin chào',
+        x: 'kôh',
+        p: '',
+        a: '',
+        ev: 'Nó chắp tay chào | Khoanh tay chào',
+        ex: 'gá kua kóng hlối kôh | kua kóng kôh',
+        t: 'Giao tiếp & Chào hỏi',
+        d: 'kôh',
+        b: 'kôh',
+        s: ['TUDIEN_APP', 'VXD2008'],
+        f: 0,
+        st: 'CAN_GIAO_VIEN_DUYET',
+        tr: 'Bổ sung cách gọi lịch sự "xin chào" từ gốc chuẩn "chào" (kôh — Từ điển 2008, mục 1907) và ví dụ nguyên văn Từ điển 2008 tr.114 (mục 5443) & tr.325 (mục 7043)'
+    },
+    {
+        v: 'xin cảm ơn',
+        x: 'Mơnê',
+        p: 'Mơ-nê',
+        a: '',
+        ev: 'Xin cảm ơn anh nhé!',
+        ex: 'mơnê kơ eh hôu!',
+        t: 'Giao tiếp & Chào hỏi',
+        d: 'mơnê',
+        b: 'Mơnê',
+        s: ['TUDIEN_APP', 'VXD2008'],
+        f: 0,
+        st: 'CAN_GIAO_VIEN_DUYET',
+        tr: 'Bổ sung cách gọi lịch sự "xin cảm ơn" từ gốc chuẩn "cảm ơn" (Mơnê — Từ điển 2008 tr.86, mục 143) và câu ví dụ nguyên văn "mơnê kơ eh hôu!"'
+    }
+];
+
 function readAppData(filename) {
     return JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), 'utf8'));
 }
@@ -229,6 +263,35 @@ function main() {
             tr: formatTuDienTrace(r[13])
         };
     });
+
+    const existingTuDienKeys = new Set(
+        tuDien.map((row) => `${row.v.toLowerCase()}||${row.x.toLowerCase()}`)
+    );
+    for (const supp of CURATED_COMMUNICATION_SUPPLEMENTS) {
+        const key = `${cleanText(supp.v).toLowerCase()}||${cleanText(supp.x).toLowerCase()}`;
+        if (existingTuDienKeys.has(key)) continue;
+        existingTuDienKeys.add(key);
+        const st = cleanText(supp.st) || 'CAN_GIAO_VIEN_DUYET';
+        const mergedKey = (st === 'DA_GIONG_CAU_SONG_NGU' || st === 'DA_GIONG_BAO_SONG_NGU_VOV4') ? 'DA_GIONG_CAU' : st;
+        tuDienStatusCounts.set(mergedKey, (tuDienStatusCounts.get(mergedKey) || 0) + 1);
+        tuDien.push({
+            i: tuDien.length + 1,
+            v: cleanText(supp.v),
+            x: cleanText(supp.x),
+            p: cleanText(supp.p),
+            a: cleanText(supp.a),
+            ev: cleanText(supp.ev),
+            ex: cleanText(supp.ex),
+            t: cleanText(supp.t),
+            d: cleanText(supp.d),
+            b: cleanText(supp.b),
+            s: supp.s,
+            f: Number(supp.f) || 0,
+            st,
+            tr: cleanText(supp.tr)
+        });
+    }
+    sheetCounts.Tu_Dien = tuDien.length;
 
     const p0 = sheetRows('Loi_P0_Can_Sua').map((r) => ({
         id: Number(cleanText(r[0])) || 0,
