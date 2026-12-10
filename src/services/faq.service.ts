@@ -63,7 +63,7 @@ const FAQ_STOP_WORDS = new Set([
     'co', 'khong', 'duoc', 'de', 'lam', 'sao', 'toi', 'ban', 'nay',
     've', 'mot', 'cac', 'oi', 'cho', 'hoi', 'cua', 'minh', 'em', 'anh',
     'chi', 'ad', 'admin', 'bot', 'nhe', 'nha', 'nhi', 'vay', 'a', 'ah',
-    'uh', 'da', 'vang', 'hay', 'va', 'thi', 'ma', 'voi', 'tu', 'khi',
+    'uh', 'da', 'hay', 'va', 'thi', 'ma', 'voi', 'tu', 'khi',
     'nhu', 'se', 'dang', 'bi', 'cai', 'con', 'nguoi', 'muon',
     'can', 'phai', 'dung', 'su', 'cach', 'gium', 'giup', 'xin', 'vui',
     'long', 'xem', 'biet', 'tai', 'vi', 'o', 'den', 'ra',
@@ -174,7 +174,7 @@ const DOMAIN_CONCEPT_RULES: DomainConceptRule[] = [
         tag: '__location__',
         patterns: [
             /\b(?:song o dau|cu tru|o tinh nao|tinh nao|vung nao|kon tum|quang ngai|quang nam|tay nguyen)\b/,
-            /\b(?:xo dang|dan toc).{0,24}\bo dau\b|\bo dau\b.{0,24}\b(?:xo dang|dan toc)\b/
+            /\b(?:xo dang|dan toc)\s+(?:song\s+)?o dau\b|\bo dau\b.{0,20}\b(?:dan toc)\b/
         ]
     },
     {
@@ -230,8 +230,12 @@ const DOMAIN_CONCEPT_RULES: DomainConceptRule[] = [
         ]
     },
     {
+        tag: '__adjective_pos__',
+        patterns: [/\b(?:tinh tu|vi tri.*tinh tu|bo nghia.*danh tu)\b/]
+    },
+    {
         tag: '__word_order__',
-        patterns: [/\b(?:trat tu tu|vi tri tinh tu|tinh tu|cau truc cau|chu ngu|dong tu|tan ngu)\b/]
+        patterns: [/\b(?:trat tu tu|cau truc cau|chu ngu|dong tu|tan ngu)\b/]
     },
     {
         tag: '__word_formation__',
@@ -407,9 +411,30 @@ function boundedEditDistance(a: string, b: string, maxDist: number): number {
 function isFuzzyTokenMatch(qTok: string, dTok: string): boolean {
     const minLen = Math.min(qTok.length, dTok.length);
     const maxLen = Math.max(qTok.length, dTok.length);
-    // Allow 3-vs-4 typo (e.g. "tumm" -> "tum") when first character matches, otherwise require >= 4
     if (maxLen < 4 || minLen < 3) return false;
-    if (minLen <= 4 && qTok[0] !== dTok[0]) {
+    // Short 3-4 letter Vietnamese words easily collide across unrelated meanings
+    // (e.g. "gia"/"gian", "vang"/"vung"). Allow only repeated-keystroke collapse
+    // (e.g. "tumm" -> "tum") or exact adjacent transposition on short words.
+    if (minLen <= 4) {
+        const collapsedQ = qTok.replace(/(.)\1+/g, '$1');
+        const collapsedD = dTok.replace(/(.)\1+/g, '$1');
+        if (collapsedQ === collapsedD && collapsedQ.length >= 3) {
+            return true;
+        }
+        if (qTok.length === dTok.length && qTok.length === 4) {
+            let diffs: number[] = [];
+            for (let i = 0; i < 4; i += 1) {
+                if (qTok[i] !== dTok[i]) diffs.push(i);
+            }
+            if (
+                diffs.length === 2 &&
+                diffs[1] === diffs[0] + 1 &&
+                qTok[diffs[0]] === dTok[diffs[1]] &&
+                qTok[diffs[1]] === dTok[diffs[0]]
+            ) {
+                return true;
+            }
+        }
         return false;
     }
     const maxDist = minLen >= 7 ? 2 : 1;
@@ -730,6 +755,16 @@ export function searchFaqMatches(
         if (conceptHits === 0 && exactQHits === 0 && fuzzyQHits === 0) {
             if (exactAHits + fuzzyAHits <= 1) {
                 rawScore = Math.min(rawScore * 0.72, 0.45);
+            } else {
+                // When multiple query tokens match inside an answer (e.g. "kon tumm"),
+                // prefer topical FAQs whose question shares a concept with its answer over tangential mentions.
+                let topicalOverlap = false;
+                doc.qConcepts.forEach((tag) => {
+                    if (doc.aConcepts.has(tag)) topicalOverlap = true;
+                });
+                if (topicalOverlap) {
+                    rawScore += 0.04;
+                }
             }
         }
 
@@ -741,6 +776,19 @@ export function searchFaqMatches(
             questionPrecision < 0.45
         ) {
             rawScore = Math.min(rawScore, 0.42);
+        }
+
+        // Guard against scattered single-syllable bag-of-words collisions on multi-word off-topic
+        // queries (e.g. "Hà Nội ở đâu" accidentally hitting "Hà Lăng ... nơi ... ở đâu") when there
+        // is zero domain-concept match, zero contiguous bigram match, and low question precision.
+        if (
+            conceptHits === 0 &&
+            qUniqueTokens.length >= 2 &&
+            qBigramHits === 0 &&
+            aBigramHits === 0 &&
+            questionPrecision < 0.25
+        ) {
+            rawScore = Math.min(rawScore, 0.48);
         }
 
         // Smooth monotonic compression into (0, 0.95) so higher lexical precision always wins ties

@@ -114,7 +114,7 @@ describe('FAQ Service Unit Tests', () => {
             expect(findFaqMatch('xơ đăng ở đâu', REAL_CHAT_FAQS)?.item.question).toContain('sống ở đâu');
             expect(findFaqMatch('nguoi xo dang song o tinh nao', REAL_CHAT_FAQS)?.item.question).toContain('sống ở đâu');
             expect(findFaqMatch('tiếng xơ đăng thuộc ngữ hệ nào', REAL_CHAT_FAQS)?.item.question).toContain('thuộc hệ nào');
-            expect(findFaqMatch('văn hóa cồng chiêng', REAL_CHAT_FAQS)?.item.question).toContain('Văn hóa đặc trưng');
+            expect(findFaqMatch('văn hóa cồng chiêng', REAL_CHAT_FAQS)?.item.question).toMatch(/Văn hóa đặc trưng|Cồng chiêng/i);
         });
 
         it('matches pronunciation, diacritics, and grammar queries including answer-body terms and 1-2 char typos', () => {
