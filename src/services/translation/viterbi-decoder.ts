@@ -109,7 +109,7 @@ export function lookupPhraseCandidates(
         return { tier: 'exact', candidates: exactHit };
     }
 
-    // Tier 2: Token-local internal hyphen folding (e.g. pơ-tă <-> pơtă, bidirectional!)
+    // Tier 2: Token-local internal hyphen folding (hyphenated <-> unhyphenated, bidirectional!)
     const hyphenKey = foldInternalHyphens(exactKey);
     if (hyphenKey) {
         const hyphenHit =
@@ -405,8 +405,13 @@ function decodeClauseViterbi(
     // Build incoming lattice edges grouped by endWord (1..L)
     const edgesEndingAt: LatticeCandidateEdge[][] = Array.from({ length: L + 1 }, () => []);
 
+    // Track best single-word edge score at each position so multi-word induced phrases can be
+    // scored directly against the competing single-word composition (preventing both under-scoring
+    // against high-prior singles and over-swallowing against explicit dictionary phrases).
+    const bestSingleScore = new Float64Array(L).fill(-0.2);
+
+    // Pass A: Protected spans & single-word edges (span === 1)
     for (let i = 0; i < L; i += 1) {
-        // If i starts a protected span, emit ONLY the protected passthrough edge for that span
         const prot = protectedStartMap.get(i);
         if (prot) {
             const phrase = words
@@ -429,10 +434,165 @@ function decodeClauseViterbi(
 
         if (protectedCovered[i]) continue;
 
-        let anySpanMatchedAtI = false;
+        const phrase = words[i].text;
+        const lookup = lookupPhraseCandidates(phrase, direction, index);
+        let matchedSingle = false;
 
-        for (let span = 1; span <= maxN && i + span <= L; span += 1) {
-            // Do not allow an edge to cross into a protected span
+        if (lookup && lookup.candidates.length > 0) {
+            matchedSingle = true;
+            const folded =
+                asciiVietClause && lookup.tier === 'exact' && !isTitleCaseWord(phrase)
+                    ? tables.folded.get(clauseNormTokens[i])
+                    : undefined;
+            const exactTargets = folded && new Set(lookup.candidates.map((cand) => cand.targetKey));
+            const candidates = lookup.candidates.map((cand) => ({ cand, tier: lookup.tier }));
+            for (const cand of folded ?? []) {
+                if (!exactTargets?.has(cand.targetKey)) candidates.push({ cand, tier: 'folded' });
+            }
+            const isAmbiguous = candidates.length > 1;
+            const compareSpellings =
+                asciiVietClause && candidates.some(({ tier }) => tier === 'folded');
+            const spellingFrequency = compareSpellings
+                ? Math.max(
+                      ...candidates.map(({ cand }) => sourceLm.unigramCounts.get(cand.sourceKey) ?? 0)
+                  )
+                : 0;
+            const excessScale = L - 1 <= 1 ? 0.04 : 3;
+            const scoredCands = candidates.map(({ cand, tier }) => {
+                const ctxScore = isAmbiguous
+                    ? computeClauseContextScore(phrase, cand, clauseNormTokens, direction, index)
+                    : 0;
+                const totalSenseScore = cand.basePrior + ctxScore;
+                const compressedSense =
+                    totalSenseScore <= 8
+                        ? totalSenseScore
+                        : 8 + excessScale * Math.log1p((totalSenseScore - 8) / excessScale);
+                const asciiSourcePrior =
+                    spellingFrequency > 0
+                        ? 3 *
+                          Math.log(
+                              ((sourceLm.unigramCounts.get(cand.sourceKey) ?? 0) + 1) /
+                                  (spellingFrequency + 1)
+                          )
+                        : 0;
+                const tierScore =
+                    asciiVietClause && tier === 'folded' ? 5.85 : TIER_PER_TOKEN_SCORE[tier];
+                const wordScore =
+                    tierScore + Math.max(-2.5, compressedSense) * 0.42 + asciiSourcePrior;
+                return { cand, tier, wordScore };
+            });
+
+            scoredCands.sort((a, b) => {
+                const diff = b.wordScore - a.wordScore;
+                if (Math.abs(diff) > 0.1) return diff;
+                if (a.cand.isIdentity !== b.cand.isIdentity) return a.cand.isIdentity ? 1 : -1;
+                if (a.cand.hasAudio !== b.cand.hasAudio) return a.cand.hasAudio ? -1 : 1;
+                if (Math.abs(diff) > 1e-6) return diff;
+                return a.cand.corpusOrder - b.cand.corpusOrder;
+            });
+
+            const rankedAll = scoredCands.map((s) => s.cand);
+            const topK = scoredCands.slice(0, TOP_K_SENSES_PER_EDGE);
+            for (let k = 0; k < topK.length; k += 1) {
+                const { cand, tier, wordScore } = topK[k];
+                let internalLm = 0;
+                if (cand.targetTokens.length > 1) {
+                    for (let t = 1; t < cand.targetTokens.length; t += 1) {
+                        internalLm += targetLm.logBigram(
+                            cand.targetTokens[t - 1],
+                            cand.targetTokens[t]
+                        );
+                    }
+                    internalLm = (internalLm / (cand.targetTokens.length - 1)) * 0.12;
+                }
+
+                const localScore = wordScore + internalLm;
+                if (localScore > bestSingleScore[i]) bestSingleScore[i] = localScore;
+
+                const casedTarget = preserveInitialCase(phrase, cand.targetText);
+                const alts = buildAlternativesForCandidate(
+                    phrase,
+                    casedTarget,
+                    rankedAll,
+                    direction,
+                    index
+                );
+
+                edgesEndingAt[i + 1].push({
+                    startWord: i,
+                    endWord: i + 1,
+                    sourcePhrase: phrase,
+                    targetText: casedTarget,
+                    targetTokens: cand.targetTokens,
+                    matched: true,
+                    tier,
+                    entry: cand.entry,
+                    localScore,
+                    alternatives: alts
+                });
+            }
+        } else {
+            // Tier 7: Corpus-induced single-word alignment for words appearing in bilingual
+            // examples without a standalone headword entry
+            const singleKey = clauseNormTokens[i];
+            const induced = singleKey
+                ? index.alignment.getInducedBestTarget(direction, singleKey)
+                : null;
+            if (induced && induced.targetToken !== singleKey) {
+                const casedTarget = preserveInitialCase(phrase, induced.targetToken);
+                const alts = index.alignment
+                    .getTopTargets(direction, singleKey, 4)
+                    .filter((t) => t.targetToken !== induced.targetToken && t.score.coocCount >= 2)
+                    .map((t) => t.targetToken);
+
+                const inducedSenseBonus =
+                    (induced.score.bidirectional * 3.0 + induced.score.forwardProb * 1.5) * 0.42;
+                const localScore = TIER_PER_TOKEN_SCORE.induced + inducedSenseBonus;
+                if (localScore > bestSingleScore[i]) bestSingleScore[i] = localScore;
+
+                edgesEndingAt[i + 1].push({
+                    startWord: i,
+                    endWord: i + 1,
+                    sourcePhrase: phrase,
+                    targetText: casedTarget,
+                    targetTokens: [induced.targetToken],
+                    matched: true,
+                    tier: 'induced',
+                    localScore,
+                    alternatives: alts.length > 0 ? alts : undefined
+                });
+                matchedSingle = true;
+            }
+        }
+
+        if (!matchedSingle) {
+            edgesEndingAt[i + 1].push({
+                startWord: i,
+                endWord: i + 1,
+                sourcePhrase: phrase,
+                targetText: phrase,
+                targetTokens: tokenizeNormalizedWords(phrase),
+                matched: false,
+                tier: 'oov',
+                localScore: -0.2
+            });
+        }
+    }
+
+    // Pass B1: Explicit multi-word dictionary edges (span = 2..maxN).
+    // Track best explicit 2-word local score per start position and all explicit multi-word spans
+    // so Pass B2 benchmarks 3-word induced phrases cleanly and NEVER tears apart an overlapping
+    // explicit multi-word dictionary phrase.
+    const bestExplicit2Score = new Float64Array(L);
+    bestExplicit2Score.fill(-Infinity);
+    const spanStride = maxN + 1;
+    const hasExplicitSpan = new Set<number>();
+    const explicitMultiSpans: Array<{ start: number; end: number }> = [];
+
+    for (let i = 0; i < L; i += 1) {
+        if (protectedCovered[i]) continue;
+
+        for (let span = 2; span <= maxN && i + span <= L; span += 1) {
             if (protectedCovered[i + span - 1]) break;
 
             const phrase = words
@@ -441,144 +601,196 @@ function decodeClauseViterbi(
                 .join(' ');
 
             const lookup = lookupPhraseCandidates(phrase, direction, index);
-            if (lookup && lookup.candidates.length > 0) {
-                anySpanMatchedAtI = true;
-                const folded = asciiVietClause && lookup.tier === 'exact' && !isTitleCaseWord(phrase)
+            if (!lookup || lookup.candidates.length === 0) continue;
+
+            hasExplicitSpan.add(i * spanStride + span);
+            explicitMultiSpans.push({ start: i, end: i + span });
+
+            const folded =
+                asciiVietClause && lookup.tier === 'exact' && !isTitleCaseWord(phrase)
                     ? tables.folded.get(clauseNormTokens.slice(i, i + span).join(' '))
                     : undefined;
-                const exactTargets = folded && new Set(lookup.candidates.map((cand) => cand.targetKey));
-                const candidates = lookup.candidates.map((cand) => ({ cand, tier: lookup.tier }));
-                for (const cand of folded ?? []) {
-                    if (!exactTargets?.has(cand.targetKey)) candidates.push({ cand, tier: 'folded' });
+            const exactTargets =
+                folded && new Set(lookup.candidates.map((cand) => cand.targetKey));
+            const candidates = lookup.candidates.map((cand) => ({ cand, tier: lookup.tier }));
+            for (const cand of folded ?? []) {
+                if (!exactTargets?.has(cand.targetKey)) {
+                    candidates.push({ cand, tier: 'folded' });
                 }
-                const isAmbiguous = candidates.length > 1;
-                // Compare folded spellings by corpus usage as well as their translation priors.
-                const compareSpellings = asciiVietClause && span === 1 && candidates.some(({ tier }) => tier === 'folded');
-                const spellingFrequency = compareSpellings
-                    ? Math.max(...candidates.map(({ cand }) => sourceLm.unigramCounts.get(cand.sourceKey) ?? 0))
+            }
+            const isAmbiguous = candidates.length > 1;
+            const excessScale = L - span <= 1 ? 0.04 : 3;
+            const scoredCands = candidates.map(({ cand, tier }) => {
+                const ctxScore = isAmbiguous
+                    ? computeClauseContextScore(phrase, cand, clauseNormTokens, direction, index)
                     : 0;
-                // Keep the tail monotonic while limiting co-occurrence evidence from a single context token.
-                const excessScale = L - span <= 1 ? 0.04 : 3;
-                const scoredCands = candidates.map(({ cand, tier }) => {
-                    const ctxScore = isAmbiguous
-                        ? computeClauseContextScore(phrase, cand, clauseNormTokens, direction, index)
-                        : 0;
-                    const totalSenseScore = cand.basePrior + ctxScore;
-                    const compressedSense = totalSenseScore <= 8
+                const totalSenseScore = cand.basePrior + ctxScore;
+                const compressedSense =
+                    totalSenseScore <= 8
                         ? totalSenseScore
                         : 8 + excessScale * Math.log1p((totalSenseScore - 8) / excessScale);
-                    const asciiSourcePrior = spellingFrequency > 0
-                        ? 3 * Math.log(((sourceLm.unigramCounts.get(cand.sourceKey) ?? 0) + 1) / (spellingFrequency + 1))
-                        : 0;
-                    const tierScore = asciiVietClause && tier === 'folded' ? 5.85 : TIER_PER_TOKEN_SCORE[tier];
-                    const wordScore = tierScore + Math.max(-2.5, compressedSense) * 0.42 + asciiSourcePrior;
-                    return { cand, tier, wordScore };
-                });
+                const tierScore =
+                    asciiVietClause && tier === 'folded' ? 5.85 : TIER_PER_TOKEN_SCORE[tier];
+                const wordScore = tierScore + Math.max(-2.5, compressedSense) * 0.42;
+                return { cand, tier, wordScore };
+            });
 
-                scoredCands.sort((a, b) => {
-                    const diff = b.wordScore - a.wordScore;
-                    if (Math.abs(diff) > 0.1) return diff;
-                    if (a.cand.isIdentity !== b.cand.isIdentity) return a.cand.isIdentity ? 1 : -1;
-                    if (a.cand.hasAudio !== b.cand.hasAudio) return a.cand.hasAudio ? -1 : 1;
-                    if (Math.abs(diff) > 1e-6) return diff;
-                    return a.cand.corpusOrder - b.cand.corpusOrder;
-                });
+            scoredCands.sort((a, b) => {
+                const diff = b.wordScore - a.wordScore;
+                if (Math.abs(diff) > 0.1) return diff;
+                if (a.cand.isIdentity !== b.cand.isIdentity) return a.cand.isIdentity ? 1 : -1;
+                if (a.cand.hasAudio !== b.cand.hasAudio) return a.cand.hasAudio ? -1 : 1;
+                if (Math.abs(diff) > 1e-6) return diff;
+                return a.cand.corpusOrder - b.cand.corpusOrder;
+            });
 
-                const rankedAll = scoredCands.map((s) => s.cand);
-                const topK = scoredCands.slice(0, TOP_K_SENSES_PER_EDGE);
-                for (let k = 0; k < topK.length; k += 1) {
-                    const { cand, tier, wordScore } = topK[k];
-                    // Attested source bigrams strengthen a dictionary phrase against its individual words.
-                    let cohesionBonus = 0;
-                    if (span > 1) {
-                        const sourceTokens = cand.sourceKey.split(' ');
-                        const copiesSourceWord = sourceTokens.includes(cand.targetKey);
-                        const strongMatch = tier === 'exact' || asciiVietClause;
-                        const bonusPerJoin = strongMatch ? (copiesSourceWord ? 1.55 : 3.1) : 0.95;
-                        cohesionBonus = (span - 1) * bonusPerJoin;
-                        for (let t = 1; strongMatch && !copiesSourceWord && t < sourceTokens.length; t += 1) {
-                            const count = sourceLm.bigramCounts.get(`${sourceTokens[t - 1]}\t${sourceTokens[t]}`) ?? 0;
-                            cohesionBonus += 1.2 * Math.log1p(count);
-                        }
+            const rankedAll = scoredCands.map((s) => s.cand);
+            const topK = scoredCands.slice(0, TOP_K_SENSES_PER_EDGE);
+            for (let k = 0; k < topK.length; k += 1) {
+                const { cand, tier, wordScore } = topK[k];
+                let cohesionBonus = 0;
+                const sourceTokens = cand.sourceKey.split(' ');
+                const copiesSourceWord = sourceTokens.includes(cand.targetKey);
+                const strongMatch = tier === 'exact' || asciiVietClause;
+                const bonusPerJoin = strongMatch ? (copiesSourceWord ? 1.55 : 3.1) : 0.95;
+                cohesionBonus = (span - 1) * bonusPerJoin;
+                for (
+                    let t = 1;
+                    strongMatch && !copiesSourceWord && t < sourceTokens.length;
+                    t += 1
+                ) {
+                    const count =
+                        sourceLm.bigramCounts.get(
+                            `${sourceTokens[t - 1]}\t${sourceTokens[t]}`
+                        ) ?? 0;
+                    cohesionBonus += 1.2 * Math.log1p(count);
+                }
+                let internalLm = 0;
+                if (cand.targetTokens.length > 1) {
+                    for (let t = 1; t < cand.targetTokens.length; t += 1) {
+                        internalLm += targetLm.logBigram(
+                            cand.targetTokens[t - 1],
+                            cand.targetTokens[t]
+                        );
                     }
-                    // Internal target fluency (length-normalized log unigram + internal bigrams)
+                    internalLm = (internalLm / (cand.targetTokens.length - 1)) * 0.12;
+                }
+
+                const localScore = span * wordScore + cohesionBonus + internalLm;
+                if (span === 2 && localScore > bestExplicit2Score[i]) {
+                    bestExplicit2Score[i] = localScore;
+                }
+
+                const casedTarget = preserveInitialCase(phrase, cand.targetText);
+                const alts = buildAlternativesForCandidate(
+                    phrase,
+                    casedTarget,
+                    rankedAll,
+                    direction,
+                    index
+                );
+
+                edgesEndingAt[i + span].push({
+                    startWord: i,
+                    endWord: i + span,
+                    sourcePhrase: phrase,
+                    targetText: casedTarget,
+                    targetTokens: cand.targetTokens,
+                    matched: true,
+                    tier,
+                    entry: cand.entry,
+                    localScore,
+                    alternatives: alts
+                });
+            }
+        }
+    }
+
+    // Pass B2: Decoder-only statistically induced 2..3-word bilingual phrases (symmetrized IBM1).
+    // Only admitted for spans without an explicit dictionary phrase AND not partially crossing or
+    // nested inside any explicit multi-word dictionary entry (strict containment such as a 3-word
+    // induced phrase wrapping a 2-word explicit phrase remains permitted and is benchmarked via
+    // compBase against the wrapped explicit composition).
+    if (tables.inducedPhrases.size > 0) {
+        const maxInducedSpan = Math.min(3, maxN);
+        for (let i = 0; i < L; i += 1) {
+            if (protectedCovered[i]) continue;
+            for (let span = 2; span <= maxInducedSpan && i + span <= L; span += 1) {
+                if (protectedCovered[i + span - 1]) break;
+                if (hasExplicitSpan.has(i * spanStride + span)) continue;
+
+                const end = i + span;
+                let crossesExplicit = false;
+                for (let eIdx = 0; eIdx < explicitMultiSpans.length; eIdx += 1) {
+                    const ex = explicitMultiSpans[eIdx];
+                    if (i < ex.end && ex.start < end && !(i <= ex.start && ex.end <= end)) {
+                        crossesExplicit = true;
+                        break;
+                    }
+                }
+                if (crossesExplicit) continue;
+
+                const phraseKey = clauseNormTokens.slice(i, i + span).join(' ');
+                const inducedList = tables.inducedPhrases.get(phraseKey);
+                if (!inducedList || inducedList.length === 0) continue;
+
+                let compBase = 0;
+                for (let k = i; k < i + span; k += 1) {
+                    compBase += bestSingleScore[k];
+                }
+                if (span === 3) {
+                    const leftSub = bestExplicit2Score[i] + bestSingleScore[i + 2];
+                    const rightSub = bestSingleScore[i] + bestExplicit2Score[i + 1];
+                    if (leftSub > compBase) compBase = leftSub;
+                    if (rightSub > compBase) compBase = rightSub;
+                }
+
+                const phrase = words
+                    .slice(i, i + span)
+                    .map((t) => t.text)
+                    .join(' ');
+
+                for (let idxInd = 0; idxInd < inducedList.length; idxInd += 1) {
+                    const ind = inducedList[idxInd];
                     let internalLm = 0;
-                    if (cand.targetTokens.length > 1) {
-                        for (let t = 1; t < cand.targetTokens.length; t += 1) {
-                            internalLm += targetLm.logBigram(cand.targetTokens[t - 1], cand.targetTokens[t]);
+                    if (ind.targetTokens.length > 1) {
+                        for (let t = 1; t < ind.targetTokens.length; t += 1) {
+                            internalLm += targetLm.logBigram(
+                                ind.targetTokens[t - 1],
+                                ind.targetTokens[t]
+                            );
                         }
-                        internalLm = (internalLm / (cand.targetTokens.length - 1)) * 0.12;
+                        internalLm = (internalLm / (ind.targetTokens.length - 1)) * 0.12;
                     }
 
-                    const localScore =
-                        span * wordScore + cohesionBonus + internalLm;
-
-                    const casedTarget = preserveInitialCase(phrase, cand.targetText);
-                    const alts = buildAlternativesForCandidate(
-                        phrase,
-                        casedTarget,
-                        rankedAll,
-                        direction,
-                        index
+                    // Bounded corpus-evidence margin (strictly independent of NULL count so
+                    // Viterbi is never incentivized to drop extra words!)
+                    const evidenceMargin = Math.min(
+                        2.6,
+                        0.6 +
+                            1.1 * Math.max(0, ind.extractionRate - 0.5) +
+                            0.4 * Math.min(3, Math.log1p(ind.count)) +
+                            0.65 * ind.coreLexScore
                     );
+                    const localScore = compBase + evidenceMargin + internalLm;
+                    const casedTarget = preserveInitialCase(phrase, ind.targetPhrase);
+                    const alts = inducedList
+                        .filter((other) => other.targetPhrase !== ind.targetPhrase)
+                        .map((other) => preserveInitialCase(phrase, other.targetPhrase));
 
                     edgesEndingAt[i + span].push({
                         startWord: i,
                         endWord: i + span,
                         sourcePhrase: phrase,
                         targetText: casedTarget,
-                        targetTokens: cand.targetTokens,
-                        matched: true,
-                        tier,
-                        entry: cand.entry,
-                        localScore,
-                        alternatives: alts
-                    });
-                }
-            } else if (span === 1) {
-                // Tier 7: Corpus-induced single-word alignment for words appearing in bilingual
-                // examples without a standalone headword entry (e.g. VOV4 function words in examples)
-                const singleKey = cleanPhraseKey(phrase);
-                const induced = singleKey ? index.alignment.getInducedBestTarget(direction, singleKey) : null;
-                if (induced && induced.targetToken !== singleKey) {
-                    const casedTarget = preserveInitialCase(phrase, induced.targetToken);
-                    const alts = index.alignment
-                        .getTopTargets(direction, singleKey, 4)
-                        .filter((t) => t.targetToken !== induced.targetToken && t.score.coocCount >= 2)
-                        .map((t) => t.targetToken);
-
-                    const inducedSenseBonus =
-                        (induced.score.bidirectional * 3.0 + induced.score.forwardProb * 1.5) * 0.42;
-
-                    edgesEndingAt[i + 1].push({
-                        startWord: i,
-                        endWord: i + 1,
-                        sourcePhrase: phrase,
-                        targetText: casedTarget,
-                        targetTokens: [induced.targetToken],
+                        targetTokens: ind.targetTokens,
                         matched: true,
                         tier: 'induced',
-                        localScore: TIER_PER_TOKEN_SCORE.induced + inducedSenseBonus,
+                        localScore,
                         alternatives: alts.length > 0 ? alts : undefined
                     });
-                    anySpanMatchedAtI = true;
                 }
             }
-        }
-
-        // Always keep an OOV fallback edge for single token so the lattice is always connected
-        if (!anySpanMatchedAtI || edgesEndingAt[i + 1].every((e) => e.startWord !== i)) {
-            const singleWord = words[i].text;
-            edgesEndingAt[i + 1].push({
-                startWord: i,
-                endWord: i + 1,
-                sourcePhrase: singleWord,
-                targetText: singleWord,
-                targetTokens: tokenizeNormalizedWords(singleWord),
-                matched: false,
-                tier: 'oov',
-                localScore: -0.2
-            });
         }
     }
 

@@ -111,11 +111,27 @@ export interface InducedLexiconEntry {
     score: AlignmentScore;
 }
 
+export interface InducedPhraseEntry {
+    sourcePhrase: string;
+    targetPhrase: string;
+    sourceTokens: string[];
+    targetTokens: string[];
+    count: number;
+    sourceDocFreq: number;
+    extractionRate: number;
+    coreLexScore: number;
+    hasNullBoundary: boolean;
+    minOmittedNullProb: number;
+}
+
 export interface AlignmentModel {
     pairCount: number;
+    phraseInductionMs?: number;
     getScore(direction: SearchDirection, sourceToken: string, targetToken: string): AlignmentScore | null;
+    getNullProb(direction: SearchDirection, sourceToken: string): number;
     getTopTargets(direction: SearchDirection, sourceToken: string, limit?: number): InducedLexiconEntry[];
     getInducedBestTarget(direction: SearchDirection, sourceToken: string): InducedLexiconEntry | null;
+    getInducedPhrases(direction: SearchDirection): InducedPhraseEntry[];
     getTokenContextAffinity(
         direction: SearchDirection,
         sourceToken: string,
@@ -130,6 +146,7 @@ export interface DirectionalPhraseTables {
     preglottal?: Map<string, SenseCandidate[]>;
     dialect?: Map<string, SenseCandidate[]>;
     denasal?: Map<string, SenseCandidate[]>;
+    inducedPhrases: Map<string, InducedPhraseEntry[]>;
     folded: Map<string, SenseCandidate[]>;
     senses: Map<string, string[]>;
     maxWords: number;

@@ -103,10 +103,29 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
             for (const relPath of filesToAudit) {
                 const fullPath = path.join(REPO_ROOT, relPath);
                 const source = fs.readFileSync(fullPath, 'utf8');
-                // Strip comments before scanning for code-level Map literals while keeping prompt strings
                 for (const rule of forbiddenPatterns) {
                     expect(source, `${relPath} violated rule: ${rule.label}`).not.toMatch(rule.regex);
                 }
+            }
+
+            // Strict lexical-purity check across all translation engine modules:
+            // ZERO hardcoded Vietnamese/Xơ Đăng polite/greeting/pronoun vocabulary literals.
+            const engineModules = [
+                'src/services/translation/types.ts',
+                'src/services/translation/normalizer.ts',
+                'src/services/translation/alignment-model.ts',
+                'src/services/translation/corpus-index.ts',
+                'src/services/translation/tm-engine.ts',
+                'src/services/translation/viterbi-decoder.ts'
+            ];
+            const forbiddenEngineLiterals =
+                /['"`](?:xin|chào|xin\s+chào|cảm\s+ơn|xin\s+cảm\s+ơn|kôh|mơnê|pa|bố|hngêi|tơpla)['"`]/i;
+            for (const relPath of engineModules) {
+                const source = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+                expect(
+                    source,
+                    `${relPath} must not contain hardcoded Vietnamese/Xơ Đăng lexical literals`
+                ).not.toMatch(forbiddenEngineLiterals);
             }
         });
 
@@ -528,8 +547,65 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
         });
 
         it('QA-010 retains strong contextual sense evidence above the previous ceiling', () => {
-            const result = translateText('gá ối a hngêi', 'ethnic_to_viet', fullCorpus);
-            expect(result.segments.find((segment) => segment.source === 'ối')?.target).toBe('ở');
+            // Real-corpus check: "gá ối a hngêi" cleanly renders "nó ở nhà" (induced "ối a hngêi -> ở nhà")
+            const realResult = translateText('gá ối a hngêi', 'ethnic_to_viet', fullCorpus);
+            expect(realResult.translatedText).toBe('nó ở nhà');
+
+            // Controlled WSD tail check above the compression knee (basePrior >= 8 for both senses):
+            // Sense A appears with context "ctxA" across multiple examples while Sense B has slightly
+            // earlier corpusOrder & higher raw basePrior via "ctxB". Context "ctxA" MUST push Sense A
+            // above Sense B in the >8 logarithmic tail (a hard cap at 8 would tie and pick Sense B).
+            const wsdTailCorpus: DictionaryEntry[] = [
+                {
+                    ethnic: 'tok',
+                    viet: 'senseB',
+                    exampleEthnic: 'tok p1 m1 ctxb',
+                    exampleViet: 'senseB b1 n1 cb'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseB',
+                    exampleEthnic: 'ctxb p2 tok m2',
+                    exampleViet: 'cb b2 senseB n2'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseB',
+                    exampleEthnic: 'p3 tok m3 ctxb',
+                    exampleViet: 'b3 senseB n3 cb'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseB',
+                    exampleEthnic: 'ctxb m4 p4 tok',
+                    exampleViet: 'cb n4 b4 senseB'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseA',
+                    exampleEthnic: 'tok r1 u1 ctxa',
+                    exampleViet: 'senseA a1 v1 ca'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseA',
+                    exampleEthnic: 'ctxa r2 tok u2',
+                    exampleViet: 'ca a2 senseA v2'
+                },
+                {
+                    ethnic: 'tok',
+                    viet: 'senseA',
+                    exampleEthnic: 'r3 tok u3 ctxa',
+                    exampleViet: 'a3 senseA v3 ca'
+                },
+                { ethnic: 'ctxa', viet: 'ca' },
+                { ethnic: 'ctxb', viet: 'cb' },
+                { ethnic: 'mid', viet: 'middle' }
+            ];
+            const wsdResult = translateText('ctxa mid tok', 'ethnic_to_viet', wsdTailCorpus);
+            expect(wsdResult.segments.find((segment) => segment.source === 'tok')?.target).toBe(
+                'senseA'
+            );
         });
 
         it('QA-012 normalizes display capitalization and keeps an attested phrase together inside a clause', () => {
@@ -796,6 +872,150 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
             const idx = getCorpusIndex(corpus);
             const sc = idx.alignment.getScore('viet_to_ethnic', 'lặp', 'rep');
             expect(sc?.coocCount).toBe(1);
+        });
+    });
+
+    describe('8. Statistical Bilingual Phrase Table Induction & Calibrated NULL-Alignment (0% Hardcode)', () => {
+        it('induces NULL-boundary phrase compression purely statistically on a nonsensical conlang while preserving content usage', () => {
+            // Completely synthetic language with zero Vietnamese or Xơ Đăng vocabulary.
+            // "blorp" is a real content word ("glim"), but is dropped before "zax" and "kex"
+            // across bilingual examples. There is NO explicit "blorp zax" dictionary headword.
+            const conlang: DictionaryEntry[] = [
+                { viet: 'blorp', ethnic: 'glim', exampleViet: 'blorp hme', exampleEthnic: 'glim hme' },
+                { viet: 'zax', ethnic: 'quux', exampleViet: 'blorp zax foo', exampleEthnic: 'quux bar' },
+                { viet: 'foo', ethnic: 'bar', exampleViet: 'blorp zax plin', exampleEthnic: 'quux vorp' },
+                { viet: 'plin', ethnic: 'vorp', exampleViet: 'blorp zax dax', exampleEthnic: 'quux krel' },
+                { viet: 'kex', ethnic: 'narn', exampleViet: 'blorp kex foo', exampleEthnic: 'narn bar' },
+                { viet: 'dax', ethnic: 'krel', exampleViet: 'blorp kex plin', exampleEthnic: 'narn vorp' },
+                { viet: 'mox', ethnic: 'wip', exampleViet: 'blorp kex dax', exampleEthnic: 'narn krel' },
+                { viet: 'vex', ethnic: 'zul', exampleViet: 'blorp mox', exampleEthnic: 'glim wip' },
+                { viet: 'tov', ethnic: 'bren', exampleViet: 'dax plin', exampleEthnic: 'krel vorp' }
+            ];
+
+            const index = getCorpusIndex(conlang);
+            const pNullBlorp = index.alignment.getNullProb('viet_to_ethnic', 'blorp');
+            const pNullZax = index.alignment.getNullProb('viet_to_ethnic', 'zax');
+            expect(pNullBlorp).toBeGreaterThan(0.35);
+            expect(pNullZax).toBeLessThan(0.25);
+
+            const induced = index.alignment.getInducedPhrases('viet_to_ethnic');
+            const blorpZax = induced.find((p) => p.sourcePhrase === 'blorp zax');
+            expect(blorpZax).toBeDefined();
+            expect(blorpZax?.targetPhrase).toBe('quux');
+            expect(blorpZax?.hasNullBoundary).toBe(true);
+            expect(blorpZax?.count).toBeGreaterThanOrEqual(3);
+
+            // Statistically induced phrase beats naive single-word split ("glim quux")
+            const phraseRes = translateText('blorp zax', 'viet_to_ethnic', conlang);
+            expect(phraseRes.translatedText).toBe('quux');
+            expect(phraseRes.mode).toBe('phrase');
+            expect(phraseRes.segments[0]?.matchTier).toBe('induced');
+
+            // Works when embedded inside a novel multi-word sentence
+            const embeddedRes = translateText('blorp zax mox', 'viet_to_ethnic', conlang);
+            expect(embeddedRes.translatedText).toBe('quux wip');
+
+            // Negative controls: content uses of "blorp" MUST NOT be deleted
+            expect(translateText('blorp hme', 'viet_to_ethnic', conlang).translatedText).toBe('glim hme');
+            expect(translateText('blorp mox', 'viet_to_ethnic', conlang).translatedText).toBe('glim wip');
+            expect(translateText('blorp vex', 'viet_to_ethnic', conlang).translatedText).toBe('glim zul');
+        });
+
+        it('induces polite greeting/gratitude phrases purely from bilingual examples without explicit headwords or hardcoding', () => {
+            const fullCorpus = loadFullCorpus();
+            const politeExamples: DictionaryEntry[] = [
+                { ethnic: 'kôh', viet: 'chào', exampleViet: 'Xin chào anh!', exampleEthnic: 'Kôh kơ eh!' },
+                { ethnic: 'kôh', viet: 'chào', exampleViet: 'Xin chào em!', exampleEthnic: 'Kôh kơ o!' },
+                { ethnic: 'kôh', viet: 'chào', exampleViet: 'Xin chào mẹ!', exampleEthnic: 'Kôh kơ nôu!' },
+                { ethnic: 'mơnê', viet: 'cảm ơn', exampleViet: 'Xin cảm ơn anh!', exampleEthnic: 'Mơnê kơ eh!' },
+                { ethnic: 'mơnê', viet: 'cảm ơn', exampleViet: 'Xin cảm ơn em!', exampleEthnic: 'Mơnê kơ o!' },
+                { ethnic: 'mơnê', viet: 'cảm ơn', exampleViet: 'Xin cảm ơn mẹ!', exampleEthnic: 'Mơnê kơ nôu!' }
+            ];
+            const augmented = [...fullCorpus, ...politeExamples];
+
+            // 2-word & 3-word polite expressions induced purely from examples (NO "pa kôh" / "pa mơnê")
+            const helloRes = translateText('xin chào', 'viet_to_ethnic', augmented);
+            expect(helloRes.translatedText).toBe('kôh');
+            expect(helloRes.segments[0]?.matchTier).toBe('induced');
+
+            const thanksRes = translateText('xin cảm ơn', 'viet_to_ethnic', augmented);
+            expect(thanksRes.translatedText).toBe('mơnê');
+            expect(thanksRes.segments[0]?.matchTier).toBe('induced');
+
+            // Exact TM and compositional content requests remain 100% protected
+            expect(translateText('xin cơm', 'viet_to_ethnic', augmented).translatedText).toBe('pa hme');
+            expect(translateText('xin tiền', 'viet_to_ethnic', augmented).translatedText).toBe('pa líên');
+            expect(translateText('con tôi', 'viet_to_ethnic', augmented).translatedText).toBe('kúên á');
+        }, 15000);
+
+        it('enforces explicit dictionary > exact TM > induced phrase precedence, protects overlapping dictionary spans, and blocks copied-content deletion', () => {
+            // 1. Explicit dictionary entry on the same span ALWAYS overrides an induced phrase
+            const corpusWithDictOverride: DictionaryEntry[] = [
+                { viet: 'blorp', ethnic: 'glim', exampleViet: 'blorp hme', exampleEthnic: 'glim hme' },
+                { viet: 'zax', ethnic: 'quux', exampleViet: 'blorp zax foo', exampleEthnic: 'quux bar' },
+                { viet: 'foo', ethnic: 'bar', exampleViet: 'blorp zax plin', exampleEthnic: 'quux vorp' },
+                { viet: 'plin', ethnic: 'vorp', exampleViet: 'blorp zax dax', exampleEthnic: 'quux krel' },
+                { viet: 'kex', ethnic: 'narn', exampleViet: 'blorp kex foo', exampleEthnic: 'narn bar' },
+                { viet: 'dax', ethnic: 'krel', exampleViet: 'blorp kex plin', exampleEthnic: 'narn vorp' },
+                { viet: 'mox', ethnic: 'wip', exampleViet: 'blorp kex dax', exampleEthnic: 'narn krel' },
+                // Explicit dictionary entry for "blorp zax" must ALWAYS override induced "quux"
+                { viet: 'blorp zax', ethnic: 'explicit_target' }
+            ];
+
+            const dictIndex = getCorpusIndex(corpusWithDictOverride);
+            expect(dictIndex.vietTables.inducedPhrases.get('blorp zax')).toBeUndefined();
+
+            const direct = translateText('blorp zax', 'viet_to_ethnic', corpusWithDictOverride);
+            expect(direct.mode).toBe('exact');
+            expect(direct.translatedText).toBe('explicit_target');
+
+            const inClause = translateText('blorp zax mox', 'viet_to_ethnic', corpusWithDictOverride);
+            expect(inClause.translatedText).toBe('explicit_target wip');
+            expect(inClause.segments[0]?.matchTier).toBe('exact');
+
+            // 2. Copied unaligned content token appearing >= 3 times must STILL be blocked by Lost-Translation Guard
+            const copiedContentCorpus: DictionaryEntry[] = [
+                { viet: 'blorp', ethnic: 'glim', exampleViet: 'blorp hme foo', exampleEthnic: 'glim hme bar' },
+                { viet: 'foo', ethnic: 'bar', exampleViet: 'blorp hme plin', exampleEthnic: 'glim hme vorp' },
+                { viet: 'plin', ethnic: 'vorp', exampleViet: 'blorp hme dax', exampleEthnic: 'glim hme krel' },
+                { viet: 'dax', ethnic: 'krel', exampleViet: 'dax plin', exampleEthnic: 'krel vorp' }
+            ];
+            const copiedIdx = getCorpusIndex(copiedContentCorpus);
+            expect(
+                copiedIdx.alignment
+                    .getInducedPhrases('viet_to_ethnic')
+                    .some((p) => p.sourcePhrase === 'blorp hme' && p.targetPhrase === 'glim')
+            ).toBe(false);
+            expect(translateText('blorp hme', 'viet_to_ethnic', copiedContentCorpus).translatedText).toBe(
+                'glim hme'
+            );
+
+            // 3. Exact TM hit takes precedence over an induced phrase when no explicit headword exists
+            const corpusWithTmOverride: DictionaryEntry[] = [
+                { viet: 'blorp', ethnic: 'glim', exampleViet: 'blorp zax', exampleEthnic: 'exact_tm_target' },
+                { viet: 'zax', ethnic: 'quux', exampleViet: 'blorp zax foo', exampleEthnic: 'quux bar' },
+                { viet: 'foo', ethnic: 'bar', exampleViet: 'blorp zax plin', exampleEthnic: 'quux vorp' },
+                { viet: 'plin', ethnic: 'vorp', exampleViet: 'blorp zax dax', exampleEthnic: 'quux krel' },
+                { viet: 'kex', ethnic: 'narn', exampleViet: 'blorp kex foo', exampleEthnic: 'narn bar' },
+                { viet: 'dax', ethnic: 'krel', exampleViet: 'blorp kex plin', exampleEthnic: 'narn vorp' },
+                { viet: 'mox', ethnic: 'wip', exampleViet: 'blorp kex dax', exampleEthnic: 'narn krel' }
+            ];
+            const tmHit = translateText('blorp zax', 'viet_to_ethnic', corpusWithTmOverride);
+            expect(tmHit.mode).toBe('memory');
+            expect(tmHit.translatedText).toBe('exact_tm_target');
+
+            // 4. Real-corpus regression guards: induced phrases must neither displace overlapping
+            // explicit multi-word dictionary entries nor delete content nouns/verbs
+            const fullCorpus = loadFullCorpus();
+            expect(translateText('Làm nhà dài hôm nay', 'viet_to_ethnic', fullCorpus).translatedText).toBe(
+                'Pro rơpóng hai kố'
+            );
+            expect(
+                translateText('xo lóang khuih to ếu hai kố', 'ethnic_to_viet', fullCorpus).translatedText
+            ).toContain('gậy');
+            expect(
+                translateText('á bá kơpén hai kố', 'ethnic_to_viet', fullCorpus).translatedText
+            ).toContain('quấn');
         });
     });
 });

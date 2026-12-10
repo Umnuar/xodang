@@ -622,6 +622,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
     const vietTables: DirectionalPhraseTables = {
         exact: new Map(),
         hyphen: new Map(),
+        inducedPhrases: new Map(),
         folded: new Map(),
         senses: new Map(),
         maxWords: 1
@@ -633,6 +634,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
         preglottal: new Map(),
         dialect: new Map(),
         denasal: new Map(),
+        inducedPhrases: new Map(),
         folded: new Map(),
         senses: new Map(),
         maxWords: 1
@@ -817,6 +819,36 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
     // Score & rank all candidate senses purely from corpus statistics
     finalizeTables(vietTables, 'viet_to_ethnic', alignment, ethnicLm);
     finalizeTables(ethnicTables, 'ethnic_to_viet', alignment, vietLm);
+
+    // Populate statistically induced 2..3-word bilingual phrases (scoped below explicit dictionary
+    // entries; never overrides tables.exact, and kept decoder-only inside Viterbi lattice).
+    const populateInducedPhrases = (
+        tables: DirectionalPhraseTables,
+        direction: SearchDirection
+    ): void => {
+        const entries = alignment.getInducedPhrases(direction);
+        for (let i = 0; i < entries.length; i += 1) {
+            const item = entries[i];
+            if (tables.exact.has(item.sourcePhrase)) continue;
+            const wc = item.sourceTokens.length;
+            if (wc < 2 || wc > 3) continue;
+            if (wc > tables.maxWords) tables.maxWords = wc;
+
+            let bucket = tables.inducedPhrases.get(item.sourcePhrase);
+            if (!bucket) {
+                bucket = [item];
+                tables.inducedPhrases.set(item.sourcePhrase, bucket);
+            } else if (
+                bucket.length < 3 &&
+                !bucket.some((existing) => existing.targetPhrase === item.targetPhrase)
+            ) {
+                bucket.push(item);
+            }
+        }
+    };
+
+    populateInducedPhrases(vietTables, 'viet_to_ethnic');
+    populateInducedPhrases(ethnicTables, 'ethnic_to_viet');
 
     const built: CorpusIndex = {
         sourceLength: corpus.length,

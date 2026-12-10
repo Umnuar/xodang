@@ -1,5 +1,11 @@
 import type { SearchDirection } from '../dictionary.service';
-import type { AlignmentModel, AlignmentScore, InducedLexiconEntry, LanguageModel } from './types';
+import type {
+    AlignmentModel,
+    AlignmentScore,
+    InducedLexiconEntry,
+    InducedPhraseEntry,
+    LanguageModel
+} from './types';
 
 export interface BilingualSentenceTokens {
     viet: string[];
@@ -8,7 +14,9 @@ export interface BilingualSentenceTokens {
 }
 
 const MAX_EM_SENTENCE_LEN = 32;
+const MAX_PHRASE_SENTENCE_LEN = 20;
 const NULL_TOKEN_ID = 0;
+const PI_NULL = 0.15; // Calibrated IBM Model 1 NULL alignment prior used consistently in EM and Viterbi
 
 /**
  * Fast open-addressed integer hash table for (a, b) -> edgeId.
@@ -199,9 +207,12 @@ export function buildLanguageModel(sequences: string[][]): LanguageModel {
 export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): AlignmentModel {
     const emptyModel: AlignmentModel = {
         pairCount: 0,
+        phraseInductionMs: 0,
         getScore: () => null,
+        getNullProb: () => 0,
         getTopTargets: () => [],
         getInducedBestTarget: () => null,
+        getInducedPhrases: () => [],
         getTokenContextAffinity: () => 0
     };
 
@@ -379,25 +390,31 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
     const totalsV = new Float32Array(vSize);
     const iterations = numPairs <= 4000 ? 3 : 2;
 
-    // EM iterations for X -> V (ethnic -> viet)
+    // EM iterations for X -> V (ethnic -> viet) with calibrated NULL alignment prior PI_NULL
     for (let iter = 0; iter < iterations; iter += 1) {
         counts.fill(0);
         totalsX.fill(0);
         let c = 0;
         for (let p = 0; p < numPairs; p += 1) {
             const vLen = encodedV[p].length;
-            const xLen1 = encodedX[p].length + 1;
+            const xLen = encodedX[p].length;
+            const xLen1 = xLen + 1;
             const w = pairWeights[p];
+            const realPrior = (1 - PI_NULL) / xLen;
             for (let vi = 0; vi < vLen; vi += 1) {
-                let sum = 0;
-                for (let xi = 0; xi < xLen1; xi += 1) {
-                    sum += probX2V[flatX2V[c + xi]];
+                const nullEid = flatX2V[c];
+                let sum = PI_NULL * probX2V[nullEid];
+                for (let xi = 1; xi < xLen1; xi += 1) {
+                    sum += realPrior * probX2V[flatX2V[c + xi]];
                 }
                 if (sum > 0) {
-                    const scale = w / sum;
-                    for (let xi = 0; xi < xLen1; xi += 1) {
+                    const invSum = w / sum;
+                    const nullDelta = PI_NULL * probX2V[nullEid] * invSum;
+                    counts[nullEid] += nullDelta;
+                    totalsX[NULL_TOKEN_ID] += nullDelta;
+                    for (let xi = 1; xi < xLen1; xi += 1) {
                         const eid = flatX2V[c + xi];
-                        const delta = probX2V[eid] * scale;
+                        const delta = realPrior * probX2V[eid] * invSum;
                         counts[eid] += delta;
                         totalsX[edgeX[eid]] += delta;
                     }
@@ -412,25 +429,31 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         }
     }
 
-    // EM iterations for V -> X (viet -> ethnic)
+    // EM iterations for V -> X (viet -> ethnic) with calibrated NULL alignment prior PI_NULL
     for (let iter = 0; iter < iterations; iter += 1) {
         counts.fill(0);
         totalsV.fill(0);
         let c = 0;
         for (let p = 0; p < numPairs; p += 1) {
             const xLen = encodedX[p].length;
-            const vLen1 = encodedV[p].length + 1;
+            const vLen = encodedV[p].length;
+            const vLen1 = vLen + 1;
             const w = pairWeights[p];
+            const realPrior = (1 - PI_NULL) / vLen;
             for (let xi = 0; xi < xLen; xi += 1) {
-                let sum = 0;
-                for (let vi = 0; vi < vLen1; vi += 1) {
-                    sum += probV2X[flatV2X[c + vi]];
+                const nullEid = flatV2X[c];
+                let sum = PI_NULL * probV2X[nullEid];
+                for (let vi = 1; vi < vLen1; vi += 1) {
+                    sum += realPrior * probV2X[flatV2X[c + vi]];
                 }
                 if (sum > 0) {
-                    const scale = w / sum;
-                    for (let vi = 0; vi < vLen1; vi += 1) {
+                    const invSum = w / sum;
+                    const nullDelta = PI_NULL * probV2X[nullEid] * invSum;
+                    counts[nullEid] += nullDelta;
+                    totalsV[NULL_TOKEN_ID] += nullDelta;
+                    for (let vi = 1; vi < vLen1; vi += 1) {
                         const eid = flatV2X[c + vi];
-                        const delta = probV2X[eid] * scale;
+                        const delta = realPrior * probV2X[eid] * invSum;
                         counts[eid] += delta;
                         totalsV[edgeV[eid]] += delta;
                     }
@@ -444,6 +467,888 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
             probV2X[e] = tot > 0 ? counts[e] / tot : 0;
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Symmetrized IBM1 Viterbi Alignment, P(NULL | token) & Statistical Phrase Induction
+    // Walks flatX2V & flatV2X in lockstep in O(sum(m*n)) with zero hash lookups in alignment.
+    // -------------------------------------------------------------------------
+    const phraseStartMs = performance.now();
+
+    const vUnalignedCount = new Float32Array(vSize);
+    const xUnalignedCount = new Float32Array(xSize);
+    const vNullPostSum = new Float32Array(vSize);
+    const xNullPostSum = new Float32Array(xSize);
+    const vEligibleOcc = new Float32Array(vSize);
+    const xEligibleOcc = new Float32Array(xSize);
+
+    // Pre-pass: compute eligible unigram, bigram & 2..3-gram document frequencies over the exact
+    // eligible sentence population (1 <= len <= MAX_PHRASE_SENTENCE_LEN).
+    // Any 2-gram with docFreq < 2 (or 3-gram whose component bigrams have docFreq < 2) can
+    // mathematically never reach count >= 2, allowing us to skip >90% of windows with zero loss!
+    // Dynamic collision-free strides for integer-packed 2-gram keys (safe up to ~94M vocab size)
+    const vStride = Math.max(1, vSize);
+    const xStride = Math.max(1, xSize);
+
+    const vUniEligible = new Int32Array(vSize);
+    const xUniEligible = new Int32Array(xSize);
+    const vBigramEligible = new Map<number, number>();
+    const xBigramEligible = new Map<number, number>();
+    const vBigramDocFreq = new Map<number, number>();
+    const xBigramDocFreq = new Map<number, number>();
+    const vTrigramDocFreq = new Map<string, number>();
+    const xTrigramDocFreq = new Map<string, number>();
+
+    const seenBigramInSent = new Set<number>();
+    const seenTrigramInSent = new Set<string>();
+
+    for (let p = 0; p < numPairs; p += 1) {
+        const vArr = encodedV[p];
+        const xArr = encodedX[p];
+        const vLen = vArr.length;
+        const xLen = xArr.length;
+        if (
+            vLen === 0 ||
+            xLen === 0 ||
+            vLen > MAX_PHRASE_SENTENCE_LEN ||
+            xLen > MAX_PHRASE_SENTENCE_LEN
+        ) {
+            continue;
+        }
+        for (let vi = 0; vi < vLen; vi += 1) {
+            vUniEligible[vArr[vi]] += 1;
+        }
+        if (vLen >= 2) {
+            seenBigramInSent.clear();
+            for (let i = 0; i + 1 < vLen; i += 1) {
+                const bg = vArr[i] * vStride + vArr[i + 1];
+                vBigramEligible.set(bg, (vBigramEligible.get(bg) || 0) + 1);
+                if (!seenBigramInSent.has(bg)) {
+                    seenBigramInSent.add(bg);
+                    vBigramDocFreq.set(bg, (vBigramDocFreq.get(bg) || 0) + 1);
+                }
+            }
+        }
+        for (let xi = 0; xi < xLen; xi += 1) {
+            xUniEligible[xArr[xi]] += 1;
+        }
+        if (xLen >= 2) {
+            seenBigramInSent.clear();
+            for (let i = 0; i + 1 < xLen; i += 1) {
+                const bg = xArr[i] * xStride + xArr[i + 1];
+                xBigramEligible.set(bg, (xBigramEligible.get(bg) || 0) + 1);
+                if (!seenBigramInSent.has(bg)) {
+                    seenBigramInSent.add(bg);
+                    xBigramDocFreq.set(bg, (xBigramDocFreq.get(bg) || 0) + 1);
+                }
+            }
+        }
+    }
+
+    // Second tiny pass ONLY for trigrams whose both constituent bigrams have docFreq >= 2
+    for (let p = 0; p < numPairs; p += 1) {
+        const vArr = encodedV[p];
+        const xArr = encodedX[p];
+        const vLen = vArr.length;
+        const xLen = xArr.length;
+        if (
+            vLen === 0 ||
+            xLen === 0 ||
+            vLen > MAX_PHRASE_SENTENCE_LEN ||
+            xLen > MAX_PHRASE_SENTENCE_LEN
+        ) {
+            continue;
+        }
+        if (vLen >= 3) {
+            seenTrigramInSent.clear();
+            for (let i = 0; i + 2 < vLen; i += 1) {
+                if (
+                    (vBigramDocFreq.get(vArr[i] * vStride + vArr[i + 1]) || 0) < 2 ||
+                    (vBigramDocFreq.get(vArr[i + 1] * vStride + vArr[i + 2]) || 0) < 2
+                ) {
+                    continue;
+                }
+                const tg = `${vArr[i]},${vArr[i + 1]},${vArr[i + 2]}`;
+                if (!seenTrigramInSent.has(tg)) {
+                    seenTrigramInSent.add(tg);
+                    vTrigramDocFreq.set(tg, (vTrigramDocFreq.get(tg) || 0) + 1);
+                }
+            }
+        }
+        if (xLen >= 3) {
+            seenTrigramInSent.clear();
+            for (let i = 0; i + 2 < xLen; i += 1) {
+                if (
+                    (xBigramDocFreq.get(xArr[i] * xStride + xArr[i + 1]) || 0) < 2 ||
+                    (xBigramDocFreq.get(xArr[i + 1] * xStride + xArr[i + 2]) || 0) < 2
+                ) {
+                    continue;
+                }
+                const tg = `${xArr[i]},${xArr[i + 1]},${xArr[i + 2]}`;
+                if (!seenTrigramInSent.has(tg)) {
+                    seenTrigramInSent.add(tg);
+                    xTrigramDocFreq.set(tg, (xTrigramDocFreq.get(tg) || 0) + 1);
+                }
+            }
+        }
+    }
+
+    interface RawPhraseAcc {
+        srcIds: number[];
+        tgtIds: number[];
+        count: number;
+        nullBoundaryCount: number;
+        coreLexSum: number;
+        omittedPosMask: number;
+    }
+    const v2xPhraseAcc = new Map<string, RawPhraseAcc>();
+    const x2vPhraseAcc = new Map<string, RawPhraseAcc>();
+
+    // Reusable per-sentence scratch buffers (zero inner allocations)
+    const bestXForV = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const bestVForX = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const bestXPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+    const secondXPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+    const bestVPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+    const secondVPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+    const vToXNullPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+    const xToVNullPost = new Float32Array(MAX_PHRASE_SENTENCE_LEN);
+
+    // Bitmask alignment matrices (MAX_PHRASE_SENTENCE_LEN <= 20 fits safely in 32-bit int!)
+    const vLinksMask = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const xLinksMask = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const vMutualMask = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const xMutualMask = new Int32Array(MAX_PHRASE_SENTENCE_LEN);
+    const pairBiScore = new Float32Array(MAX_PHRASE_SENTENCE_LEN * MAX_PHRASE_SENTENCE_LEN);
+    const pairFwdX2V = new Float32Array(MAX_PHRASE_SENTENCE_LEN * MAX_PHRASE_SENTENCE_LEN);
+    const pairFwdV2X = new Float32Array(MAX_PHRASE_SENTENCE_LEN * MAX_PHRASE_SENTENCE_LEN);
+
+    const seenPairKeySet = new Set<string>();
+
+    const GROW_POST_MIN = 0.45;
+    const GROW_MARGIN_MIN = 1.35;
+
+    let cX2V = 0;
+    let cV2X = 0;
+
+    for (let p = 0; p < numPairs; p += 1) {
+        const vArr = encodedV[p];
+        const xArr = encodedX[p];
+        const vLen = vArr.length;
+        const xLen = xArr.length;
+        const stepX2V = vLen * (xLen + 1);
+        const stepV2X = xLen * (vLen + 1);
+
+        if (
+            vLen === 0 ||
+            xLen === 0 ||
+            vLen > MAX_PHRASE_SENTENCE_LEN ||
+            xLen > MAX_PHRASE_SENTENCE_LEN
+        ) {
+            cX2V += stepX2V;
+            cV2X += stepV2X;
+            continue;
+        }
+
+        const w = pairWeights[p];
+        const realPriorX = (1 - PI_NULL) / xLen;
+        const realPriorV = (1 - PI_NULL) / vLen;
+
+        // 1. Walk X -> V directional row: best X for each V (including calibrated NULL)
+        for (let vi = 0; vi < vLen; vi += 1) {
+            const rowBase = cX2V + vi * (xLen + 1);
+            const nullW = PI_NULL * probX2V[flatX2V[rowBase]];
+            let sum = nullW;
+            let top1W = nullW;
+            let top2W = 0;
+            let bestXi = -1;
+
+            const matRow = vi * xLen;
+            for (let xi = 0; xi < xLen; xi += 1) {
+                const eid = flatX2V[rowBase + 1 + xi];
+                const pX2V = probX2V[eid];
+                const pV2X = probV2X[eid];
+                pairFwdX2V[matRow + xi] = pX2V;
+                pairFwdV2X[matRow + xi] = pV2X;
+                pairBiScore[matRow + xi] = Math.sqrt(Math.max(0, pX2V * pV2X));
+
+                const scoreW = realPriorX * pX2V;
+                sum += scoreW;
+                if (scoreW > top1W) {
+                    top2W = top1W;
+                    top1W = scoreW;
+                    bestXi = xi;
+                } else if (scoreW > top2W) {
+                    top2W = scoreW;
+                }
+            }
+
+            const invSum = sum > 0 ? 1 / sum : 0;
+            bestXForV[vi] = bestXi;
+            bestXPost[vi] = top1W * invSum;
+            secondXPost[vi] = top2W * invSum;
+            vToXNullPost[vi] = nullW * invSum;
+        }
+
+        // 2. Walk V -> X directional row: best V for each X (including calibrated NULL)
+        for (let xi = 0; xi < xLen; xi += 1) {
+            const rowBase = cV2X + xi * (vLen + 1);
+            const nullW = PI_NULL * probV2X[flatV2X[rowBase]];
+            let sum = nullW;
+            let top1W = nullW;
+            let top2W = 0;
+            let bestVi = -1;
+
+            for (let vi = 0; vi < vLen; vi += 1) {
+                const eid = flatV2X[rowBase + 1 + vi];
+                const scoreW = realPriorV * probV2X[eid];
+                sum += scoreW;
+                if (scoreW > top1W) {
+                    top2W = top1W;
+                    top1W = scoreW;
+                    bestVi = vi;
+                } else if (scoreW > top2W) {
+                    top2W = scoreW;
+                }
+            }
+
+            const invSum = sum > 0 ? 1 / sum : 0;
+            bestVForX[xi] = bestVi;
+            bestVPost[xi] = top1W * invSum;
+            secondVPost[xi] = top2W * invSum;
+            xToVNullPost[xi] = nullW * invSum;
+        }
+
+        cX2V += stepX2V;
+        cV2X += stepV2X;
+
+        // 3. Symmetrized alignment: Intersection + controlled adjacent 1-endpoint grow from union
+        for (let vi = 0; vi < vLen; vi += 1) {
+            vLinksMask[vi] = 0;
+            vMutualMask[vi] = 0;
+        }
+        for (let xi = 0; xi < xLen; xi += 1) {
+            xLinksMask[xi] = 0;
+            xMutualMask[xi] = 0;
+        }
+
+        const addSymLink = (vi: number, xi: number) => {
+            vLinksMask[vi] |= 1 << xi;
+            xLinksMask[xi] |= 1 << vi;
+        };
+
+        // Intersection (mutual best links)
+        for (let vi = 0; vi < vLen; vi += 1) {
+            const xi = bestXForV[vi];
+            if (xi >= 0 && bestVForX[xi] === vi) {
+                addSymLink(vi, xi);
+                vMutualMask[vi] |= 1 << xi;
+                xMutualMask[xi] |= 1 << vi;
+            }
+        }
+
+        // Controlled grow from union:
+        // (a) Both endpoints free with strong directional posterior + margin
+        for (let vi = 0; vi < vLen; vi += 1) {
+            const xi = bestXForV[vi];
+            if (
+                xi >= 0 &&
+                vLinksMask[vi] === 0 &&
+                xLinksMask[xi] === 0 &&
+                bestXPost[vi] >= GROW_POST_MIN &&
+                bestXPost[vi] >= secondXPost[vi] * GROW_MARGIN_MIN &&
+                pairBiScore[vi * xLen + xi] >= 0.16
+            ) {
+                addSymLink(vi, xi);
+            }
+        }
+        for (let xi = 0; xi < xLen; xi += 1) {
+            const vi = bestVForX[xi];
+            if (
+                vi >= 0 &&
+                xLinksMask[xi] === 0 &&
+                vLinksMask[vi] === 0 &&
+                bestVPost[xi] >= GROW_POST_MIN &&
+                bestVPost[xi] >= secondVPost[xi] * GROW_MARGIN_MIN &&
+                pairBiScore[vi * xLen + xi] >= 0.16
+            ) {
+                addSymLink(vi, xi);
+            }
+        }
+
+        // (b) Adjacent 1-endpoint grow from union to recover genuine 2-to-1 / 1-to-2 phrases
+        //     ONLY when the newly covered endpoint has strong posterior + margin AND strong lexical
+        //     support AND no unaligned target token sits immediately on the corresponding boundary side.
+        for (let vi = 0; vi < vLen; vi += 1) {
+            const xi = bestXForV[vi];
+            if (xi < 0 || vLinksMask[vi] !== 0) continue;
+            const adjLeft = vi + 1 < vLen && (vLinksMask[vi + 1] & (1 << xi)) !== 0;
+            const adjRight = vi > 0 && (vLinksMask[vi - 1] & (1 << xi)) !== 0;
+            if (!adjLeft && !adjRight) continue;
+            if (adjLeft && xi > 0 && xLinksMask[xi - 1] === 0) continue;
+            if (adjRight && xi + 1 < xLen && xLinksMask[xi + 1] === 0) continue;
+            if (
+                bestXPost[vi] >= 0.52 &&
+                bestXPost[vi] >= secondXPost[vi] * 1.5 &&
+                pairFwdX2V[vi * xLen + xi] >= 0.2 &&
+                pairBiScore[vi * xLen + xi] >= 0.22
+            ) {
+                addSymLink(vi, xi);
+            }
+        }
+        for (let xi = 0; xi < xLen; xi += 1) {
+            const vi = bestVForX[xi];
+            if (vi < 0 || xLinksMask[xi] !== 0) continue;
+            const adjLeft = xi + 1 < xLen && (xLinksMask[xi + 1] & (1 << vi)) !== 0;
+            const adjRight = xi > 0 && (xLinksMask[xi - 1] & (1 << vi)) !== 0;
+            if (!adjLeft && !adjRight) continue;
+            if (adjLeft && vi > 0 && vLinksMask[vi - 1] === 0) continue;
+            if (adjRight && vi + 1 < vLen && vLinksMask[vi + 1] === 0) continue;
+            if (
+                bestVPost[xi] >= 0.52 &&
+                bestVPost[xi] >= secondVPost[xi] * 1.5 &&
+                pairFwdV2X[vi * xLen + xi] >= 0.2 &&
+                pairBiScore[vi * xLen + xi] >= 0.22
+            ) {
+                addSymLink(vi, xi);
+            }
+        }
+
+        // 4. Accumulate token-level NULL stats on eligible population
+        const stampUnal = p + 1 + numPairs * 3;
+        for (let vi = 0; vi < vLen; vi += 1) {
+            const vid = vArr[vi];
+            if (seenV[vid] !== stampUnal) {
+                seenV[vid] = stampUnal;
+                vEligibleOcc[vid] += w;
+                vNullPostSum[vid] += vToXNullPost[vi] * w;
+                if (vLinksMask[vi] === 0) {
+                    vUnalignedCount[vid] += w;
+                }
+            }
+        }
+        for (let xi = 0; xi < xLen; xi += 1) {
+            const xid = xArr[xi];
+            if (seenX[xid] !== stampUnal) {
+                seenX[xid] = stampUnal;
+                xEligibleOcc[xid] += w;
+                xNullPostSum[xid] += xToVNullPost[xi] * w;
+                if (xLinksMask[xi] === 0) {
+                    xUnalignedCount[xid] += w;
+                }
+            }
+        }
+
+        // Helper to extract consistent 2..3-word contiguous phrases in one direction
+        const extractDirectionPhrases = (
+            srcArr: Int32Array,
+            tgtArr: Int32Array,
+            srcLen: number,
+            tgtLen: number,
+            srcMask: Int32Array,
+            tgtMask: Int32Array,
+            srcMutual: Int32Array,
+            srcStride: number,
+            srcBigramDF: Map<number, number>,
+            srcTrigramDF: Map<string, number>,
+            accMap: Map<string, RawPhraseAcc>,
+            isVietSrc: boolean
+        ) => {
+            if (srcLen < 2 || tgtLen < 1) return;
+            seenPairKeySet.clear();
+
+            let alignedTgtTotal = 0;
+            for (let j = 0; j < tgtLen; j += 1) {
+                if (tgtMask[j] !== 0) alignedTgtTotal += 1;
+            }
+
+            for (let i1 = 0; i1 + 1 < srcLen; i1 += 1) {
+                const bg01 = srcArr[i1] * srcStride + srcArr[i1 + 1];
+                if ((srcBigramDF.get(bg01) || 0) < 2) continue;
+
+                for (let len = 2; len <= 3 && i1 + len <= srcLen; len += 1) {
+                    const i2 = i1 + len - 1;
+                    let srcKey: string;
+                    if (len === 2) {
+                        srcKey = `${srcArr[i1]},${srcArr[i1 + 1]}`;
+                    } else {
+                        const bg12 = srcArr[i1 + 1] * srcStride + srcArr[i1 + 2];
+                        if ((srcBigramDF.get(bg12) || 0) < 2) continue;
+                        srcKey = `${srcArr[i1]},${srcArr[i1 + 1]},${srcArr[i1 + 2]}`;
+                        if ((srcTrigramDF.get(srcKey) || 0) < 2) continue;
+                    }
+
+                    let minJ = tgtLen;
+                    let maxJ = -1;
+                    let alignedSrcCount = 0;
+                    let coreMinI = srcLen;
+                    let coreMaxI = -1;
+                    let coreLexSum = 0;
+                    let coreLinkCount = 0;
+
+                    for (let i = i1; i <= i2; i += 1) {
+                        const mask = srcMask[i];
+                        if (mask === 0) continue;
+                        alignedSrcCount += 1;
+                        if (i < coreMinI) coreMinI = i;
+                        if (i > coreMaxI) coreMaxI = i;
+                        for (let j = 0; j < tgtLen; j += 1) {
+                            if ((mask & (1 << j)) !== 0) {
+                                if (j < minJ) minJ = j;
+                                if (j > maxJ) maxJ = j;
+                                const bi = isVietSrc
+                                    ? pairBiScore[i * xLen + j]
+                                    : pairBiScore[j * xLen + i];
+                                coreLexSum += bi;
+                                coreLinkCount += 1;
+                            }
+                        }
+                    }
+
+                    if (alignedSrcCount === 0 || maxJ < minJ || coreLinkCount === 0) continue;
+                    const outLen = maxJ - minJ + 1;
+                    if (outLen < 1 || outLen > 3) continue;
+
+                    // Consistency: NO target token in [minJ..maxJ] may link outside [i1..i2]
+                    const spanSrcBitMask = ((1 << len) - 1) << i1;
+                    const spanTgtBitMask = ((1 << outLen) - 1) << minJ;
+                    let consistent = true;
+                    let unalignedInsideTgt = false;
+                    for (let j = minJ; j <= maxJ; j += 1) {
+                        const tm = tgtMask[j];
+                        if (tm === 0) {
+                            unalignedInsideTgt = true;
+                        } else if ((tm & ~spanSrcBitMask) !== 0) {
+                            consistent = false;
+                            break;
+                        }
+                    }
+                    if (!consistent) continue;
+
+                    const hasNullBoundary = alignedSrcCount < len;
+                    const isCompressing = hasNullBoundary || outLen < len;
+                    if (isCompressing) {
+                        // Do not allow dropping/compressing source words when target span has holes
+                        if (unalignedInsideTgt) continue;
+                        // Require reasonably aligned target sentence so noisy/unaligned sentences don't leak
+                        if (alignedTgtTotal < Math.max(1, Math.ceil(tgtLen * 0.6))) continue;
+
+                        // Directional Lost-Translation Guard (applies to ALL compressing spans,
+                        // covering both unaligned boundary tokens and 2-to-1 grown tokens!):
+                        // Check ALL target tokens OUTSIDE [minJ..maxJ] — both unaligned AND aligned
+                        // to another source word — so a content word whose translation appears elsewhere
+                        // in the target sentence can never be silently dropped.
+                        const srcWordList = isVietSrc ? vWords : xWords;
+                        const tgtWordList = isVietSrc ? xWords : vWords;
+                        let lostTranslation = false;
+                        for (let i = i1; i <= i2; i += 1) {
+                            const isUnaligned = srcMask[i] === 0;
+                            const isNonMutual = (srcMutual[i] & spanTgtBitMask) === 0;
+                            if (!isUnaligned && !isNonMutual) continue;
+
+                            const omittedWord = srcWordList[srcArr[i]];
+                            for (let j = 0; j < tgtLen; j += 1) {
+                                if (j >= minJ && j <= maxJ) continue;
+
+                                // Copied content literal present outside [minJ..maxJ] is never a drop
+                                if (omittedWord === tgtWordList[tgtArr[j]]) {
+                                    lostTranslation = true;
+                                    break;
+                                }
+
+                                const fwd = isVietSrc
+                                    ? pairFwdV2X[i * xLen + j]
+                                    : pairFwdX2V[j * xLen + i];
+                                const rev = isVietSrc
+                                    ? pairFwdX2V[i * xLen + j]
+                                    : pairFwdV2X[j * xLen + i];
+                                const bi = isVietSrc
+                                    ? pairBiScore[i * xLen + j]
+                                    : pairBiScore[j * xLen + i];
+
+                                if (tgtMask[j] === 0) {
+                                    // Unaligned target token: veto on bidirectional affinity or same-side neighbor
+                                    if (
+                                        bi >= 0.14 ||
+                                        (fwd >= 0.25 && rev >= 0.06) ||
+                                        (rev >= 0.25 && fwd >= 0.06)
+                                    ) {
+                                        lostTranslation = true;
+                                        break;
+                                    }
+                                    const onLeftSide =
+                                        (isUnaligned ? i < coreMinI : i === i1) && j === minJ - 1;
+                                    const onRightSide =
+                                        (isUnaligned ? i > coreMaxI : i === i2) && j === maxJ + 1;
+                                    if (onLeftSide || onRightSide) {
+                                        lostTranslation = true;
+                                        break;
+                                    }
+                                } else {
+                                    // Target token aligned to a different source token outside [i1..i2]:
+                                    // veto if it is a strong lexical translation of our dropped/compressed token!
+                                    if (bi >= 0.16 || (fwd >= 0.28 && rev >= 0.08)) {
+                                        lostTranslation = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (lostTranslation) break;
+                        }
+                        if (lostTranslation) continue;
+                    }
+
+                    const tgtKey =
+                        outLen === 1
+                            ? `${tgtArr[minJ]}`
+                            : outLen === 2
+                              ? `${tgtArr[minJ]},${tgtArr[minJ + 1]}`
+                              : `${tgtArr[minJ]},${tgtArr[minJ + 1]},${tgtArr[minJ + 2]}`;
+                    const fullPairKey = `${srcKey}|${tgtKey}`;
+                    if (seenPairKeySet.has(fullPairKey)) continue;
+                    seenPairKeySet.add(fullPairKey);
+
+                    let acc = accMap.get(fullPairKey);
+                    if (!acc) {
+                        const sIds =
+                            len === 2
+                                ? [srcArr[i1], srcArr[i1 + 1]]
+                                : [srcArr[i1], srcArr[i1 + 1], srcArr[i1 + 2]];
+                        const tIds =
+                            outLen === 1
+                                ? [tgtArr[minJ]]
+                                : outLen === 2
+                                  ? [tgtArr[minJ], tgtArr[minJ + 1]]
+                                  : [tgtArr[minJ], tgtArr[minJ + 1], tgtArr[minJ + 2]];
+                        acc = {
+                            srcIds: sIds,
+                            tgtIds: tIds,
+                            count: 0,
+                            nullBoundaryCount: 0,
+                            coreLexSum: 0,
+                            omittedPosMask: 0
+                        };
+                        accMap.set(fullPairKey, acc);
+                    }
+                    acc.count += 1;
+                    acc.coreLexSum += coreLexSum / coreLinkCount;
+                    if (hasNullBoundary) {
+                        acc.nullBoundaryCount += 1;
+                        for (let i = i1; i <= i2; i += 1) {
+                            if (srcMask[i] === 0) acc.omittedPosMask |= 1 << (i - i1);
+                        }
+                    }
+                }
+            }
+        };
+
+        extractDirectionPhrases(
+            vArr,
+            xArr,
+            vLen,
+            xLen,
+            vLinksMask,
+            xLinksMask,
+            vMutualMask,
+            vStride,
+            vBigramDocFreq,
+            vTrigramDocFreq,
+            v2xPhraseAcc,
+            true
+        );
+        extractDirectionPhrases(
+            xArr,
+            vArr,
+            xLen,
+            vLen,
+            xLinksMask,
+            vLinksMask,
+            xMutualMask,
+            xStride,
+            xBigramDocFreq,
+            xTrigramDocFreq,
+            x2vPhraseAcc,
+            false
+        );
+    }
+
+    // Compute Beta-smoothed P(NULL | token) combining empirical unaligned rate & soft IBM1 NULL posterior
+    const computeTokenNullProb = (
+        id: number,
+        unalignedArr: Float32Array,
+        nullPostArr: Float32Array,
+        occArr: Float32Array
+    ): number => {
+        const occ = occArr[id];
+        if (occ <= 0) return 0;
+        const empNull = (unalignedArr[id] + 0.5) / (occ + 2.5);
+        const softNull = nullPostArr[id] / occ;
+        return Math.min(1, empNull * 0.7 + softNull * 0.3);
+    };
+
+    // Precompute O(1) max-outgoing and max-incoming bigram tables per token in a single linear pass
+    const buildMaxBigramTables = (size: number, stride: number, bigramMap: Map<number, number>) => {
+        const maxOutCnt = new Int32Array(size);
+        const maxOutOther = new Int32Array(size);
+        const maxInCnt = new Int32Array(size);
+        const maxInOther = new Int32Array(size);
+        for (const [bgKey, cnt] of bigramMap) {
+            if (cnt < 2) continue;
+            const first = Math.floor(bgKey / stride);
+            const second = bgKey - first * stride;
+            if (cnt > maxOutCnt[first]) {
+                maxOutCnt[first] = cnt;
+                maxOutOther[first] = second;
+            }
+            if (cnt > maxInCnt[second]) {
+                maxInCnt[second] = cnt;
+                maxInOther[second] = first;
+            }
+        }
+        return { maxOutCnt, maxOutOther, maxInCnt, maxInOther };
+    };
+
+    const vMaxBigrams = buildMaxBigramTables(vSize, vStride, vBigramEligible);
+    const xMaxBigrams = buildMaxBigramTables(xSize, xStride, xBigramEligible);
+
+    // O(1) Smoothed No-Split-Compound boundary check across eligible corpus bigrams.
+    // Rejects absorbing an unaligned boundary token u that has strong cohesion (>= 0.48 with >= 2
+    // bigram hits) to a DIFFERENT outside token rather than to its inside neighbor.
+    const isBrokenCompoundBoundary = (
+        srcIds: number[],
+        omittedPosMask: number,
+        stride: number,
+        uniArr: Int32Array,
+        bigramMap: Map<number, number>,
+        maxTables: {
+            maxOutCnt: Int32Array;
+            maxOutOther: Int32Array;
+            maxInCnt: Int32Array;
+            maxInOther: Int32Array;
+        }
+    ): boolean => {
+        if (omittedPosMask === 0) return false;
+        // Check left boundary token (pos 0) if omitted
+        if ((omittedPosMask & 1) !== 0) {
+            const leftId = srcIds[0];
+            const insideBi = bigramMap.get(leftId * stride + srcIds[1]) || 0;
+            const totalUni = uniArr[leftId];
+            if (totalUni >= 2) {
+                if (insideBi === 0) return true;
+                const maxIn = maxTables.maxInCnt[leftId];
+                if (maxIn >= 2 && maxIn / (totalUni + 1) >= 0.48 && maxIn >= insideBi) {
+                    return true;
+                }
+            }
+        }
+        // Check right boundary token (pos srcIds.length - 1) if omitted
+        const lastPos = srcIds.length - 1;
+        if ((omittedPosMask & (1 << lastPos)) !== 0) {
+            const rightId = srcIds[lastPos];
+            const totalUni = uniArr[rightId];
+            if (totalUni >= 2) {
+                const insideBi = bigramMap.get(srcIds[lastPos - 1] * stride + rightId) || 0;
+                const maxOut = maxTables.maxOutCnt[rightId];
+                if (maxOut >= 2 && maxOut / (totalUni + 1) >= 0.48 && maxOut >= insideBi) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    const containsTokenSubsequence = (parent: string[], sub: string[]): boolean => {
+        if (sub.length === 0 || sub.length >= parent.length) return false;
+        outer: for (let i = 0; i + sub.length <= parent.length; i += 1) {
+            for (let j = 0; j < sub.length; j += 1) {
+                if (parent[i + j] !== sub[j]) continue outer;
+            }
+            return true;
+        }
+        return false;
+    };
+
+    const finalizeInducedPhrases = (
+        accMap: Map<string, RawPhraseAcc>,
+        stride: number,
+        bigramDocFreq: Map<number, number>,
+        trigramDocFreq: Map<string, number>,
+        srcWords: string[],
+        tgtWords: string[],
+        unalignedArr: Float32Array,
+        nullPostArr: Float32Array,
+        occArr: Float32Array,
+        uniArr: Int32Array,
+        bigramMap: Map<number, number>,
+        maxTables: {
+            maxOutCnt: Int32Array;
+            maxOutOther: Int32Array;
+            maxInCnt: Int32Array;
+            maxInOther: Int32Array;
+        }
+    ): InducedPhraseEntry[] => {
+        const admitted: InducedPhraseEntry[] = [];
+
+        for (const acc of accMap.values()) {
+            const fullyAlignedCount = acc.count - acc.nullBoundaryCount;
+            // A phrase that already has >= 2 fully-aligned occurrences (every source token linked
+            // to the target span, including 2-to-1 grown links) does NOT rely on NULL omission.
+            // Only phrases that rely on NULL-boundary omission require >= 3 independent examples
+            // and positive P(NULL | token) evidence for every omitted token.
+            const reliesOnNullBoundary = fullyAlignedCount < 2;
+            const minCount = reliesOnNullBoundary ? 3 : 2;
+            if (acc.count < minCount) continue;
+
+            const srcDocFreq =
+                acc.srcIds.length === 2
+                    ? bigramDocFreq.get(acc.srcIds[0] * stride + acc.srcIds[1]) || acc.count
+                    : trigramDocFreq.get(
+                          `${acc.srcIds[0]},${acc.srcIds[1]},${acc.srcIds[2]}`
+                      ) || acc.count;
+            const extractionRate = acc.count / srcDocFreq;
+            if (extractionRate < 0.65) continue;
+
+            const avgCoreLex = acc.coreLexSum / acc.count;
+            if (avgCoreLex < 0.24) continue;
+
+            let minOmittedNullProb = 1;
+
+            if (reliesOnNullBoundary) {
+                // Require positive omission evidence for EVERY omitted token in the phrase
+                // (never max(pNull), and never bypassed by raw count!)
+                if (acc.omittedPosMask === 0) continue;
+                for (let pos = 0; pos < acc.srcIds.length; pos += 1) {
+                    if ((acc.omittedPosMask & (1 << pos)) === 0) continue;
+                    const pNull = computeTokenNullProb(
+                        acc.srcIds[pos],
+                        unalignedArr,
+                        nullPostArr,
+                        occArr
+                    );
+                    if (pNull < minOmittedNullProb) minOmittedNullProb = pNull;
+                }
+                if (minOmittedNullProb < 0.36) continue;
+
+                // O(1) Smoothed No-Split-Compound boundary guard
+                if (
+                    isBrokenCompoundBoundary(
+                        acc.srcIds,
+                        acc.omittedPosMask,
+                        stride,
+                        uniArr,
+                        bigramMap,
+                        maxTables
+                    )
+                ) {
+                    continue;
+                }
+            } else {
+                minOmittedNullProb = 0;
+            }
+
+            const srcTokens = acc.srcIds.map((id) => srcWords[id]);
+            const tgtTokens = acc.tgtIds.map((id) => tgtWords[id]);
+            const sourcePhrase = srcTokens.join(' ');
+            const targetPhrase = tgtTokens.join(' ');
+            if (!sourcePhrase || !targetPhrase || sourcePhrase === targetPhrase) continue;
+
+            // Reject pure identity-copied compressed phrases (e.g. "x y" -> "y")
+            // unless at least one aligned token actually translated to a distinct target word
+            const hasDistinctTranslation = tgtTokens.some((tt) => !srcTokens.includes(tt));
+            if (!hasDistinctTranslation) continue;
+
+            admitted.push({
+                sourcePhrase,
+                targetPhrase,
+                sourceTokens: srcTokens,
+                targetTokens: tgtTokens,
+                count: acc.count,
+                sourceDocFreq: srcDocFreq,
+                extractionRate,
+                coreLexScore: avgCoreLex,
+                hasNullBoundary: reliesOnNullBoundary,
+                minOmittedNullProb
+            });
+        }
+
+        // Language-agnostic 3-gram subsumption filter:
+        // If a 2-word NULL-boundary phrase (a b => T2) almost exclusively occurs as a prefix or
+        // suffix of an admitted 3-word phrase (a b c => T3 or c a b => T3) whose target token
+        // sequence strictly contains T2, prune the truncated 2-word fragment.
+        const trigramsByEdge = new Map<string, InducedPhraseEntry[]>();
+        for (let i = 0; i < admitted.length; i += 1) {
+            const p = admitted[i];
+            if (p.sourceTokens.length !== 3 || p.count < 3) continue;
+            const prefixKey = `${p.sourceTokens[0]} ${p.sourceTokens[1]}`;
+            const suffixKey = `${p.sourceTokens[1]} ${p.sourceTokens[2]}`;
+            let pList = trigramsByEdge.get(prefixKey);
+            if (!pList) {
+                pList = [];
+                trigramsByEdge.set(prefixKey, pList);
+            }
+            pList.push(p);
+            let sList = trigramsByEdge.get(suffixKey);
+            if (!sList) {
+                sList = [];
+                trigramsByEdge.set(suffixKey, sList);
+            }
+            sList.push(p);
+        }
+
+        const filtered = admitted.filter((p) => {
+            if (!p.hasNullBoundary || p.sourceTokens.length !== 2) return true;
+            const parents = trigramsByEdge.get(p.sourcePhrase);
+            if (!parents) return true;
+            for (let i = 0; i < parents.length; i += 1) {
+                const parent = parents[i];
+                if (
+                    parent.count >= p.count * 0.75 &&
+                    containsTokenSubsequence(parent.targetTokens, p.targetTokens)
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        });
+
+        filtered.sort((a, b) => {
+            if (b.count !== a.count) return b.count - a.count;
+            if (b.extractionRate !== a.extractionRate) return b.extractionRate - a.extractionRate;
+            return b.coreLexScore - a.coreLexScore;
+        });
+
+        return filtered;
+    };
+
+    const inducedPhrasesV2X = finalizeInducedPhrases(
+        v2xPhraseAcc,
+        vStride,
+        vBigramDocFreq,
+        vTrigramDocFreq,
+        vWords,
+        xWords,
+        vUnalignedCount,
+        vNullPostSum,
+        vEligibleOcc,
+        vUniEligible,
+        vBigramEligible,
+        vMaxBigrams
+    );
+    const inducedPhrasesX2V = finalizeInducedPhrases(
+        x2vPhraseAcc,
+        xStride,
+        xBigramDocFreq,
+        xTrigramDocFreq,
+        xWords,
+        vWords,
+        xUnalignedCount,
+        xNullPostSum,
+        xEligibleOcc,
+        xUniEligible,
+        xBigramEligible,
+        xMaxBigrams
+    );
+
+    const phraseInductionMs = Math.round((performance.now() - phraseStartMs) * 100) / 100;
 
     // Build adjacency lists for top-K lookup and induced lexicon per token
     const xToVTop = new Map<number, number[]>();
@@ -666,11 +1571,28 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         return matchedContextWeight / (senseSentences + 2);
     };
 
+    const getNullProb = (direction: SearchDirection, sourceToken: string): number => {
+        if (direction === 'viet_to_ethnic') {
+            const vid = vVocab.get(sourceToken);
+            if (vid === undefined) return 0;
+            return computeTokenNullProb(vid, vUnalignedCount, vNullPostSum, vEligibleOcc);
+        }
+        const xid = xVocab.get(sourceToken);
+        if (xid === undefined) return 0;
+        return computeTokenNullProb(xid, xUnalignedCount, xNullPostSum, xEligibleOcc);
+    };
+
+    const getInducedPhrases = (direction: SearchDirection): InducedPhraseEntry[] =>
+        direction === 'viet_to_ethnic' ? inducedPhrasesV2X : inducedPhrasesX2V;
+
     return {
         pairCount: numPairs,
+        phraseInductionMs,
         getScore,
+        getNullProb,
         getTopTargets,
         getInducedBestTarget,
+        getInducedPhrases,
         getTokenContextAffinity
     };
 }
