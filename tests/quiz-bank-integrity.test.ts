@@ -256,9 +256,32 @@ describe('Quiz Bank, Standardized Topics & Schema Integrity', () => {
         expect(collisions, collisions.slice(0, 10).join('\n')).toEqual([]);
     });
 
-    it('keeps dict-manifest.json checksums synchronized with quiz.json and topics.json', () => {
+    it('keeps dict-manifest.json checksums synchronized with words, phrases, quiz, and topics plus core polite entries', () => {
+        const wordsPath = path.join(ROOT_DIR, 'public/data/words.json');
+        const phrasesPath = path.join(ROOT_DIR, 'public/data/phrases.json');
+        const overviewPath = path.join(ROOT_DIR, 'public/data/dashboard/overview.json');
+
+        const wordsText = fs.readFileSync(wordsPath, 'utf-8');
+        const phrasesText = fs.readFileSync(phrasesPath, 'utf-8');
+        const wordsRows = JSON.parse(wordsText) as string[][];
+        const phrasesRows = JSON.parse(phrasesText) as string[][];
+        const overview = JSON.parse(fs.readFileSync(overviewPath, 'utf-8')) as {
+            sheetCounts: { Tu_Dien: number };
+            tuDienStatus: Array<{ count: number }>;
+        };
+
+        const wordsRaw = new TextEncoder().encode(wordsText);
+        const phrasesRaw = new TextEncoder().encode(phrasesText);
         const quizRaw = new TextEncoder().encode(fs.readFileSync(QUIZ_PATH, 'utf-8'));
         const topicsRaw = new TextEncoder().encode(fs.readFileSync(TOPICS_PATH, 'utf-8'));
+
+        expect(manifest.chunks.words.count).toBe(wordsRows.length);
+        expect(manifest.chunks.words.bytes).toBe(wordsRaw.byteLength);
+        expect(manifest.chunks.words.sha256).toBe(crypto.createHash('sha256').update(wordsRaw).digest('hex'));
+
+        expect(manifest.chunks.phrases.count).toBe(phrasesRows.length);
+        expect(manifest.chunks.phrases.bytes).toBe(phrasesRaw.byteLength);
+        expect(manifest.chunks.phrases.sha256).toBe(crypto.createHash('sha256').update(phrasesRaw).digest('hex'));
 
         expect(manifest.chunks.quiz.count).toBe(quizRows.length);
         expect(manifest.chunks.quiz.bytes).toBe(quizRaw.byteLength);
@@ -268,6 +291,21 @@ describe('Quiz Bank, Standardized Topics & Schema Integrity', () => {
         expect(manifest.chunks.topics.count).toBe(topicsPayload.totalTopics);
         expect(manifest.chunks.topics.bytes).toBe(topicsRaw.byteLength);
         expect(manifest.chunks.topics.sha256).toBe(crypto.createHash('sha256').update(topicsRaw).digest('hex'));
+
+        // Verify core polite communication terms exist in both full tudien.json and offline static packs
+        const requiredCoreTerms = ['xin chào', 'xin cảm ơn', 'chào', 'cảm ơn', 'xin lỗi', 'tạm biệt'];
+        const tudienVietSet = new Set(tuDienRows.map((r) => r.v.normalize('NFC').trim().toLowerCase()));
+        const staticVietSet = new Set(
+            [...wordsRows, ...phrasesRows].map((r) => String(r[0] || '').normalize('NFC').trim().toLowerCase())
+        );
+        for (const term of requiredCoreTerms) {
+            expect(tudienVietSet.has(term), `Missing "${term}" in tudien.json`).toBe(true);
+            expect(staticVietSet.has(term), `Missing "${term}" in static words/phrases pack`).toBe(true);
+        }
+
+        expect(overview.sheetCounts.Tu_Dien).toBe(tuDienRows.length);
+        const statusSum = overview.tuDienStatus.reduce((acc, s) => acc + s.count, 0);
+        expect(statusSum).toBe(tuDienRows.length);
     });
 
     it('defines all 8 functional tables in schema.sql and idempotent migration 002 without legacy table names in schema.sql', () => {

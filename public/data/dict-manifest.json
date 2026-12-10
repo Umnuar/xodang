@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-09T06:33:12.375Z",
-  "totalEntries": 1260,
+  "generatedAt": "2026-12-10T04:45:48.094Z",
+  "totalEntries": 1264,
   "chunks": {
     "words": {
       "path": "words.json",
-      "sha256": "c2e06b294d1e0b5983886123a612c65988c44a659f44f6a3ec9a0eeca5667cad",
-      "count": 954,
-      "bytes": 152533
+      "sha256": "b965cd7dd3ddc2985bba3e8269eb92e8074f42d5497b0ffab1e260a81d9e5cb3",
+      "count": 956,
+      "bytes": 152664
     },
     "phrases": {
       "path": "phrases.json",
-      "sha256": "023a56a4b87fe022d266e80b8460792a3f873198b50a427194889cb3774501aa",
-      "count": 306,
-      "bytes": 58688
+      "sha256": "760324245aa6d4d1bfaaec527838611f0c1d729548bef84897b4218802095557",
+      "count": 308,
+      "bytes": 58872
     },
     "quiz": {
       "path": "quiz.json",
