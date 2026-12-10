@@ -451,9 +451,14 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
             expect(translateText('tơdroăng', 'ethnic_to_viet', fullCorpus).translatedText).toBe('chuyện');
             expect(translateText('pơ-eăng', 'ethnic_to_viet', fullCorpus).translatedText).toBe('khen');
 
+            // Polite greetings & disambiguation on the enriched corpus (Cách 1 + Cách 2)
+            expect(translateText('xin chào', 'viet_to_ethnic', fullCorpus).translatedText.toLowerCase()).toBe('kôh');
+            expect(translateText('xin cảm ơn', 'viet_to_ethnic', fullCorpus).translatedText.toLowerCase()).toBe('mơnê');
+            expect(translateText('xin cơm', 'viet_to_ethnic', fullCorpus).translatedText.toLowerCase()).toBe('pa hme');
+
             // Dynamic RAG bundle retrieval
             const rag = retrieveRagContext('Tôi đi học ở trường Kon Tum.', 'viet_to_ethnic', fullCorpus);
-            expect(rag.corpusVersion).toMatch(/^9203:/);
+            expect(rag.corpusVersion).toMatch(new RegExp(`^${fullCorpus.length}:`));
             expect(rag.glossary.length).toBeGreaterThanOrEqual(3);
             expect(rag.examples.length).toBeGreaterThanOrEqual(1);
 
@@ -922,7 +927,10 @@ describe('Zero-Hardcoded Translator v2 — Architecture, WSD, Orthography, TM Te
         });
 
         it('induces polite greeting/gratitude phrases purely from bilingual examples without explicit headwords or hardcoding', () => {
-            const fullCorpus = loadFullCorpus();
+            const fullCorpus = loadFullCorpus().filter((entry) => {
+                const v = entry.viet.trim().toLowerCase();
+                return v !== 'xin chào' && v !== 'xin cảm ơn';
+            });
             const politeExamples: DictionaryEntry[] = [
                 { ethnic: 'kôh', viet: 'chào', exampleViet: 'Xin chào anh!', exampleEthnic: 'Kôh kơ eh!' },
                 { ethnic: 'kôh', viet: 'chào', exampleViet: 'Xin chào em!', exampleEthnic: 'Kôh kơ o!' },
