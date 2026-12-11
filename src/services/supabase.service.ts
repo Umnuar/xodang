@@ -19,12 +19,14 @@ export interface SupabaseDictionaryRow {
     entry_kind: EntryKindOption;
     pronunciation: string;
     audio_url: string;
+    audio_path?: string;
     example_viet: string;
     example_ethnic: string;
     topic: string;
     dak_to_variant: string;
     vov4_variant: string;
     status: string;
+    review_notes?: string;
     is_hidden: boolean;
     updated_at?: string;
     created_at?: string;
@@ -147,23 +149,64 @@ const LEGACY_TO_MODERN_TABLE_ALIASES: Record<string, string> = {
     chat_faqs: 'assistant_faqs'
 };
 const resolvedTableNames = new Map<string, string>();
-const DICTIONARY_AUDIO_PATH_NEGATIVE_TTL_MS = 5 * 60 * 1000;
-const dictionaryAudioPathSupport = new Map<string, { supported: boolean; checkedAt: number }>();
+const DICTIONARY_OPTIONAL_COLUMN_NEGATIVE_TTL_MS = 5 * 60 * 1000;
+type OptionalDictionaryColumn = 'audio_path' | 'review_notes';
+const OPTIONAL_DICTIONARY_COLUMNS: readonly OptionalDictionaryColumn[] = ['audio_path', 'review_notes'];
+const dictionaryOptionalColumnSupport = new Map<string, { supported: boolean; checkedAt: number }>();
 
 export function resetSupabaseSchemaCachesForTests(): void {
     resolvedTableNames.clear();
-    dictionaryAudioPathSupport.clear();
+    dictionaryOptionalColumnSupport.clear();
 }
 
-function isDictionaryAudioPathSupported(url: string): boolean {
+function isDictionaryColumnSupported(url: string, column: OptionalDictionaryColumn): boolean {
     if (!url) return true;
-    const entry = dictionaryAudioPathSupport.get(url);
+    const key = `${url}::${column}`;
+    const entry = dictionaryOptionalColumnSupport.get(key);
     if (!entry) return true;
-    if (!entry.supported && Date.now() - entry.checkedAt >= DICTIONARY_AUDIO_PATH_NEGATIVE_TTL_MS) {
-        dictionaryAudioPathSupport.delete(url);
+    if (!entry.supported && Date.now() - entry.checkedAt >= DICTIONARY_OPTIONAL_COLUMN_NEGATIVE_TTL_MS) {
+        dictionaryOptionalColumnSupport.delete(key);
         return true;
     }
     return entry.supported;
+}
+
+function markDictionaryColumnUnsupported(url: string, column: OptionalDictionaryColumn): void {
+    if (!url) return;
+    dictionaryOptionalColumnSupport.set(`${url}::${column}`, {
+        supported: false,
+        checkedAt: Date.now()
+    });
+}
+
+async function runWithOptionalDictionaryColumns<T>(
+    url: string,
+    payload: Record<string, unknown>,
+    executor: (body: Record<string, unknown>) => Promise<T>
+): Promise<T> {
+    const activeBody: Record<string, unknown> = { ...payload };
+    for (const col of OPTIONAL_DICTIONARY_COLUMNS) {
+        if (col in activeBody && !isDictionaryColumnSupported(url, col)) {
+            delete activeBody[col];
+        }
+    }
+
+    for (let attempt = 0; attempt <= OPTIONAL_DICTIONARY_COLUMNS.length; attempt++) {
+        try {
+            return await executor(activeBody);
+        } catch (err: unknown) {
+            const missingCol = OPTIONAL_DICTIONARY_COLUMNS.find(
+                (col) => col in activeBody && isMissingColumnRestError(err, col)
+            );
+            if (!missingCol) {
+                throw err;
+            }
+            markDictionaryColumnUnsupported(url, missingCol);
+            delete activeBody[missingCol];
+        }
+    }
+
+    return executor(activeBody);
 }
 
 function resolveTableInPath(
@@ -448,9 +491,12 @@ function isMissingColumnError(
     columnName: string
 ): boolean {
     if (status !== 400 && status !== 404) return false;
+    const codeUpper = (code || '').trim().toUpperCase();
+    if (codeUpper !== 'PGRST204' && codeUpper !== '42703') {
+        return false;
+    }
     const escapedCol = columnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const colIdentifierRegex = new RegExp(`(?:^|[^a-zA-Z0-9_])${escapedCol}(?:$|[^a-zA-Z0-9_])`, 'i');
-    const codeUpper = (code || '').trim().toUpperCase();
 
     let primaryMessage = '';
     if (rawBody) {
@@ -462,27 +508,14 @@ function isMissingColumnError(
         }
     }
 
-    if (!primaryMessage || !colIdentifierRegex.test(primaryMessage)) return false;
-
-    const msgLower = primaryMessage.toLowerCase();
-    if (codeUpper === 'PGRST204' || codeUpper === '42703') {
-        return true;
-    }
-    return (
-        msgLower.includes('could not find') &&
-        (msgLower.includes('column') || msgLower.includes('schema cache'))
-    ) || (msgLower.includes('column') && msgLower.includes('does not exist'));
+    return Boolean(primaryMessage && colIdentifierRegex.test(primaryMessage));
 }
 
 function isMissingColumnRestError(err: unknown, columnName: string): boolean {
-    if (err instanceof SupabaseRestError) {
-        return isMissingColumnError(err.status, err.code, err.rawBody, columnName);
+    if (!(err instanceof SupabaseRestError)) {
+        return false;
     }
-    if (err instanceof Error) {
-        const lower = err.message.toLowerCase();
-        return lower.includes(columnName.toLowerCase()) && lower.includes('column');
-    }
-    return false;
+    return isMissingColumnError(err.status, err.code, err.rawBody, columnName);
 }
 
 async function parseErrorDetails(
@@ -997,13 +1030,28 @@ export async function updateSupabaseDictionaryAudio(
         throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
     }
     const { url } = getBaseConfig();
-    const supportsAudioPath = isDictionaryAudioPathSupported(url);
+    const supportsAudioPath = isDictionaryColumnSupported(url, 'audio_path');
     const nextPath = cleanNext ? (extractAudioStoragePathFromUrl(cleanNext) || '') : '';
     const onlyIfEmpty = Boolean(options?.onlyIfAudioEmpty);
 
     const runPatch = async (patch: Partial<Omit<SupabaseDictionaryRow, 'id'>>): Promise<SupabaseDictionaryRow> => {
         if (!onlyIfEmpty) {
-            return updateSupabaseDictionaryEntry(entryId, patch);
+            const rows = await restRequest<SupabaseDictionaryRow[]>(
+                `dictionary_entries?id=eq.${encodeURIComponent(String(entryId))}&select=*`,
+                {
+                    method: 'PATCH',
+                    requireAdmin: true,
+                    headers: { Prefer: 'return=representation' },
+                    body: {
+                        ...patch,
+                        updated_at: new Date().toISOString()
+                    }
+                }
+            );
+            if (!Array.isArray(rows) || !rows[0]) {
+                throw new Error('Không tìm thấy mục từ cần cập nhật trên máy chủ.');
+            }
+            return rows[0];
         }
         const rows = await restRequest<SupabaseDictionaryRow[]>(
             `dictionary_entries?id=eq.${encodeURIComponent(String(entryId))}&or=(audio_url.is.null,audio_url.eq.)&select=*`,
@@ -1029,12 +1077,10 @@ export async function updateSupabaseDictionaryAudio(
             updated = await runPatch({
                 audio_url: cleanNext,
                 audio_path: nextPath
-            } as Partial<SupabaseDictionaryRow>);
+            });
         } catch (err: unknown) {
             if (isMissingColumnRestError(err, 'audio_path')) {
-                if (url) {
-                    dictionaryAudioPathSupport.set(url, { supported: false, checkedAt: Date.now() });
-                }
+                markDictionaryColumnUnsupported(url, 'audio_path');
                 updated = await runPatch({ audio_url: cleanNext });
             } else {
                 throw err;
@@ -1776,22 +1822,35 @@ export async function deleteSupabaseContribution(
 export async function createSupabaseDictionaryEntry(
     entry: Omit<SupabaseDictionaryRow, 'id' | 'created_at' | 'updated_at'>
 ): Promise<SupabaseDictionaryRow> {
-    if ((entry.audio_url || '').trim().startsWith('local-audio:')) {
+    const cleanAudioUrl = (entry.audio_url || '').trim();
+    if (cleanAudioUrl.startsWith('local-audio:')) {
         throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
     }
-    const rows = await restRequest<SupabaseDictionaryRow[]>(
-        'dictionary_entries?select=*',
-        {
+    const { url } = getBaseConfig();
+    const baseBody: Record<string, unknown> = {
+        ...entry,
+        viet: entry.viet.normalize('NFC').trim(),
+        ethnic: entry.ethnic.normalize('NFC').trim(),
+        audio_url: cleanAudioUrl,
+        updated_at: new Date().toISOString()
+    };
+    if (entry.audio_path === undefined && cleanAudioUrl) {
+        const derivedPath = extractAudioStoragePathFromUrl(cleanAudioUrl);
+        if (derivedPath) {
+            baseBody.audio_path = derivedPath;
+        }
+    }
+    if (typeof entry.review_notes === 'string') {
+        baseBody.review_notes = entry.review_notes.normalize('NFC').trim();
+    }
+
+    const rows = await runWithOptionalDictionaryColumns(url, baseBody, (body) =>
+        restRequest<SupabaseDictionaryRow[]>('dictionary_entries?select=*', {
             method: 'POST',
             requireAdmin: true,
             headers: { Prefer: 'return=representation' },
-            body: {
-                ...entry,
-                viet: entry.viet.normalize('NFC').trim(),
-                ethnic: entry.ethnic.normalize('NFC').trim(),
-                updated_at: new Date().toISOString()
-            }
-        }
+            body
+        })
     );
     if (!Array.isArray(rows) || !rows[0]) {
         throw new Error('Máy chủ không xác nhận đã tạo mục từ mới.');
@@ -1806,17 +1865,32 @@ export async function updateSupabaseDictionaryEntry(
     if (typeof patch.audio_url === 'string' && patch.audio_url.trim().startsWith('local-audio:')) {
         throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
     }
-    const rows = await restRequest<SupabaseDictionaryRow[]>(
-        `dictionary_entries?id=eq.${encodeURIComponent(String(id))}&select=*`,
-        {
-            method: 'PATCH',
-            requireAdmin: true,
-            headers: { Prefer: 'return=representation' },
-            body: {
-                ...patch,
-                updated_at: new Date().toISOString()
-            }
+    const { url } = getBaseConfig();
+    const baseBody: Record<string, unknown> = {
+        ...patch,
+        updated_at: new Date().toISOString()
+    };
+    if (typeof patch.audio_url === 'string') {
+        const cleanAudioUrl = patch.audio_url.trim();
+        baseBody.audio_url = cleanAudioUrl;
+        if (patch.audio_path === undefined) {
+            baseBody.audio_path = cleanAudioUrl ? (extractAudioStoragePathFromUrl(cleanAudioUrl) || '') : '';
         }
+    }
+    if (typeof patch.review_notes === 'string') {
+        baseBody.review_notes = patch.review_notes.normalize('NFC').trim();
+    }
+
+    const rows = await runWithOptionalDictionaryColumns(url, baseBody, (body) =>
+        restRequest<SupabaseDictionaryRow[]>(
+            `dictionary_entries?id=eq.${encodeURIComponent(String(id))}&select=*`,
+            {
+                method: 'PATCH',
+                requireAdmin: true,
+                headers: { Prefer: 'return=representation' },
+                body
+            }
+        )
     );
     if (!Array.isArray(rows) || !rows[0]) {
         throw new Error('Không tìm thấy mục từ cần cập nhật trên máy chủ.');

@@ -254,23 +254,31 @@ export function openDashboardConfirmModal(options: {
     title: string;
     message: string;
     confirmLabel?: string;
+    cancelLabel?: string;
     danger?: boolean;
+    signal?: AbortSignal;
 }): Promise<boolean> {
+    if (options.signal?.aborted) {
+        return Promise.resolve(false);
+    }
     return new Promise((resolve) => {
         let settled = false;
+        const onAbort = (): void => finish(false);
         const finish = (accepted: boolean): void => {
             if (settled) return;
             settled = true;
+            options.signal?.removeEventListener('abort', onAbort);
             closeAccessibleModal(backdrop);
             backdrop.remove();
             resolve(accepted);
         };
+        options.signal?.addEventListener('abort', onAbort, { once: true });
 
         const titleId = nextFieldId('dashConfirmTitle');
         const cancelBtn = el('button', {
             type: 'button',
             className: 'dash-btn',
-            textContent: 'Hủy bỏ',
+            textContent: options.cancelLabel || 'Hủy bỏ',
             onClick: () => finish(false)
         });
 

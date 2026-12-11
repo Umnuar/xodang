@@ -4,6 +4,7 @@ import {
 } from '@/services/supabase.service';
 import { createEmptyBox, createLoadingBox, el, formatNumber, iconNode } from '../dashboard-dom';
 import { formatFriendlyEntryKind } from '../dashboard-labels';
+import { openDashboardConfirmModal } from '../dashboard-shared';
 import type { DashboardContext, TuDienRow } from '../dashboard-types';
 import {
     createVoiceRecorderWidget,
@@ -14,6 +15,7 @@ import {
 
 export interface AudioStudioHandle {
     destroy: () => void;
+    requestClose: () => void;
     getRecordedCount: () => number;
 }
 
@@ -132,6 +134,8 @@ export function renderAudioStudioPanel(options: {
     let activeWidget: VoiceRecorderWidgetHandle | null = null;
     let destroyed = false;
     let isSaving = false;
+    let confirmingDiscard = false;
+    let discardConfirmController: AbortController | null = null;
     let isFetchingMore = false;
     let hasMoreOnServer = Boolean(options.loadMoreEntries) && (totalMissingCount > queue.length || queue.length === 0);
     let fetchMoreSeq = 0;
@@ -278,50 +282,102 @@ export function renderAudioStudioPanel(options: {
         return widgetState === 'recording' || widgetState === 'requesting_mic' || widgetState === 'uploading';
     };
 
-    const goPrev = (): void => {
-        if (destroyed || isSaving || isNavigationBlockedByRecorder()) return;
-        if (currentIndex > 0) {
-            currentIndex -= 1;
-            render();
+    const confirmDiscardUnsavedClip = (action: () => void): void => {
+        if (destroyed || isSaving || isNavigationBlockedByRecorder() || confirmingDiscard) return;
+        const widget = activeWidget;
+        const clipSnapshot = widget ? widget.getClip() : null;
+        if (!clipSnapshot) {
+            action();
+            return;
         }
+        confirmingDiscard = true;
+        const controller = new AbortController();
+        discardConfirmController = controller;
+        const currentWord = queue[currentIndex]?.v || 'mục từ này';
+        void openDashboardConfirmModal({
+            title: 'Bỏ bản thu âm chưa lưu?',
+            message: `Bạn vừa thu âm cho từ "${currentWord}" nhưng chưa bấm Lưu.`,
+            confirmLabel: 'Bỏ bản thu',
+            cancelLabel: 'Ở lại để lưu',
+            danger: true,
+            signal: controller.signal
+        })
+            .then((confirmed) => {
+                if (discardConfirmController === controller) {
+                    discardConfirmController = null;
+                }
+                confirmingDiscard = false;
+                if (destroyed || !confirmed || isSaving || isNavigationBlockedByRecorder()) return;
+                if (activeWidget !== widget || !activeWidget || activeWidget.getClip() !== clipSnapshot) return;
+                action();
+            })
+            .catch(() => {
+                if (discardConfirmController === controller) {
+                    discardConfirmController = null;
+                }
+                confirmingDiscard = false;
+            });
+    };
+
+    const goPrev = (): void => {
+        if (destroyed || isSaving || isNavigationBlockedByRecorder() || currentIndex <= 0) return;
+        confirmDiscardUnsavedClip(() => {
+            if (currentIndex > 0) {
+                currentIndex -= 1;
+                render();
+            }
+        });
     };
 
     const goNext = (): void => {
         if (destroyed || isSaving || isNavigationBlockedByRecorder() || queue.length === 0) return;
-        const current = queue[currentIndex];
-        if (current) {
-            skippedIds.add(getStudioRowId(current));
-        }
+        const canMove =
+            currentIndex + 1 < queue.length ||
+            (hasMoreOnServer && Boolean(options.loadMoreEntries)) ||
+            queue.length > 1;
+        if (!canMove) return;
 
-        if (currentIndex + 1 < queue.length) {
-            currentIndex += 1;
-            render();
-            if (queue.length - currentIndex <= PREFETCH_THRESHOLD) {
-                maybeFetchMore(false);
+        confirmDiscardUnsavedClip(() => {
+            const current = queue[currentIndex];
+            if (current) {
+                skippedIds.add(getStudioRowId(current));
             }
-            return;
-        }
 
-        if (hasMoreOnServer && options.loadMoreEntries) {
-            maybeFetchMore(true);
-            return;
-        }
+            if (currentIndex + 1 < queue.length) {
+                currentIndex += 1;
+                render();
+                if (queue.length - currentIndex <= PREFETCH_THRESHOLD) {
+                    maybeFetchMore(false);
+                }
+                return;
+            }
 
-        if (queue.length > 1) {
-            currentIndex = 0;
-            render();
-        }
+            if (hasMoreOnServer && options.loadMoreEntries) {
+                maybeFetchMore(true);
+                return;
+            }
+
+            if (queue.length > 1) {
+                currentIndex = 0;
+                render();
+            }
+        });
     };
 
-    const closeStudio = (): void => {
+    const executeCloseStudio = (): void => {
         if (destroyed) return;
         const count = recordedInSession;
         destroy();
         options.onCloseStudio(count);
     };
 
+    const closeStudio = (): void => {
+        if (destroyed || isSaving || isNavigationBlockedByRecorder()) return;
+        confirmDiscardUnsavedClip(executeCloseStudio);
+    };
+
     const handleKeyDown = (e: KeyboardEvent): void => {
-        if (destroyed || !host.isConnected || e.defaultPrevented) return;
+        if (destroyed || !host.isConnected || e.defaultPrevented || confirmingDiscard) return;
         if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
         if (document.querySelector('.dash-modal-backdrop.open')) return;
         if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
@@ -649,6 +705,11 @@ export function renderAudioStudioPanel(options: {
         if (destroyed) return;
         destroyed = true;
         fetchMoreSeq += 1;
+        if (discardConfirmController) {
+            discardConfirmController.abort();
+            discardConfirmController = null;
+        }
+        confirmingDiscard = false;
         window.removeEventListener('keydown', handleKeyDown);
         cleanupWidget();
     };
@@ -660,6 +721,7 @@ export function renderAudioStudioPanel(options: {
 
     return {
         destroy,
+        requestClose: closeStudio,
         getRecordedCount: () => recordedInSession
     };
 }

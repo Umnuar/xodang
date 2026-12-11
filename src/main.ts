@@ -23,6 +23,35 @@ let chatLoaded = false;
 let chatLoadPromise: Promise<void> | null = null;
 let pendingChatAutoOpen = false;
 let latestRequestedRoute = 'home';
+let bootstrapEpoch = 0;
+let homeInitialized = false;
+let homeInitPromise: Promise<void> | null = null;
+
+function ensureHomeInitialized(epoch: number): Promise<void> {
+    if (epoch !== bootstrapEpoch) {
+        return Promise.resolve();
+    }
+    if (homeInitialized) {
+        return Promise.resolve();
+    }
+    if (homeInitPromise) {
+        return homeInitPromise;
+    }
+    const pending = Promise.resolve(initHome())
+        .then(() => {
+            if (epoch === bootstrapEpoch) {
+                homeInitialized = true;
+            }
+        })
+        .catch((err) => {
+            if (epoch === bootstrapEpoch && homeInitPromise === pending) {
+                homeInitPromise = null;
+            }
+            throw err;
+        });
+    homeInitPromise = pending;
+    return pending;
+}
 
 function buildStandaloneGamesUrl(): string {
     const rawHash = window.location.hash.replace(/^#\/?/, '');
@@ -52,7 +81,8 @@ function mountRouteSection(sectionId: string, html: string): void {
     existing.replaceWith(newSection);
 }
 
-async function ensureRouteLoaded(route: string): Promise<void> {
+async function ensureRouteLoaded(route: string, epoch: number): Promise<void> {
+    if (epoch !== bootstrapEpoch) return;
     if (loadedRoutes.has(route)) return;
     if (routeLoaders.has(route)) {
         return routeLoaders.get(route)!;
@@ -65,6 +95,7 @@ async function ensureRouteLoaded(route: string): Promise<void> {
                 import('./features/contribute/contribute.html?raw'),
                 import('./features/contribute/contribute')
             ]);
+            if (epoch !== bootstrapEpoch) return;
             mountRouteSection('contribute', html);
             initContribute();
             loadedRoutes.add('contribute');
@@ -73,16 +104,20 @@ async function ensureRouteLoaded(route: string): Promise<void> {
                 import('./features/quiz/quiz.html?raw'),
                 import('./features/quiz/quiz')
             ]);
+            if (epoch !== bootstrapEpoch) return;
             mountRouteSection('quiz', html);
             await initQuiz();
+            if (epoch !== bootstrapEpoch) return;
             loadedRoutes.add('quiz');
         } else if (route === 'dashboard') {
             const [{ default: html }, { initDashboard }] = await Promise.all([
                 import('./features/dashboard/dashboard.html?raw'),
                 import('./features/dashboard/dashboard')
             ]);
+            if (epoch !== bootstrapEpoch) return;
             mountRouteSection('dashboard', html);
             await initDashboard();
+            if (epoch !== bootstrapEpoch) return;
             loadedRoutes.add('dashboard');
         }
     })();
@@ -91,7 +126,9 @@ async function ensureRouteLoaded(route: string): Promise<void> {
     try {
         await loader;
     } finally {
-        routeLoaders.delete(route);
+        if (routeLoaders.get(route) === loader) {
+            routeLoaders.delete(route);
+        }
         hideLoading();
     }
 }
@@ -228,6 +265,18 @@ function registerServiceWorker(): void {
 }
 
 export async function bootstrap(): Promise<void> {
+    const epoch = ++bootstrapEpoch;
+    loadedRoutes.clear();
+    loadedRoutes.add('home');
+    routeLoaders.clear();
+    chatLoaded = false;
+    chatLoadPromise = null;
+    pendingChatAutoOpen = false;
+    homeInitialized = false;
+    homeInitPromise = null;
+    const initialRoute = getNormalizedInitialRoute();
+    latestRequestedRoute = initialRoute;
+
     registerServiceWorker();
     mountMarkup();
 
@@ -236,25 +285,35 @@ export async function bootstrap(): Promise<void> {
     initOfflineIndicator();
 
     router.init((route) => {
+        if (epoch !== bootstrapEpoch) {
+            return;
+        }
         if (route === 'game') {
             window.location.replace(buildStandaloneGamesUrl());
             return;
         }
         latestRequestedRoute = route;
+        if (route === 'home') {
+            showSection('home');
+            void ensureHomeInitialized(epoch).catch(() => {});
+            return;
+        }
         if (loadedRoutes.has(route)) {
             showSection(route);
             return;
         }
         setActiveNavLink(route);
-        void ensureRouteLoaded(route)
+        void ensureRouteLoaded(route, epoch)
             .then(() => {
-                if (latestRequestedRoute === route) {
+                if (epoch === bootstrapEpoch && latestRequestedRoute === route) {
                     showSection(route);
                 }
             })
             .catch(() => {
+                if (epoch !== bootstrapEpoch) return;
                 if (!document.querySelector('main > section.container.active')) {
                     showSection('home');
+                    void ensureHomeInitialized(epoch).catch(() => {});
                 }
                 showToast('Không thể tải trang. Vui lòng kiểm tra mạng và thử lại.', 'error');
             });
@@ -265,7 +324,9 @@ export async function bootstrap(): Promise<void> {
         void ensureChatLoaded(true).catch(() => {});
     });
 
-    void initHome();
+    if (initialRoute !== 'dashboard') {
+        void ensureHomeInitialized(epoch).catch(() => {});
+    }
     dismissAppLoading();
     initOnboarding();
 

@@ -15,6 +15,7 @@ import {
     signOutAdmin,
     submitSupabaseContribution,
     updateSupabaseDictionaryAudio,
+    updateSupabaseDictionaryEntry,
     uploadContributionAudio
 } from '@/services/supabase.service';
 import { getAudioUrl } from '@/services/offline-sync.service';
@@ -527,5 +528,101 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         const pageGets = recordedCalls.filter((c) => c.method === 'GET' && c.url.includes('/rest/v1/dictionary_entries'));
         expect(pageGets[0]?.url).toContain('or=(audio_url.is.null,audio_url.eq.)');
         expect(pageGets[1]?.url).toContain('and=(or(audio_url.is.null,audio_url.eq.),or(');
+    });
+
+    it('NEW-P1-3: syncs review_notes & audio_path in updateSupabaseDictionaryEntry and caches PGRST204 fallback for both optional columns', async () => {
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'admin-jwt-p13',
+                refreshToken: 'refresh-p13',
+                expiresAt: Math.floor(Date.now() / 1000) + 3600,
+                email: 'admin@xodang.edu.vn',
+                userId: 'uid-admin-p13'
+            })
+        );
+
+        const patchBodies: Array<Record<string, unknown>> = [];
+        let schemaHasOptionalCols = false;
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'PATCH') {
+                    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+                    patchBodies.push(body);
+                    if (!schemaHasOptionalCols && 'audio_path' in body) {
+                        return {
+                            ok: false,
+                            status: 400,
+                            text: async () =>
+                                JSON.stringify({
+                                    code: 'PGRST204',
+                                    message: "Could not find the 'audio_path' column of 'dictionary_entries' in the schema cache"
+                                })
+                        } as Response;
+                    }
+                    if (!schemaHasOptionalCols && 'review_notes' in body) {
+                        return {
+                            ok: false,
+                            status: 400,
+                            text: async () =>
+                                JSON.stringify({
+                                    code: 'PGRST204',
+                                    message: "Could not find the 'review_notes' column of 'dictionary_entries' in the schema cache"
+                                })
+                        } as Response;
+                    }
+                    return {
+                        ok: true,
+                        text: async () =>
+                            JSON.stringify([
+                                {
+                                    id: 77,
+                                    audio_url: body.audio_url ?? '',
+                                    ...(schemaHasOptionalCols ? { audio_path: body.audio_path ?? '', review_notes: body.review_notes ?? '' } : {})
+                                }
+                            ])
+                    } as Response;
+                }
+                return { ok: true, text: async () => '[]' } as Response;
+            })
+        );
+
+        const newAudioUrl =
+            'https://demo-xodang.supabase.co/storage/v1/object/public/contributions-audio/uploads/2026-12-11/77_voice.webm';
+
+        // Pre-migration schema: strips audio_path (PGRST204), then strips review_notes (PGRST204), succeeds on 3rd attempt
+        const res1 = await updateSupabaseDictionaryEntry(77, {
+            audio_url: newAudioUrl,
+            review_notes: 'Đã kiểm duyệt nghệ nhân'
+        });
+        expect(res1.id).toBe(77);
+        expect(patchBodies).toHaveLength(3);
+        expect(patchBodies[0]).toMatchObject({
+            audio_url: newAudioUrl,
+            audio_path: 'uploads/2026-12-11/77_voice.webm',
+            review_notes: 'Đã kiểm duyệt nghệ nhân'
+        });
+        expect('audio_path' in patchBodies[1]).toBe(false);
+        expect('review_notes' in patchBodies[1]).toBe(true);
+        expect('audio_path' in patchBodies[2]).toBe(false);
+        expect('review_notes' in patchBodies[2]).toBe(false);
+
+        // Second call uses cached unsupported flags -> sends ONLY 1 request without audio_path or review_notes
+        await updateSupabaseDictionaryEntry(77, { audio_url: '', review_notes: '' });
+        expect(patchBodies).toHaveLength(4);
+        expect('audio_path' in patchBodies[3]).toBe(false);
+        expect('review_notes' in patchBodies[3]).toBe(false);
+
+        // Post-migration schema (after cache reset): sends both audio_path='' and review_notes='' in 1 request
+        resetSupabaseSchemaCachesForTests();
+        schemaHasOptionalCols = true;
+        const res3 = await updateSupabaseDictionaryEntry(77, { audio_url: '', review_notes: '' });
+        expect(res3.review_notes).toBe('');
+        expect(patchBodies).toHaveLength(5);
+        expect(patchBodies[4]).toMatchObject({ audio_url: '', audio_path: '', review_notes: '' });
     });
 });

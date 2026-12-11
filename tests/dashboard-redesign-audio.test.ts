@@ -1497,4 +1497,270 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
         expect(cloudEntry.audio_url).toContain('/storage/v1/object/public/contributions-audio/');
         expect(await resolveLocalAudioUrl(localSaved.localAudioId)).toBeNull();
     });
+
+    it('NEW-P2-1: opens Edit Modal on the very first click in local mode without swallowing the click or showing a warning toast', async () => {
+        const fixtures = makeDashboardFixtures();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.endsWith('tudien.json')) return { ok: true, json: async () => fixtures.tudien } as Response;
+                return { ok: true, json: async () => fixtures.overview } as Response;
+            })
+        );
+
+        // Explicitly start locked in local mode
+        setLocalPreviewUnlocked(false);
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+
+        dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelectorAll('.dash-table-dict tbody tr')).toHaveLength(3);
+        });
+
+        // First click on Edit button must unlock AND immediately open the Edit Modal (no warning toast)
+        const firstEditBtn = dashboardEl.querySelector<HTMLButtonElement>('button[aria-label^="Sửa "]')!;
+        firstEditBtn.click();
+
+        const editForm = document.querySelector<HTMLFormElement>('.dash-modal-backdrop.open form');
+        expect(editForm).not.toBeNull();
+        expect(document.getElementById('toastContainer')?.textContent || '').not.toContain('Mở khóa chế độ chỉnh sửa để thực hiện thao tác này');
+    });
+
+    it('NEW-P2-2: prompts before discarding an unsaved recording on Prev/Skip/Close/Arrows, prevents duplicate modals, and aborts dialog on Studio destroy', async () => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+
+        const entries = [
+            { i: 1, sbId: 1, v: 'nước', x: 'Đăk', p: 'đăk', a: '', ev: '', ex: '', t: 'Thiên nhiên', d: '', b: '', s: [], f: 0, st: 'DA_XAC_THUC_DA_NGUON', tr: '' },
+            { i: 2, sbId: 2, v: 'lửa', x: 'Ùnh', p: 'ùnh', a: '', ev: '', ex: '', t: 'Thiên nhiên', d: '', b: '', s: [], f: 0, st: 'DA_XAC_THUC_DA_NGUON', tr: '' }
+        ];
+        const closeSpy = vi.fn();
+
+        const stubCtx = {
+            state: { playingAudioId: null } as unknown as Parameters<typeof renderAudioStudioPanel>[0]['ctx']['state'],
+            persisted: {
+                queue: [],
+                p0Fixed: {},
+                gameFixed: {},
+                quizFixed: {},
+                kwicJudgments: {},
+                tuDienEdits: {},
+                addedEntries: [],
+                quizEdits: {},
+                addedQuizzes: [],
+                deletedQuizIds: [],
+                gameEdits: {},
+                addedGames: [],
+                deletedGameIds: [],
+                chatEdits: {},
+                addedChats: [],
+                deletedChatIds: []
+            },
+            overview: null,
+            rerender: vi.fn(),
+            rerenderChrome: vi.fn(),
+            jumpToTab: vi.fn(),
+            exportCsv: vi.fn(),
+            stageEdit: vi.fn(() => true),
+            savePersisted: vi.fn(async () => {}),
+            playAudio: vi.fn(),
+            syncAudioButtons: vi.fn(),
+            notify: vi.fn(),
+            openAuthModal: vi.fn(),
+            refreshAppData: vi.fn(),
+            setPendingCount: vi.fn(),
+            setCloudSyncStatus: vi.fn(),
+            setP0TotalCount: vi.fn(),
+            registerViewCleanup: vi.fn(() => () => {}),
+            registerOverlayCleanup: vi.fn(() => () => {})
+        };
+
+        const handle = renderAudioStudioPanel({
+            host,
+            entries,
+            totalMissingCount: 2,
+            ctx: stubCtx,
+            ensureCanEdit: () => true,
+            onEntrySaved: vi.fn(),
+            onCloseStudio: closeSpy
+        });
+
+        // Capture a clip via file upload without saving
+        const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+        const clipFile = new File(['unsaved-take'], 'nuoc.webm', { type: 'audio/webm' });
+        Object.defineProperty(fileInput, 'files', { value: [clipFile], configurable: true });
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+        });
+
+        // Press ArrowRight twice rapidly -> opens exactly ONE confirmation modal
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+
+        const dialogs = document.querySelectorAll('.dash-modal-backdrop.open');
+        expect(dialogs).toHaveLength(1);
+        expect(dialogs[0].textContent).toContain('Bỏ bản thu âm chưa lưu?');
+        expect(dialogs[0].textContent).toContain('nước');
+
+        // Click "Ở lại để lưu" -> stays on "nước" with clip preserved
+        const stayBtn = Array.from(dialogs[0].querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent === 'Ở lại để lưu'
+        )!;
+        stayBtn.click();
+        await vi.waitFor(() => {
+            expect(document.querySelectorAll('.dash-modal-backdrop.open')).toHaveLength(0);
+        });
+        expect(host.textContent).toContain('nước');
+        expect(host.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+
+        // Click "Bỏ qua từ này" -> click "Bỏ bản thu" -> advances to "lửa"
+        const skipBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Bỏ qua từ này')
+        )!;
+        skipBtn.click();
+        const discardBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('.dash-modal-backdrop.open button')).find((b) =>
+            b.textContent === 'Bỏ bản thu'
+        )!;
+        discardBtn.click();
+
+        await vi.waitFor(() => {
+            expect(host.textContent).toContain('lửa');
+        });
+
+        // Record unsaved clip on "lửa", click Close, then destroy Studio -> confirm modal is aborted and removed cleanly!
+        const fileInput2 = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(fileInput2, 'files', { value: [new File(['unsaved-2'], 'lua.webm', { type: 'audio/webm' })], configurable: true });
+        fileInput2.dispatchEvent(new Event('change', { bubbles: true }));
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+        });
+
+        handle.requestClose();
+        expect(document.querySelectorAll('.dash-modal-backdrop.open')).toHaveLength(1);
+        handle.destroy();
+        expect(document.querySelectorAll('.dash-modal-backdrop.open')).toHaveLength(0);
+        expect(closeSpy).not.toHaveBeenCalled();
+        host.remove();
+    });
+
+    it('NEW-P1-3: Cloud Edit Modal syncs review_notes (including clear), replaces audio_path, and cleans up old storage file after DB commit', async () => {
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const fixtures = makeDashboardFixtures();
+        const oldStorageUrl =
+            'https://demo-xodang.supabase.co/storage/v1/object/public/contributions-audio/uploads/2026-12-01/old_clip.webm';
+        const cloudRow = {
+            id: 301,
+            source_index: 1,
+            viet: 'con sông',
+            ethnic: 'Kơrông',
+            entry_kind: 'word',
+            pronunciation: 'Kơ-rông',
+            audio_url: oldStorageUrl,
+            audio_path: 'uploads/2026-12-01/old_clip.webm',
+            example_viet: '',
+            example_ethnic: '',
+            topic: 'Thiên nhiên',
+            dak_to_variant: '',
+            vov4_variant: '',
+            status: 'DA_XAC_THUC_DA_NGUON',
+            review_notes: 'Ghi chú cũ',
+            is_hidden: false
+        };
+
+        const patchBodies: Array<Record<string, unknown>> = [];
+        const deletedUrls: string[] = [];
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+
+                if (url.includes('/auth/v1/token')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            access_token: 'admin-jwt-p13-ui',
+                            expires_in: 3600,
+                            user: { id: 'admin-p13-ui', email: 'admin@xodang.edu.vn' }
+                        })
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/admin_users')) {
+                    return { ok: true, json: async () => [{ user_id: 'admin-p13-ui', email: 'admin@xodang.edu.vn' }] } as Response;
+                }
+                if (url.endsWith('overview.json')) {
+                    return { ok: true, json: async () => fixtures.overview } as Response;
+                }
+                if (method === 'HEAD') {
+                    return { ok: true, headers: new Headers({ 'content-range': '0-0/1' }), text: async () => '' } as Response;
+                }
+                if (url.includes('/storage/v1/object/contributions-audio/') && method === 'POST') {
+                    return { ok: true, text: async () => '' } as Response;
+                }
+                if (url.includes('/storage/v1/object/contributions-audio/') && method === 'DELETE') {
+                    deletedUrls.push(url);
+                    return { ok: true, text: async () => '' } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'PATCH') {
+                    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+                    patchBodies.push(body);
+                    Object.assign(cloudRow, body);
+                    return { ok: true, text: async () => JSON.stringify([cloudRow]) } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'GET') {
+                    return {
+                        ok: true,
+                        headers: new Headers({ 'content-range': '0-0/1' }),
+                        text: async () => JSON.stringify([cloudRow])
+                    } as Response;
+                }
+                return { ok: true, text: async () => '[]', json: async () => [] } as Response;
+            })
+        );
+
+        await signInAdmin('admin@xodang.edu.vn', 'secret');
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+        dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelectorAll('.dash-table-dict tbody tr')).toHaveLength(1);
+        });
+
+        // Open Edit Modal on row 1, upload replacement clip & clear reviewNote
+        dashboardEl.querySelector<HTMLButtonElement>('button[aria-label^="Sửa "]')!.click();
+        const editForm = document.querySelector<HTMLFormElement>('.dash-modal-backdrop.open form')!;
+        expect(editForm).not.toBeNull();
+
+        const noteArea = Array.from(editForm.querySelectorAll<HTMLTextAreaElement>('textarea')).find((t) =>
+            t.placeholder.includes('Ghi chú kiểm duyệt')
+        )!;
+        expect(noteArea.value).toBe('Ghi chú cũ');
+        noteArea.value = '';
+
+        const fileInput = editForm.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(fileInput, 'files', {
+            value: [new File(['replacement-audio'], 'new_clip.webm', { type: 'audio/webm' })],
+            configurable: true
+        });
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await vi.waitFor(() => {
+            expect(editForm.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+        });
+
+        editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await vi.waitFor(() => {
+            expect(document.querySelector('.dash-modal-backdrop.open')).toBeNull();
+        });
+
+        expect(patchBodies).toHaveLength(1);
+        expect(patchBodies[0].review_notes).toBe('');
+        expect(String(patchBodies[0].audio_path || '')).toMatch(/^uploads\/\d{4}-\d{2}-\d{2}\/.*\.webm$/);
+        expect(deletedUrls.some((u) => u.endsWith('uploads/2026-12-01/old_clip.webm'))).toBe(true);
+    });
 });
