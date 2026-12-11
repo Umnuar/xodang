@@ -243,8 +243,13 @@ export function initContribute(): void {
 
     function pauseSinglePlayback(): void {
         if (singleAudioPlayer) {
-            singleAudioPlayer.pause();
-            singleAudioPlayer.currentTime = 0;
+            try {
+                singleAudioPlayer.pause();
+                singleAudioPlayer.removeAttribute?.('src');
+                singleAudioPlayer.load?.();
+            } catch {
+                void 0;
+            }
         }
         singleVisualizer.stopAnimation();
     }
@@ -368,6 +373,11 @@ export function initContribute(): void {
     function handleBatchRecordedBlob(blob: Blob): void {
         if (blob.size > MAX_AUDIO_FILE_SIZE) {
             showToast(`Bản thu âm vượt quá giới hạn 10MB (${(blob.size / (1024 * 1024)).toFixed(1)}MB). Vui lòng thu ngắn hơn.`, 'error');
+            return;
+        }
+        const capacity = batchQueue.canAccept(blob.size, 1);
+        if (!capacity.ok) {
+            showToast(capacity.reason || 'Hàng đợi đã đầy.', 'warning');
             return;
         }
         const ext = getAudioExtensionFromMime(blob.type);
@@ -829,6 +839,9 @@ export function initContribute(): void {
             const files = (e.target as HTMLInputElement).files;
             if (!files || files.length === 0) return;
 
+            let addedBytes = 0;
+            let addedCount = 0;
+            let limitWarned = false;
             const validItems = Array.from(files).reduce<Array<{
                 name: string;
                 vietnamese: string;
@@ -843,6 +856,16 @@ export function initContribute(): void {
                     showToast(check.reason || 'File không hợp lệ', 'error');
                     return acc;
                 }
+                const capacity = batchQueue.canAccept(addedBytes + file.size, addedCount + 1);
+                if (!capacity.ok) {
+                    if (!limitWarned) {
+                        limitWarned = true;
+                        showToast(capacity.reason || 'Hàng đợi đã đầy.', 'warning');
+                    }
+                    return acc;
+                }
+                addedBytes += file.size;
+                addedCount += 1;
                 acc.push({
                     name: file.name,
                     vietnamese: '',

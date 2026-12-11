@@ -33,8 +33,12 @@ export class AudioWaveVisualizer {
     startAnimation(isPlaying: boolean = false, stream?: MediaStream): void {
         if (!this.waveElement) return;
         this.stopAnimation();
+        if (typeof document !== 'undefined' && document.body?.classList?.contains('lite-mode')) {
+            return;
+        }
         this.isRunning = true;
         this.lastDrawTime = 0;
+        this.waveElement.classList.add('is-animating');
 
         this.bars.forEach((bar) => {
             if (isPlaying) {
@@ -49,11 +53,11 @@ export class AudioWaveVisualizer {
                 const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
                 if (AudioCtx) {
                     const ctx = new AudioCtx();
+                    this.audioCtx = ctx;
                     const source = ctx.createMediaStreamSource(stream);
                     const analyser = ctx.createAnalyser();
                     analyser.fftSize = 64;
                     source.connect(analyser);
-                    this.audioCtx = ctx;
                     this.analyser = analyser;
                     this.freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
                 }
@@ -107,6 +111,7 @@ export class AudioWaveVisualizer {
             this.animFrameId = null;
         }
         this.closeAudioAnalyser();
+        this.waveElement?.classList.remove('is-animating');
 
         this.bars.forEach((bar) => {
             bar.style.transform = 'scaleY(0)';

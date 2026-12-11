@@ -17,7 +17,7 @@ import {
     refreshAdminSessionIfNeeded,
     signInAdmin,
     signOutAdmin
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { showToast } from '@/components/toast';
 import {
     DASHBOARD_NAV_ITEMS,
@@ -68,6 +68,7 @@ import type {
 import { renderOverviewTab } from './tabs/overview-tab';
 import { renderContributionsTab } from './tabs/contributions-tab';
 import { renderTuDienTab } from './tabs/tudien-tab';
+import { disposeSharedLevelMeterAudioContext } from './tabs/audio-recorder-modal';
 import { renderContentTab } from './tabs/content-tab';
 
 function createInitialUiState(): DashboardUiState {
@@ -143,6 +144,8 @@ function stopActiveAudio(): void {
     if (activeAudio) {
         try {
             activeAudio.pause();
+            activeAudio.removeAttribute?.('src');
+            activeAudio.load?.();
         } catch {
             void 0;
         }
@@ -1382,6 +1385,7 @@ export async function initDashboard(): Promise<void> {
             closeQueueDrawer();
             closeAuthModal();
             stopAndInvalidateAudio();
+            disposeSharedLevelMeterAudioContext();
         } else if (needsRerenderOnReturn) {
             needsRerenderOnReturn = false;
             renderAll();
@@ -1398,6 +1402,7 @@ export async function initDashboard(): Promise<void> {
         closeQueueDrawer();
         closeAuthModal();
         stopAndInvalidateAudio();
+        disposeSharedLevelMeterAudioContext();
         revokeAllLocalAudioUrls();
     };
 

@@ -17,7 +17,7 @@
     align-items: center;
     gap: 0.5rem;
     box-shadow: var(--shadow-sm);
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .install-button.visible {
@@ -72,7 +72,6 @@
     position: absolute;
     inset: 0;
     background: var(--bg-overlay);
-    backdrop-filter: blur(4px);
 }
 
 .install-modal-card {

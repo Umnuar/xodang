@@ -9,7 +9,7 @@ import {
     type ContributionStatusOption,
     type EntryKindOption,
     type SupabaseContributionRow
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { normalizeOrthography, paginateList } from '../dashboard-data.service';
 import {
     createEmptyBox,

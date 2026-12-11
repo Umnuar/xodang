@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../../shared/constants/config';
-import { isAdminAuthenticated, isSupabaseConfigured } from '../../services/supabase.service';
+import { isAdminAuthenticated, isSupabaseConfigured } from '../../services/supabase-admin.service';
 import type {
     ChatReviewItem,
     DashboardEditItem,
@@ -266,23 +266,47 @@ export async function loadDashboardState(): Promise<DashboardPersistedState> {
     return createEmptyPersistedState();
 }
 
+let cleanedLegacyLocalSnapshot = false;
+
 export async function saveDashboardStateDurable(persisted: DashboardPersistedState): Promise<boolean> {
     const normalized = normalizePersistedState(persisted);
-    let localStorageOk = false;
+    const hasIdb = getIndexedDbFactorySafely() !== null;
+    if (hasIdb) {
+        const idbOk = await writeToIndexedDb(normalized);
+        if (idbOk) {
+            if (!cleanedLegacyLocalSnapshot) {
+                cleanedLegacyLocalSnapshot = true;
+                try {
+                    getLocalStorageSafely()?.removeItem(LOCAL_STORAGE_STATE_KEY);
+                } catch {
+                    void 0;
+                }
+            }
+            return true;
+        }
+        // Fallback to localStorage only when IndexedDB write fails.
+        const storage = getLocalStorageSafely();
+        if (storage) {
+            try {
+                storage.setItem(LOCAL_STORAGE_STATE_KEY, JSON.stringify(normalized));
+                cleanedLegacyLocalSnapshot = false;
+            } catch {
+                void 0;
+            }
+        }
+        return false;
+    }
+
     const storage = getLocalStorageSafely();
     if (storage) {
         try {
             storage.setItem(LOCAL_STORAGE_STATE_KEY, JSON.stringify(normalized));
-            localStorageOk = true;
+            return true;
         } catch {
-            localStorageOk = false;
+            return false;
         }
     }
-    const idbOk = await writeToIndexedDb(normalized);
-    if (typeof indexedDB !== 'undefined' && indexedDB) {
-        return idbOk;
-    }
-    return localStorageOk || idbOk;
+    return false;
 }
 
 export async function saveDashboardState(persisted: DashboardPersistedState): Promise<void> {

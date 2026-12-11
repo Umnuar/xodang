@@ -7,6 +7,7 @@ import type {
     DashboardOverviewData,
     DashboardP0QaData,
     KwicRow,
+    P0Item,
     TuDienRow
 } from './dashboard-types';
 
@@ -33,6 +34,8 @@ let cacheEpoch = 0;
 const dataCache = new Map<DashboardDatasetName, unknown>();
 const inflightCache = new Map<DashboardDatasetName, Promise<unknown>>();
 const cloudDictionaryPageCache = new Map<string, SupabaseDictionaryPageResult>();
+let p0OnlyCache: P0Item[] | null = null;
+let p0OnlyInflight: Promise<P0Item[]> | null = null;
 
 export function invalidateCloudDictionaryCache(): void {
     cloudDictionaryPageCache.clear();
@@ -83,6 +86,8 @@ export function clearDashboardDataCache(): void {
     dataCache.clear();
     inflightCache.clear();
     cloudDictionaryPageCache.clear();
+    p0OnlyCache = null;
+    p0OnlyInflight = null;
 }
 
 export function normalizeOrthography(text: string): string {
@@ -215,6 +220,67 @@ export function loadP0QaData(): Promise<DashboardP0QaData> {
         APP_CONFIG.REQUEST_TIMEOUT_MS,
         'danh sách cần sửa gấp'
     );
+}
+
+export function loadP0OnlyData(): Promise<P0Item[]> {
+    if (p0OnlyCache) {
+        return Promise.resolve(p0OnlyCache);
+    }
+    const cachedFull = dataCache.get('p0-qa') as DashboardP0QaData | undefined;
+    if (cachedFull && Array.isArray(cachedFull.p0)) {
+        p0OnlyCache = cachedFull.p0;
+        return Promise.resolve(p0OnlyCache);
+    }
+    if (p0OnlyInflight) {
+        return p0OnlyInflight;
+    }
+
+    const requestEpoch = cacheEpoch;
+    const url = `${APP_CONFIG.DATA_BASE_URL}/dashboard/p0-only.json`;
+
+    const run = async (): Promise<P0Item[]> => {
+        const controller = new AbortController();
+        const timerId = setTimeout(() => controller.abort(), APP_CONFIG.REQUEST_TIMEOUT_MS);
+        try {
+            const response = await fetch(url, {
+                method: 'GET',
+                signal: controller.signal
+            });
+            if (response.ok) {
+                const parsed = (await response.json()) as P0Item[] | { p0?: P0Item[] };
+                const items = Array.isArray(parsed)
+                    ? parsed
+                    : Array.isArray(parsed?.p0)
+                      ? parsed.p0
+                      : null;
+                if (items) {
+                    if (requestEpoch === cacheEpoch) {
+                        p0OnlyCache = items;
+                    }
+                    return items;
+                }
+            }
+        } catch {
+            // Fall through to full p0-qa.json bundle when lightweight p0-only.json is absent.
+        } finally {
+            clearTimeout(timerId);
+        }
+
+        const full = await loadP0QaData();
+        const items = Array.isArray(full?.p0) ? full.p0 : [];
+        if (requestEpoch === cacheEpoch) {
+            p0OnlyCache = items;
+        }
+        return items;
+    };
+
+    const pending = run();
+    p0OnlyInflight = pending;
+    return pending.finally(() => {
+        if (p0OnlyInflight === pending) {
+            p0OnlyInflight = null;
+        }
+    });
 }
 
 export function loadKwicData(): Promise<KwicRow[]> {

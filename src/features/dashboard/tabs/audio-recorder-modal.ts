@@ -7,7 +7,7 @@ import {
     updateSupabaseDictionaryAudio,
     uploadDictionaryEntryAudio,
     validateAudioFileOrBlob
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import {
     deleteLocalEntryAudio,
@@ -54,6 +54,35 @@ export interface SaveEntryAudioResult {
 }
 
 const LEVEL_BAR_COUNT = 16;
+const LEVEL_METER_INTERVAL_MS = 100;
+
+let sharedLevelMeterAudioCtx: AudioContext | null = null;
+
+function getOrCreateSharedLevelMeterAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (sharedLevelMeterAudioCtx && sharedLevelMeterAudioCtx.state !== 'closed') {
+        return sharedLevelMeterAudioCtx;
+    }
+    const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    sharedLevelMeterAudioCtx = new AudioCtx();
+    return sharedLevelMeterAudioCtx;
+}
+
+export function disposeSharedLevelMeterAudioContext(): void {
+    if (!sharedLevelMeterAudioCtx) return;
+    const ctx = sharedLevelMeterAudioCtx;
+    sharedLevelMeterAudioCtx = null;
+    try {
+        if (ctx.state !== 'closed') {
+            void ctx.close().catch(() => {});
+        }
+    } catch {
+        void 0;
+    }
+}
 
 function formatElapsedTime(totalSeconds: number): string {
     const safe = Math.max(0, Math.floor(totalSeconds));
@@ -80,12 +109,12 @@ function createLevelMeterController(host: HTMLElement): {
         host.appendChild(bar);
     }
 
-    let rafId: number | null = null;
-    let audioCtx: AudioContext | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let sourceNode: MediaStreamAudioSourceNode | null = null;
     let analyser: AnalyserNode | null = null;
     let dataArray: Uint8Array<ArrayBuffer> | null = null;
     let running = false;
-    let lastPaint = 0;
+    let tickStep = 0;
 
     const resetBars = (): void => {
         for (const bar of bars) {
@@ -93,78 +122,91 @@ function createLevelMeterController(host: HTMLElement): {
         }
     };
 
-    const closeAudioContext = (): void => {
-        if (audioCtx) {
-            audioCtx.close().catch(() => {});
-            audioCtx = null;
+    const disconnectNodes = (): void => {
+        if (sourceNode) {
+            try {
+                sourceNode.disconnect();
+            } catch {
+                void 0;
+            }
+            sourceNode = null;
         }
-        analyser = null;
+        if (analyser) {
+            try {
+                analyser.disconnect();
+            } catch {
+                void 0;
+            }
+            analyser = null;
+        }
         dataArray = null;
+        if (sharedLevelMeterAudioCtx && sharedLevelMeterAudioCtx.state === 'running') {
+            void sharedLevelMeterAudioCtx.suspend?.().catch(() => {});
+        }
     };
 
     const stop = (): void => {
         running = false;
-        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-            cancelAnimationFrame(rafId);
-            rafId = null;
+        if (intervalId !== null) {
+            clearInterval(intervalId);
+            intervalId = null;
         }
-        closeAudioContext();
+        disconnectNodes();
         resetBars();
     };
 
     const start = (stream: MediaStream | null): void => {
         stop();
         running = true;
-        lastPaint = 0;
+        tickStep = 0;
+
+        const isLiteMode =
+            typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('lite-mode'));
+        if (isLiteMode) {
+            return;
+        }
 
         if (stream && typeof window !== 'undefined') {
             try {
-                const AudioCtx =
-                    window.AudioContext ||
-                    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-                if (AudioCtx) {
-                    const ctx = new AudioCtx();
-                    audioCtx = ctx;
+                const ctx = getOrCreateSharedLevelMeterAudioContext();
+                if (ctx) {
+                    if (ctx.state === 'suspended') {
+                        void ctx.resume?.().catch(() => {});
+                    }
                     const source = ctx.createMediaStreamSource(stream);
                     const node = ctx.createAnalyser();
                     node.fftSize = 64;
                     source.connect(node);
+                    sourceNode = source;
                     analyser = node;
                     dataArray = new Uint8Array(new ArrayBuffer(node.frequencyBinCount));
                 }
             } catch {
-                closeAudioContext();
+                disconnectNodes();
             }
         }
 
-        const tick = (ts: number): void => {
+        const tick = (): void => {
             if (!running) return;
-            if (ts - lastPaint >= 60) {
-                lastPaint = ts;
-                if (analyser && dataArray) {
-                    analyser.getByteFrequencyData(dataArray);
-                    const len = Math.max(1, dataArray.length);
-                    bars.forEach((bar, idx) => {
-                        const raw = dataArray![idx % len] / 255;
-                        const level = Math.max(0.16, Math.min(1, raw * 0.9 + 0.16));
-                        bar.style.transform = `scaleY(${level.toFixed(2)})`;
-                    });
-                } else {
-                    const phase = ts / 180;
-                    bars.forEach((bar, idx) => {
-                        const wave = (Math.sin(phase + idx * 0.55) + 1) * 0.32 + 0.22;
-                        bar.style.transform = `scaleY(${wave.toFixed(2)})`;
-                    });
-                }
-            }
-            if (typeof requestAnimationFrame === 'function') {
-                rafId = requestAnimationFrame(tick);
+            tickStep += 1;
+            if (analyser && dataArray) {
+                analyser.getByteFrequencyData(dataArray);
+                const len = Math.max(1, dataArray.length);
+                bars.forEach((bar, idx) => {
+                    const raw = dataArray![idx % len] / 255;
+                    const level = Math.max(0.16, Math.min(1, raw * 0.9 + 0.16));
+                    bar.style.transform = `scaleY(${level.toFixed(2)})`;
+                });
+            } else {
+                const phase = tickStep * 0.55;
+                bars.forEach((bar, idx) => {
+                    const wave = (Math.sin(phase + idx * 0.55) + 1) * 0.32 + 0.22;
+                    bar.style.transform = `scaleY(${wave.toFixed(2)})`;
+                });
             }
         };
 
-        if (typeof requestAnimationFrame === 'function') {
-            rafId = requestAnimationFrame(tick);
-        }
+        intervalId = setInterval(tick, LEVEL_METER_INTERVAL_MS);
     };
 
     resetBars();
@@ -450,7 +492,8 @@ export function createVoiceRecorderWidget(options: {
         if (previewAudio) {
             try {
                 previewAudio.pause();
-                previewAudio.currentTime = 0;
+                previewAudio.removeAttribute?.('src');
+                previewAudio.load?.();
             } catch {
                 void 0;
             }
