@@ -81,9 +81,23 @@ export function getLucideIcon(name: string, className = 'lucide-icon', size = 24
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}" aria-hidden="true">${paths}</svg>`;
 }
 
+let sharedSvgParser: DOMParser | null = null;
+const svgIconTemplateCache = new Map<string, SVGSVGElement>();
+
 export function createLucideIconElement(name: string, className = 'lucide-icon', size = 24): SVGSVGElement {
-    const parser = new DOMParser();
-    const svgStr = getLucideIcon(name, className, size);
-    const doc = parser.parseFromString(svgStr, 'image/svg+xml');
-    return doc.documentElement as unknown as SVGSVGElement;
+    const cacheKey = `${name}|${className}|${size}`;
+    let template = svgIconTemplateCache.get(cacheKey);
+    if (!template) {
+        if (!sharedSvgParser) {
+            sharedSvgParser = new DOMParser();
+        }
+        const svgStr = getLucideIcon(name, className, size);
+        const doc = sharedSvgParser.parseFromString(svgStr, 'image/svg+xml');
+        template = doc.documentElement as unknown as SVGSVGElement;
+        if (svgIconTemplateCache.size >= 256) {
+            svgIconTemplateCache.clear();
+        }
+        svgIconTemplateCache.set(cacheKey, template);
+    }
+    return template.cloneNode(true) as SVGSVGElement;
 }

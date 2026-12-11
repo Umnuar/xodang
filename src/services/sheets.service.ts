@@ -52,6 +52,7 @@ const inFlightRequests = new Map<string, Promise<string[][]>>();
 let dictionaryMemoryCache: DictionaryEntry[] | null = null;
 let inFlightDictionaryPromise: Promise<DictionaryEntry[]> | null = null;
 let inFlightManifestPromise: Promise<StaticDictManifest | null> | null = null;
+let cachedStaticManifest: StaticDictManifest | null = null;
 let inFlightDeltaSyncPromise: Promise<boolean> | null = null;
 let inFlightSupabaseSyncPromise: Promise<boolean> | null = null;
 let hasTriggeredBackgroundSync = false;
@@ -158,15 +159,25 @@ function isValidManifest(candidate: unknown): candidate is StaticDictManifest {
     );
 }
 
-export async function fetchStaticManifest(): Promise<StaticDictManifest | null> {
-    if (inFlightManifestPromise) {
+export async function fetchStaticManifest(forceRefresh = false): Promise<StaticDictManifest | null> {
+    if (!forceRefresh && cachedStaticManifest) {
+        return cachedStaticManifest;
+    }
+    if (!forceRefresh && inFlightManifestPromise) {
         return inFlightManifestPromise;
     }
+    const gen = cacheGeneration;
     const manifestPromise = (async () => {
         const parsed = await fetchStaticJson<unknown>('dict-manifest.json');
-        return isValidManifest(parsed) ? parsed : null;
+        const valid = isValidManifest(parsed) ? parsed : null;
+        if (valid && gen === cacheGeneration) {
+            cachedStaticManifest = valid;
+        }
+        return valid;
     })();
-    inFlightManifestPromise = manifestPromise;
+    if (!forceRefresh) {
+        inFlightManifestPromise = manifestPromise;
+    }
     try {
         return await manifestPromise;
     } finally {
@@ -222,7 +233,7 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
     }
     const generation = cacheGeneration;
     const deltaSyncPromise = (async () => {
-        const remoteManifest = await fetchStaticManifest();
+        const remoteManifest = await fetchStaticManifest(true);
         if (!remoteManifest || generation !== cacheGeneration) {
             return false;
         }
@@ -432,6 +443,7 @@ export function clearSheetsCache(clearPersistent: boolean = false): void {
     dictionaryMemoryCache = null;
     inFlightDictionaryPromise = null;
     inFlightManifestPromise = null;
+    cachedStaticManifest = null;
     inFlightDeltaSyncPromise = null;
     inFlightSupabaseSyncPromise = null;
     hasTriggeredBackgroundSync = false;

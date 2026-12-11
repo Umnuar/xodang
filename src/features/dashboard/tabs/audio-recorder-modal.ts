@@ -17,6 +17,7 @@ import {
 import { updateCachedCloudDictionaryRowAudio } from '../dashboard-data.service';
 import { el, iconNode } from '../dashboard-dom';
 import { nextFieldId, openDashboardConfirmModal } from '../dashboard-shared';
+import { saveDashboardStateDurable } from '../dashboard-store';
 import type { DashboardContext, TuDienRow } from '../dashboard-types';
 
 export type VoiceRecorderState =
@@ -264,7 +265,10 @@ export async function saveEntryAudio(
         ctx.persisted.addedEntries = prevAdded.map((item) =>
             item.i === row.i ? { ...item, a: saved.localAudioId } : item
         );
-        await ctx.savePersisted();
+        const persistedDurably = await saveDashboardStateDurable(ctx.persisted);
+        if (!persistedDurably) {
+            throw new Error('Không thể lưu bền vững liên kết bản ghi âm vào bộ nhớ trình duyệt.');
+        }
     } catch (err: unknown) {
         if (prevEdit) {
             ctx.persisted.tuDienEdits[row.i] = prevEdit;
@@ -289,7 +293,6 @@ export async function saveEntryAudio(
         'Đã lưu cục bộ — chờ đồng bộ',
         row.x
     );
-    await ctx.savePersisted();
 
     return { audioUrl: saved.localAudioId, storageMode: 'local' };
 }

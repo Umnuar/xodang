@@ -21,7 +21,8 @@ export class OnboardingController {
 
         this.updateSlideUI();
 
-        if (!hasSeenIntro() && !this.isOpen()) {
+        const activeHash = typeof window !== 'undefined' ? (window.location.hash || '').toLowerCase() : '';
+        if (!hasSeenIntro() && !this.isOpen() && !activeHash.startsWith('#dashboard')) {
             this.open();
         }
     }
