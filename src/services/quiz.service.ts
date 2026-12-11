@@ -1,4 +1,24 @@
+import { APP_CONFIG } from '@/shared/constants/config';
+
 export type QuizQuestionType = 'vi_to_xd' | 'xd_to_vi' | 'fill_example' | 'topic_usage';
+
+export interface QuizTopicSummary {
+    slug: string;
+    name: string;
+    description?: string;
+    sortOrder?: number;
+    isActive?: boolean;
+    questionCount: number;
+    entryCount?: number;
+}
+
+export interface QuizTopicsIndexPayload {
+    version?: number;
+    generatedAt?: string;
+    totalTopics: number;
+    totalQuestions: number;
+    topics: QuizTopicSummary[];
+}
 
 export interface QuizQuestion {
     id: string;
@@ -126,6 +146,136 @@ export function filterTopicsByQuery(
         return entries;
     }
     return entries.filter(([topicName]) => normalizeSearchToken(topicName).includes(needle));
+}
+
+export function filterTopicSummariesByQuery(
+    topics: QuizTopicSummary[],
+    query: string
+): QuizTopicSummary[] {
+    const needle = normalizeSearchToken(query);
+    if (!needle) {
+        return topics;
+    }
+    return topics.filter((topic) => normalizeSearchToken(topic.name).includes(needle));
+}
+
+const VALID_TOPIC_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+let cachedTopicsIndex: QuizTopicsIndexPayload | null = null;
+let inflightTopicsIndex: Promise<QuizTopicsIndexPayload | null> | null = null;
+const cachedTopicQuestions = new Map<string, QuizQuestion[]>();
+const inflightTopicQuestions = new Map<string, Promise<QuizQuestion[] | null>>();
+
+export function clearQuizTopicCache(): void {
+    cachedTopicsIndex = null;
+    inflightTopicsIndex = null;
+    cachedTopicQuestions.clear();
+    inflightTopicQuestions.clear();
+}
+
+async function fetchStaticQuizJson<T>(relativePath: string): Promise<T | null> {
+    if (typeof fetch !== 'function') return null;
+    const cleanRel = relativePath.replace(/^\/+/, '');
+    const url = `${APP_CONFIG.DATA_BASE_URL}/${cleanRel}`;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller
+        ? setTimeout(() => controller.abort(), APP_CONFIG.REQUEST_TIMEOUT_MS)
+        : null;
+    try {
+        const res = await fetch(url, {
+            method: 'GET',
+            ...(controller ? { signal: controller.signal } : {})
+        });
+        if (!res || !res.ok) return null;
+        return (await res.json()) as T;
+    } catch {
+        return null;
+    } finally {
+        if (timerId !== null) clearTimeout(timerId);
+    }
+}
+
+export async function fetchQuizTopicsIndex(): Promise<QuizTopicsIndexPayload | null> {
+    if (cachedTopicsIndex) return cachedTopicsIndex;
+    if (inflightTopicsIndex) return inflightTopicsIndex;
+
+    const pending = (async (): Promise<QuizTopicsIndexPayload | null> => {
+        const raw = await fetchStaticQuizJson<QuizTopicsIndexPayload>('topics.json');
+        if (!raw || !Array.isArray(raw.topics) || raw.topics.length === 0) {
+            return null;
+        }
+        const validTopics: QuizTopicSummary[] = raw.topics
+            .filter(
+                (t): t is QuizTopicSummary =>
+                    Boolean(t) &&
+                    typeof t.slug === 'string' &&
+                    VALID_TOPIC_SLUG_RE.test(t.slug) &&
+                    typeof t.name === 'string' &&
+                    t.name.trim().length > 0 &&
+                    typeof t.questionCount === 'number' &&
+                    t.questionCount > 0 &&
+                    t.isActive !== false
+            )
+            .map((t) => ({
+                slug: t.slug,
+                name: t.name.normalize('NFC').trim(),
+                description: typeof t.description === 'string' ? t.description.normalize('NFC').trim() : undefined,
+                sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : undefined,
+                isActive: true,
+                questionCount: t.questionCount,
+                entryCount: typeof t.entryCount === 'number' ? t.entryCount : undefined
+            }));
+
+        if (validTopics.length === 0) return null;
+
+        const payload: QuizTopicsIndexPayload = {
+            version: raw.version,
+            generatedAt: raw.generatedAt,
+            totalTopics: validTopics.length,
+            totalQuestions:
+                typeof raw.totalQuestions === 'number' && raw.totalQuestions > 0
+                    ? raw.totalQuestions
+                    : validTopics.reduce((sum, item) => sum + item.questionCount, 0),
+            topics: validTopics
+        };
+        cachedTopicsIndex = payload;
+        return payload;
+    })();
+
+    inflightTopicsIndex = pending;
+    return pending.finally(() => {
+        if (inflightTopicsIndex === pending) {
+            inflightTopicsIndex = null;
+        }
+    });
+}
+
+export async function fetchQuizTopicQuestions(slug: string): Promise<QuizQuestion[] | null> {
+    const cleanSlug = (slug || '').trim().toLowerCase();
+    if (!VALID_TOPIC_SLUG_RE.test(cleanSlug)) return null;
+
+    const cached = cachedTopicQuestions.get(cleanSlug);
+    if (cached) return cached;
+
+    const inflight = inflightTopicQuestions.get(cleanSlug);
+    if (inflight) return inflight;
+
+    const pending = (async (): Promise<QuizQuestion[] | null> => {
+        const rawRows = await fetchStaticQuizJson<string[][]>(`quiz-topics/${cleanSlug}.json`);
+        if (!Array.isArray(rawRows) || rawRows.length === 0) {
+            return null;
+        }
+        const parsed = parseQuizRows(rawRows);
+        if (parsed.length === 0) return null;
+        cachedTopicQuestions.set(cleanSlug, parsed);
+        return parsed;
+    })();
+
+    inflightTopicQuestions.set(cleanSlug, pending);
+    return pending.finally(() => {
+        if (inflightTopicQuestions.get(cleanSlug) === pending) {
+            inflightTopicQuestions.delete(cleanSlug);
+        }
+    });
 }
 
 export function normalizeQuizSessionLength(requested: number, available: number): number {

@@ -1,4 +1,4 @@
-import type { QuizQuestion } from '@/services/quiz.service';
+import type { QuizQuestion, QuizTopicSummary } from '@/services/quiz.service';
 import { loadStudyProgress, saveStudyProgress } from '@/services/storage.service';
 import { getLucideIcon } from '@/utils/icons';
 
@@ -16,7 +16,10 @@ export class FlashcardManager {
     private studiedCards = new Set<string>();
     private allTopicProgress: Map<string, Set<string>> = new Map();
     private allTopicsQuestions: Map<string, QuizQuestion[]> = new Map();
+    private topicCatalogCounts: Map<string, number> = new Map();
     private completionTimerId: ReturnType<typeof setTimeout> | null = null;
+    private transitionResetRafId: number | null = null;
+    private lastStartBtnStateKey = '';
 
     private onProgressChange?: (percent: number, isReady: boolean) => void;
 
@@ -25,11 +28,23 @@ export class FlashcardManager {
         this.allTopicProgress = loadStudyProgress();
     }
 
+    setTopicCatalog(topics: QuizTopicSummary[]): void {
+        this.topicCatalogCounts.clear();
+        for (const topic of topics) {
+            if (topic.name && topic.questionCount > 0) {
+                this.topicCatalogCounts.set(topic.name, topic.questionCount);
+            }
+        }
+        this.updateOverallProgress();
+    }
+
     setAllTopics(topicsMap: Map<string, QuizQuestion[]>): void {
         this.allTopicsQuestions = new Map(topicsMap);
+        this.topicCatalogCounts.clear();
         let anyMigrated = false;
 
         this.allTopicsQuestions.forEach((questions, topic) => {
+            this.topicCatalogCounts.set(topic, questions.length);
             const { ids, migrated } = this.resolveTopicStudiedIds(topic, questions);
             if (migrated) {
                 anyMigrated = true;
@@ -46,6 +61,35 @@ export class FlashcardManager {
         }
 
         this.updateOverallProgress();
+    }
+
+    private cancelPendingTransitionReset(): void {
+        if (this.transitionResetRafId !== null) {
+            if (typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(this.transitionResetRafId);
+            }
+            this.transitionResetRafId = null;
+        }
+    }
+
+    private cancelCompletionTimer(): void {
+        if (this.completionTimerId !== null) {
+            clearTimeout(this.completionTimerId);
+            this.completionTimerId = null;
+        }
+    }
+
+    dispose(): void {
+        this.cancelCompletionTimer();
+        this.cancelPendingTransitionReset();
+        const completionEffect = document.getElementById('cardCompletionEffect');
+        if (completionEffect) {
+            completionEffect.classList.remove('active');
+        }
+        const flashcard = document.getElementById('flashcard');
+        if (flashcard) {
+            flashcard.style.transitionDuration = '';
+        }
     }
 
     private resolveTopicStudiedIds(topic: string, questions: QuizQuestion[]): { ids: Set<string>; migrated: boolean } {
@@ -90,11 +134,18 @@ export class FlashcardManager {
     }
 
     setCards(topic: string, questions: QuizQuestion[]): void {
+        this.cancelCompletionTimer();
+        this.cancelPendingTransitionReset();
         this.currentTopic = topic;
         this.currentIndex = 0;
+        this.lastStartBtnStateKey = '';
 
-        if (!this.allTopicsQuestions.has(topic)) {
-            this.allTopicsQuestions.set(topic, questions);
+        this.allTopicsQuestions.set(topic, questions);
+        this.topicCatalogCounts.set(topic, questions.length);
+
+        const completionEffect = document.getElementById('cardCompletionEffect');
+        if (completionEffect) {
+            completionEffect.classList.remove('active');
         }
 
         this.cards = questions.map((q, idx) => ({
@@ -130,6 +181,9 @@ export class FlashcardManager {
     flipCard(): void {
         const flashcard = document.getElementById('flashcard');
         if (!flashcard) return;
+
+        this.cancelPendingTransitionReset();
+        flashcard.style.transitionDuration = '';
 
         const isFlipped = flashcard.classList.toggle('flipped');
         flashcard.setAttribute('aria-pressed', isFlipped ? 'true' : 'false');
@@ -183,7 +237,7 @@ export class FlashcardManager {
 
             const completionEffect = document.getElementById('cardCompletionEffect');
             if (completionEffect) {
-                if (this.completionTimerId) clearTimeout(this.completionTimerId);
+                this.cancelCompletionTimer();
                 completionEffect.classList.add('active');
                 this.completionTimerId = setTimeout(() => {
                     completionEffect.classList.remove('active');
@@ -221,10 +275,24 @@ export class FlashcardManager {
 
         if (flashcard) {
             if (flashcard.classList.contains('flipped')) {
+                // Reset flip instantaneously without forcing synchronous layout (no offsetWidth reflow).
+                // Keeping transitionDuration = '0s' across the paint frame prevents back-face flash;
+                // double-rAF restores the normal CSS flip transition once the front face has painted.
                 flashcard.style.transition = 'none';
                 flashcard.classList.remove('flipped');
-                void flashcard.offsetWidth;
                 flashcard.style.transition = '';
+                flashcard.style.transitionDuration = '0s';
+                this.cancelPendingTransitionReset();
+                if (typeof requestAnimationFrame === 'function') {
+                    this.transitionResetRafId = requestAnimationFrame(() => {
+                        this.transitionResetRafId = requestAnimationFrame(() => {
+                            this.transitionResetRafId = null;
+                            flashcard.style.transitionDuration = '';
+                        });
+                    });
+                } else {
+                    flashcard.style.transitionDuration = '';
+                }
             } else {
                 flashcard.classList.remove('flipped');
             }
@@ -269,7 +337,21 @@ export class FlashcardManager {
         let totalCards = 0;
         let totalStudied = 0;
 
-        if (this.allTopicsQuestions.size > 0) {
+        if (this.topicCatalogCounts.size > 0) {
+            this.topicCatalogCounts.forEach((count, topic) => {
+                totalCards += count;
+                const loadedQuestions = this.allTopicsQuestions.get(topic);
+                if (loadedQuestions && loadedQuestions.length > 0) {
+                    const { ids } = this.resolveTopicStudiedIds(topic, loadedQuestions);
+                    totalStudied += Math.min(ids.size, count);
+                } else {
+                    const saved = this.allTopicProgress.get(topic);
+                    if (saved) {
+                        totalStudied += Math.min(saved.size, count);
+                    }
+                }
+            });
+        } else if (this.allTopicsQuestions.size > 0) {
             this.allTopicsQuestions.forEach((questions, topic) => {
                 totalCards += questions.length;
                 const { ids } = this.resolveTopicStudiedIds(topic, questions);
@@ -310,11 +392,15 @@ export class FlashcardManager {
         const isReady = total > 0 && studied >= unlockTarget;
         if (startQuizBtn) {
             startQuizBtn.disabled = !isReady;
-            if (isReady) {
-                startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra</span>`;
-            } else {
-                const remaining = Math.max(1, unlockTarget - studied);
-                startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra (ôn thêm ${remaining} thẻ)</span>`;
+            const remaining = isReady ? 0 : Math.max(1, unlockTarget - studied);
+            const nextKey = isReady ? 'ready' : `need:${remaining}`;
+            if (this.lastStartBtnStateKey !== nextKey) {
+                this.lastStartBtnStateKey = nextKey;
+                if (isReady) {
+                    startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra</span>`;
+                } else {
+                    startQuizBtn.innerHTML = `${getLucideIcon('play', 'lucide-icon', 18)} <span>Bắt đầu kiểm tra (ôn thêm ${remaining} thẻ)</span>`;
+                }
             }
         }
 

@@ -5,9 +5,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
     parseQuizRows,
     filterTopicsByQuery,
+    filterTopicSummariesByQuery,
+    clearQuizTopicCache,
     normalizeQuizSessionLength,
     groupQuestionsByTopic
 } from '@/services/quiz.service';
+import { FlashcardManager } from '@/features/quiz/flashcard';
 import { initQuiz } from '@/features/quiz/quiz';
 import quizHtml from '@/features/quiz/quiz.html?raw';
 import * as sheetsService from '@/services/sheets.service';
@@ -15,9 +18,12 @@ import { eventBus } from '@/utils/event-bus';
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const QUIZ_PATH = path.join(ROOT_DIR, 'public/data/quiz.json');
+const QUIZ_TOPICS_DIR = path.join(ROOT_DIR, 'public/data/quiz-topics');
 const TOPICS_PATH = path.join(ROOT_DIR, 'public/data/topics.json');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'public/data/dict-manifest.json');
 const TUDIEN_PATH = path.join(ROOT_DIR, 'public/data/dashboard/tudien.json');
+const P0_QA_PATH = path.join(ROOT_DIR, 'public/data/dashboard/p0-qa.json');
+const P0_ONLY_PATH = path.join(ROOT_DIR, 'public/data/dashboard/p0-only.json');
 const SCHEMA_PATH = path.join(ROOT_DIR, 'supabase/schema.sql');
 const MIGRATION_PATH = path.join(ROOT_DIR, 'supabase/migrations/002_functional_schema_restructure.sql');
 
@@ -308,6 +314,57 @@ describe('Quiz Bank, Standardized Topics & Schema Integrity', () => {
         expect(statusSum).toBe(tuDienRows.length);
     });
 
+    it('splits quiz.json into 32 topic chunks (<= 28 KB each) matching 2,415 rows with 0 duplicates or missing rows', () => {
+        expect(fs.existsSync(QUIZ_TOPICS_DIR)).toBe(true);
+        const readdirSync = (fs as unknown as { readdirSync: (dir: string) => string[] }).readdirSync;
+        const chunkFiles = readdirSync(QUIZ_TOPICS_DIR).filter((f: string) => f.endsWith('.json')).sort();
+        const expectedFiles = topicsPayload.topics.map((t) => `${t.slug}.json`).sort();
+        expect(chunkFiles).toEqual(expectedFiles);
+        expect(chunkFiles.length).toBe(32);
+
+        const combinedIds = new Set<string>();
+        const quizRowById = new Map<string, string[]>(quizRows.map((row) => [row[0], row]));
+        let totalChunkRows = 0;
+
+        for (const topic of topicsPayload.topics) {
+            const chunkPath = path.join(QUIZ_TOPICS_DIR, `${topic.slug}.json`);
+            const rawText = fs.readFileSync(chunkPath, 'utf-8');
+            const rawBytes = new TextEncoder().encode(rawText).byteLength;
+            expect(rawBytes, `Topic chunk ${topic.slug} exceeds 28 KB (${rawBytes} bytes)`).toBeLessThanOrEqual(28 * 1024);
+            expect(rawText).toBe(rawText.normalize('NFC'));
+            expect(rawText).not.toMatch(/[ǎǍěĚǐǏǒǑǔǓ]/);
+
+            const rows = JSON.parse(rawText) as string[][];
+            expect(rows.length).toBe(topic.questionCount);
+            expect(parseQuizRows(rows).length).toBe(rows.length);
+
+            for (const row of rows) {
+                expect(row[7]).toBe(topic.name);
+                expect(combinedIds.has(row[0]), `Duplicate question ID ${row[0]} across topic chunks`).toBe(false);
+                combinedIds.add(row[0]);
+                expect(quizRowById.get(row[0])).toEqual(row);
+            }
+            totalChunkRows += rows.length;
+        }
+
+        expect(totalChunkRows).toBe(quizRows.length);
+        expect(combinedIds.size).toBe(quizRows.length);
+    });
+
+    it('generates lightweight p0-only.json (~5 KB) matching 100% of p0-qa.json p0 array', () => {
+        expect(fs.existsSync(P0_ONLY_PATH)).toBe(true);
+        const p0OnlyRaw = fs.readFileSync(P0_ONLY_PATH, 'utf-8');
+        const p0OnlyBytes = new TextEncoder().encode(p0OnlyRaw).byteLength;
+        expect(p0OnlyBytes).toBeLessThan(10 * 1024);
+        expect(p0OnlyRaw).toBe(p0OnlyRaw.normalize('NFC'));
+
+        const p0Only = JSON.parse(p0OnlyRaw) as unknown[];
+        const p0Qa = JSON.parse(fs.readFileSync(P0_QA_PATH, 'utf-8')) as { p0: unknown[] };
+        expect(Array.isArray(p0Only)).toBe(true);
+        expect(p0Only.length).toBe(p0Qa.p0.length);
+        expect(p0Only).toEqual(p0Qa.p0);
+    });
+
     it('defines all 8 functional tables in schema.sql and idempotent migration 002 without legacy table names in schema.sql', () => {
         const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf-8');
         const migrationSql = fs.readFileSync(MIGRATION_PATH, 'utf-8');
@@ -352,7 +409,9 @@ describe('Quiz Bank, Standardized Topics & Schema Integrity', () => {
 
 describe('Quiz Service & UI Scaling for Large Topic Banks', () => {
     afterEach(() => {
+        clearQuizTopicCache();
         eventBus.clear();
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
@@ -372,12 +431,21 @@ describe('Quiz Service & UI Scaling for Large Topic Banks', () => {
         expect(filterTopicsByQuery(grouped, 'am thuc').map(([name]) => name)).toEqual([
             'Ẩm thực & Đồ uống'
         ]);
+        expect(
+            filterTopicSummariesByQuery(
+                [
+                    { slug: 'gia-dinh', name: 'Gia đình', questionCount: 85 },
+                    { slug: 'am-thuc-do-uong', name: 'Ẩm thực & Đồ uống', questionCount: 85 }
+                ],
+                'am thuc'
+            ).map((t) => t.slug)
+        ).toEqual(['am-thuc-do-uong']);
         expect(normalizeQuizSessionLength(20, 85)).toBe(20);
         expect(normalizeQuizSessionLength(30, 12)).toBe(12);
         expect(normalizeQuizSessionLength(0, 12)).toBe(10);
     });
 
-    it('paginates >12 topics initially, supports live search, and respects selected session size (10/20/30)', async () => {
+    it('paginates >12 topics initially, debounces search, and respects selected session size (10/20/30)', async () => {
         document.body.innerHTML = `<div id="toastContainer"></div>${quizHtml}`;
 
         const rows: string[][] = [];
@@ -411,13 +479,20 @@ describe('Quiz Service & UI Scaling for Large Topic Banks', () => {
         const searchInput = document.getElementById('quizTopicSearchInput') as HTMLInputElement;
         searchInput.value = 'am thuc';
         searchInput.dispatchEvent(new Event('input'));
-        expect(document.querySelectorAll('.study-quiz-topic-card').length).toBe(1);
+        // Debounced: should not synchronously tear down all 16 cards on the same tick
+        expect(document.querySelectorAll('.study-quiz-topic-card').length).toBe(16);
+        await vi.waitFor(() => {
+            expect(document.querySelectorAll('.study-quiz-topic-card').length).toBe(1);
+        });
 
         const sizeSelect = document.getElementById('quizSessionSizeSelect') as HTMLSelectElement;
         sizeSelect.value = '20';
         sizeSelect.dispatchEvent(new Event('change'));
 
         (document.querySelector('.study-quiz-topic-card') as HTMLButtonElement).click();
+        await vi.waitFor(() => {
+            expect(document.getElementById('studyInterface')?.style.display).toBe('block');
+        });
 
         // Flip 7 cards (capped unlock threshold for 25-card topic)
         const flashcard = document.getElementById('flashcard')!;
@@ -432,5 +507,111 @@ describe('Quiz Service & UI Scaling for Large Topic Banks', () => {
         startBtn.click();
 
         expect(document.getElementById('currentQuestionNumber')?.textContent).toBe('1/20');
+    });
+
+    it('lazy-loads topics.json first, fetches only selected topic chunk, caches it, and loads full quiz only on Random All', async () => {
+        document.body.innerHTML = `<div id="toastContainer"></div>${quizHtml}`;
+
+        const topicRows: string[][] = Array.from({ length: 10 }, (_, idx) => [
+            `gd-${idx + 1}`,
+            `Câu gia đình ${idx + 1}?`,
+            `Đáp án A${idx + 1}`,
+            `Đáp án B${idx + 1}`,
+            `Đáp án C${idx + 1}`,
+            `Đáp án D${idx + 1}`,
+            'A',
+            'Gia đình'
+        ]);
+
+        const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+            const url = String(input);
+            if (url.endsWith('/topics.json')) {
+                return new Response(
+                    JSON.stringify({
+                        version: 1,
+                        totalTopics: 2,
+                        totalQuestions: 20,
+                        topics: [
+                            { slug: 'gia-dinh', name: 'Gia đình', questionCount: 10, isActive: true },
+                            { slug: 'con-vat', name: 'Con vật', questionCount: 10, isActive: true }
+                        ]
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                );
+            }
+            if (url.endsWith('/quiz-topics/gia-dinh.json')) {
+                return new Response(JSON.stringify(topicRows), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' }
+                });
+            }
+            return new Response('Not Found', { status: 404 });
+        });
+
+        const fetchQuizDataSpy = vi.spyOn(sheetsService, 'fetchQuizData').mockResolvedValue(topicRows);
+
+        await initQuiz();
+        eventBus.emit('tab:change', 'quiz');
+        await vi.waitFor(() => {
+            expect(document.querySelectorAll('.study-quiz-topic-card').length).toBe(2);
+        });
+
+        // Opening #quiz must ONLY fetch topics.json and must NOT download the 662 KB quiz.json
+        expect(fetchQuizDataSpy).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        // Selecting Gia đình fetches only quiz-topics/gia-dinh.json
+        (document.querySelector('[data-topic-slug="gia-dinh"]') as HTMLButtonElement).click();
+        await vi.waitFor(() => {
+            expect(document.getElementById('studyInterface')?.style.display).toBe('block');
+        });
+        expect(fetchQuizDataSpy).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(document.getElementById('totalStudyCards')?.textContent).toBe('10');
+
+        // Returning and re-selecting Gia đình uses memory cache (no extra network call)
+        document.getElementById('backToTopicsFromStudyBtn')!.click();
+        (document.querySelector('[data-topic-slug="gia-dinh"]') as HTMLButtonElement).click();
+        await vi.waitFor(() => {
+            expect(document.getElementById('studyInterface')?.style.display).toBe('block');
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        // Random All lazily invokes fetchQuizData on demand
+        document.getElementById('backToTopicsFromStudyBtn')!.click();
+        document.getElementById('quizRandomAllBtn')!.click();
+        await vi.waitFor(() => {
+            expect(document.getElementById('quizInterface')?.style.display).toBe('block');
+        });
+        expect(fetchQuizDataSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('advances flipped flashcards without reading offsetWidth (zero forced synchronous layout)', () => {
+        document.body.innerHTML = quizHtml;
+        const manager = new FlashcardManager();
+        manager.setCards(
+            'Gia đình',
+            parseQuizRows([
+                ['1', 'Bố là gì?', 'Pa', 'Nôu', 'Ngoh', 'Na', 'A', 'Gia đình'],
+                ['2', 'Mẹ là gì?', 'Pa', 'Nôu', 'Ngoh', 'Na', 'B', 'Gia đình']
+            ])
+        );
+
+        const flashcard = document.getElementById('flashcard')!;
+        const offsetWidthGetter = vi.fn(() => 320);
+        Object.defineProperty(flashcard, 'offsetWidth', {
+            get: offsetWidthGetter,
+            configurable: true
+        });
+
+        manager.flipCard();
+        expect(flashcard.classList.contains('flipped')).toBe(true);
+
+        manager.nextCard();
+        expect(flashcard.classList.contains('flipped')).toBe(false);
+        expect(offsetWidthGetter).not.toHaveBeenCalled();
+        expect(document.getElementById('flashcardQuestion')?.textContent).toBe('Mẹ là gì?');
+
+        manager.dispose();
     });
 });
