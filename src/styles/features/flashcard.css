@@ -325,6 +325,30 @@
     transform: rotateY(180deg);
 }
 
+body.lite-mode .flashcard-container {
+    perspective: none;
+}
+
+body.lite-mode .flashcard {
+    transform-style: flat;
+}
+
+body.lite-mode .flashcard.flipped {
+    transform: none;
+}
+
+body.lite-mode .flashcard.flipped .flashcard-front {
+    display: none;
+}
+
+body.lite-mode .flashcard:not(.flipped) .flashcard-back {
+    display: none;
+}
+
+body.lite-mode .flashcard-back {
+    transform: none;
+}
+
 .flashcard-front,
 .flashcard-back {
     grid-area: 1 / 1;

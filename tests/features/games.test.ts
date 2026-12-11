@@ -70,8 +70,8 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(cards.length).toBe(4);
     });
 
-    it('launches Game 1 (Memory Flip) and mounts memory cards', () => {
-        launchGame('game1');
+    it('launches Game 1 (Memory Flip) and mounts memory cards', async () => {
+        await launchGame('game1');
 
         const activeGame = getActiveGame();
         expect(activeGame).toBeInstanceOf(Game1Memory);
@@ -93,17 +93,19 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
 
             await bootstrapGamesApp();
 
-            expect(getActiveGame()).toBeInstanceOf(Game1Memory);
+            await vi.waitFor(() => {
+                expect(getActiveGame()).toBeInstanceOf(Game1Memory);
+            });
             expect(document.querySelector('#toastContainer .toast')?.textContent ?? '').toContain('bộ từ dự phòng');
         } finally {
             window.history.replaceState(null, '', previousUrl);
         }
     });
 
-    it('launches Game 2 (Word Catcher) and mounts canvas with loop', () => {
+    it('launches Game 2 (Word Catcher) and mounts canvas with loop', async () => {
         const reqRafSpy = vi.spyOn(window, 'requestAnimationFrame');
 
-        launchGame('game2');
+        await launchGame('game2');
 
         const activeGame = getActiveGame();
         expect(activeGame).toBeInstanceOf(Game2Catcher);
@@ -113,10 +115,10 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(reqRafSpy).toHaveBeenCalled();
     });
 
-    it('launches Game 3 (Word Shooter) and mounts canvas with targets', () => {
+    it('launches Game 3 (Word Shooter) and mounts canvas with targets', async () => {
         const reqRafSpy = vi.spyOn(window, 'requestAnimationFrame');
 
-        launchGame('game3');
+        await launchGame('game3');
 
         const activeGame = getActiveGame();
         expect(activeGame).toBeInstanceOf(Game3Shooter);
@@ -126,8 +128,8 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(reqRafSpy).toHaveBeenCalled();
     });
 
-    it('launches Game 4 (Farm Harvest) and mounts farm plots', () => {
-        launchGame('game4');
+    it('launches Game 4 (Farm Harvest) and mounts farm plots', async () => {
+        await launchGame('game4');
 
         const activeGame = getActiveGame();
         expect(activeGame).toBeInstanceOf(Game4Farm);
@@ -182,10 +184,10 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(sfxBtn.classList.contains('muted')).toBe(false);
     });
 
-    it('RULE 11: calls destroy() and cancels requestAnimationFrame when exiting to menu', () => {
+    it('RULE 11: calls destroy() and cancels requestAnimationFrame when exiting to menu', async () => {
         const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame');
 
-        launchGame('game2');
+        await launchGame('game2');
         expect(getActiveGame()).not.toBeNull();
 
         exitToMenu();
@@ -196,10 +198,10 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(hub?.style.display).toBe('block');
     });
 
-    it('RULE 11: switching tab via eventBus automatically calls destroy() and exits active game', () => {
+    it('RULE 11: switching tab via eventBus automatically calls destroy() and exits active game', async () => {
         const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame');
 
-        launchGame('game3');
+        await launchGame('game3');
         expect(getActiveGame()).not.toBeNull();
 
         eventBus.emit('tab:change', 'home');
@@ -421,10 +423,10 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         game.destroy();
     });
 
-    it('GM-03, GM-09, GM-16: preserves carryScore across #btnNextLevel, hides cert on Game Over, prevents duplicate cert saves, and closes all modals on exitToMenu', () => {
+    it('GM-03, GM-09, GM-16: preserves carryScore across #btnNextLevel, hides cert on Game Over, prevents duplicate cert saves, and closes all modals on exitToMenu', async () => {
         vi.useFakeTimers();
 
-        launchGame('game1', 1, 0);
+        await launchGame('game1', 1, 0);
         expect(document.body.classList.contains('game-focus-mode')).toBe(true);
 
         const game1 = getActiveGame() as unknown as {
@@ -469,7 +471,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(document.getElementById('activeGameScore')?.textContent).toBe(String(level1Score));
         expect(getCurrentScore()).toBe(level1Score);
 
-        launchGame('game2', 1, 0);
+        await launchGame('game2', 1, 0);
         document.getElementById('btnStartFromPreview')?.click();
         const game2 = getActiveGame() as unknown as {
             lives: number;
@@ -601,7 +603,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(onComplete4).not.toHaveBeenCalled();
     });
 
-    it('supports standalone dictionary feed, full-viewport focus layout, and Escape pause toggle', () => {
+    it('supports standalone dictionary feed, full-viewport focus layout, and Escape pause toggle', async () => {
         setGameDictionary([
             { viet: 'Con voi', ethnic: 'Rôi' },
             { viet: 'Con gà', ethnic: 'Í' },
@@ -611,7 +613,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         const standaloneVocab = getAllGameVocab();
         expect(standaloneVocab.some((item) => item.viet === 'Con voi' && item.ethnic === 'Rôi')).toBe(true);
 
-        launchGame('game2', 1, 0);
+        await launchGame('game2', 1, 0);
         const activeView = document.getElementById('gameActiveView')!;
         const previewPanel = document.getElementById('vocabPreviewPanel')!;
         const pauseBtn = document.getElementById('btnPauseGame') as HTMLButtonElement;
@@ -630,7 +632,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
     });
 
-    it('PUB-03, PUB-04, PUB-12: clamps Game 2 word width inside lane, syncs vocab preview with active round, and exposes SR controls', () => {
+    it('PUB-03, PUB-04, PUB-12: clamps Game 2 word width inside lane, syncs vocab preview with active round, and exposes SR controls', async () => {
         setGameDictionary([
             { viet: 'Một cụm từ tiếng Việt rất dài để kiểm tra giới hạn làn rơi', ethnic: 'Kơ xơ đăng dài lắm luôn' },
             { viet: 'Con gà trống lớn', ethnic: 'Í tơ nô' },
@@ -638,7 +640,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
             { viet: 'Con chim bay cao', ethnic: 'Chêm pơ' }
         ]);
 
-        launchGame('game2', 1, 0);
+        await launchGame('game2', 1, 0);
 
         const activeGame = getActiveGame() as Game2Catcher;
         const previewWords = Array.from(document.querySelectorAll('#vocabPreviewList .vocab-preview-ethnic'))
@@ -662,7 +664,7 @@ describe('Native Canvas Games & Lifecycle Tests (Rule 11 Compliance)', () => {
         expect(srButtons.length).toBe(3);
         expect(document.getElementById('catcherLiveRegion')?.textContent).toBeTruthy();
 
-        launchGame('game3', 1, 0);
+        await launchGame('game3', 1, 0);
         const shooterSrButtons = document.querySelectorAll('#shooterSrOptions button');
         expect(shooterSrButtons.length).toBe(3);
         expect(document.getElementById('shooterLiveRegion')?.textContent).toBeTruthy();

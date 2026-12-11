@@ -35,7 +35,6 @@ body.dashboard-mode #dashboard.dashboard-container,
     background: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    transition: grid-template-columns var(--transition-normal);
 }
 
 .dash-skip-link {
@@ -253,9 +252,7 @@ body.dashboard-mode #dashboard.dashboard-container,
     justify-content: space-between;
     gap: 0.85rem;
     padding: 0 1.75rem;
-    background: var(--bg-topbar, rgba(255, 255, 255, 0.92));
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: var(--bg-surface);
     border-bottom: 1px solid var(--border-subtle);
     box-sizing: border-box;
 }
@@ -344,7 +341,6 @@ body.dashboard-mode #dashboard.dashboard-container,
     display: flex;
     flex-direction: column;
     gap: 1.35rem;
-    transition: max-width var(--transition-normal);
 }
 
 .dash-stack-md {
@@ -1089,15 +1085,20 @@ textarea.dash-input {
     -webkit-overflow-scrolling: touch;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
-    background:
-        linear-gradient(to right, var(--bg-surface) 30%, transparent),
-        linear-gradient(to right, transparent, var(--bg-surface) 70%) 100% 0,
-        radial-gradient(farthest-side at 0 50%, var(--border-subtle-strong, rgba(28, 25, 23, 0.14)), transparent),
-        radial-gradient(farthest-side at 100% 50%, var(--border-subtle-strong, rgba(28, 25, 23, 0.14)), transparent) 100% 0;
-    background-repeat: no-repeat;
-    background-color: var(--bg-surface);
-    background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
-    background-attachment: local, local, scroll, scroll;
+    background: var(--bg-surface);
+}
+
+.dash-table tbody tr {
+    contain: layout style;
+}
+
+.dash-kwic-item,
+.dash-kwic-card,
+.dash-contrib-card,
+[data-contrib-id] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 110px;
+    contain: layout style;
 }
 
 .dash-table-flush {
@@ -3114,7 +3115,6 @@ body.dark-mode .dash-ok-banner {
     border-radius: var(--radius-full);
     background: var(--border-strong);
     transform-origin: center;
-    transition: transform 60ms linear, background var(--transition-fast);
 }
 
 .dash-rec-meter.is-active .dash-rec-bar {

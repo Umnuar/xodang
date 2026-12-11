@@ -18,7 +18,7 @@ body {
     min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    text-rendering: optimizeLegibility;
+    text-rendering: auto;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
 }
@@ -88,7 +88,7 @@ button {
     cursor: pointer;
     border: 1px solid transparent;
     border-radius: var(--radius-md);
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     touch-action: manipulation;
 }
 
@@ -124,6 +124,24 @@ button:active {
     contain-intrinsic-size: 1000px;
 }
 
+.word-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 220px;
+    contain: layout style;
+}
+
+.study-quiz-topic-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 130px;
+    contain: layout style;
+}
+
+.message {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
+    contain: layout style;
+}
+
 img[loading="lazy"] {
     content-visibility: auto;
 }
@@ -142,7 +160,21 @@ img[loading="lazy"] {
         scroll-behavior: auto;
     }
 
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
     .spin,
+    .spinner,
+    .dash-spin,
+    .dash-rec-dot,
+    .offline-trigger-btn.is-downloading .lucide-icon,
+    .translator-ai-btn.is-loading .lucide-icon,
     .container.active,
     .speech-button.recording,
     .typing-dot,
@@ -158,4 +190,40 @@ img[loading="lazy"] {
         transition: none !important;
         scroll-behavior: auto;
     }
+}
+
+/* Lite / Low-End Device Mode (enabled on body.lite-mode for <=2GB RAM / <=2 cores / reduced motion) */
+body.lite-mode *,
+body.lite-mode *::before,
+body.lite-mode *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+}
+
+body.lite-mode .navbar,
+body.lite-mode .mobile-bottom-nav,
+body.lite-mode .dash-topbar {
+    background: var(--bg-surface) !important;
+}
+
+body.lite-mode .container,
+body.lite-mode .word-card,
+body.lite-mode .dash-panel,
+body.lite-mode .dash-kpi-card,
+body.lite-mode .chat-window,
+body.lite-mode .install-modal-card,
+body.lite-mode .game-modal-card,
+body.lite-mode .farm-modal-card,
+body.lite-mode .onboarding-card,
+body.lite-mode .offline-popover-panel,
+body.lite-mode .dash-modal,
+body.lite-mode .dash-detail-drawer {
+    box-shadow: none !important;
+}
+
+body.lite-mode .audio-wave-bar {
+    will-change: auto !important;
 }

@@ -17,7 +17,7 @@ import {
     updateSupabaseDictionaryEntry,
     uploadDictionaryEntryAudio,
     type SupabaseDictionaryRow
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import type {
     DashboardContext,
     DictionaryHealthFilter,
@@ -45,7 +45,7 @@ import {
 import {
     getCachedCloudDictionaryPage,
     invalidateCloudDictionaryCache,
-    loadP0QaData,
+    loadP0OnlyData,
     loadTuDienData,
     normalizeOrthography,
     paginateList,
@@ -77,7 +77,12 @@ import { openDictionaryImportModal } from './dictionary-import-modal';
 import { renderP0Section } from './p0-section';
 import { renderKwicSection } from './kwic-tab';
 
-const PAGE_SIZE = 40;
+const DESKTOP_PAGE_SIZE = 40;
+const MOBILE_PAGE_SIZE = 20;
+const STUDIO_BATCH_SIZE = 40;
+function getPageSize(): number {
+    return typeof window !== 'undefined' && window.innerWidth <= 720 ? MOBILE_PAGE_SIZE : DESKTOP_PAGE_SIZE;
+}
 const BASE_SEARCH_BLOB_CACHE = new WeakMap<TuDienRow[], Map<number, string>>();
 let activeLocalAudioSyncInFlight = false;
 
@@ -174,10 +179,10 @@ function rankHeadwordMatch(row: TuDienRow, query: string): number {
     return headwords.some((value) => value.startsWith(query)) ? 1 : 0;
 }
 
-function buildCloudPageCacheKey(ctx: DashboardContext): string {
+function buildCloudPageCacheKey(ctx: DashboardContext, pageSize: number): string {
     return JSON.stringify([
         ctx.state.tuDienPage,
-        PAGE_SIZE,
+        pageSize,
         ctx.state.tuDienSearch.trim().toLowerCase(),
         ctx.state.tuDienKindFilter,
         ctx.state.tuDienStatusFilter || 'ALL',
@@ -932,7 +937,7 @@ async function renderDictionaryCrudPane(
                     }
                     const missingLocal = filterLocalMissingRows(snapshot);
                     const remaining = missingLocal.filter((row) => !excludeIds.has(row.sbId ?? row.i));
-                    const fresh = remaining.slice(0, PAGE_SIZE);
+                    const fresh = remaining.slice(0, STUDIO_BATCH_SIZE);
                     return {
                         rows: fresh,
                         totalMissing: missingLocal.length,
@@ -950,7 +955,7 @@ async function renderDictionaryCrudPane(
                 for (let attempt = 0; attempt < maxRequests; attempt++) {
                     const pageRes = await fetchSupabaseDictionaryPage({
                         page,
-                        pageSize: PAGE_SIZE,
+                        pageSize: STUDIO_BATCH_SIZE,
                         search: snapshot.search,
                         kind: snapshot.kind,
                         status: snapshot.status,
@@ -968,8 +973,8 @@ async function renderDictionaryCrudPane(
                         seenFresh.add(rowId);
                         fresh.push(row);
                     }
-                    const totalPages = Math.max(1, Math.ceil(pageRes.total / PAGE_SIZE));
-                    if (pageRes.rows.length < PAGE_SIZE || page >= totalPages) {
+                    const totalPages = Math.max(1, Math.ceil(pageRes.total / STUDIO_BATCH_SIZE));
+                    if (pageRes.rows.length < STUDIO_BATCH_SIZE || page >= totalPages) {
                         reachedEndOfServer = true;
                         nextScanPage = 1;
                         break;
@@ -1454,49 +1459,47 @@ async function renderDictionaryCrudPane(
         });
 
         const tbody = el('tbody');
+        const rowsByKey = new Map<string, TuDienRow>();
+        const busyRowKeys = new Set<string>();
+
+        const openDetailForRow = (row: TuDienRow): void => {
+            openDictionaryDetailDrawer({
+                row,
+                ctx,
+                onEdit: () => openEditModalForRow(row),
+                onRecordAudio: () => openRecorderForRow(row),
+                onRemoveAudio: async () => {
+                    if (!ensureCanEdit()) return;
+                    await removeEntryAudio(row, ctx);
+                    ctx.notify(`Đã xóa giọng đọc của "${row.v}".`, 'info');
+                    void loadAndRenderPage(false);
+                },
+                onToggleHidden: async () => {
+                    await toggleHiddenForRow(row);
+                },
+                onDelete: async () => {
+                    await deleteRowWithConfirm(row);
+                }
+            });
+        };
+
         for (const row of pageItems) {
             const key = rowKeyOf(row);
+            rowsByKey.set(key, row);
+
             const rowCheckbox = el('input', {
                 type: 'checkbox',
                 className: 'dash-checkbox',
+                'data-row-select': key,
                 'aria-label': `Chọn mục ${row.v}`
             });
-            rowCheckbox.addEventListener('change', () => {
-                if (rowCheckbox.checked) {
-                    selectedRows.set(key, row);
-                } else {
-                    selectedRows.delete(key);
-                }
-                syncBulkBar();
-            });
             rowCheckboxes.push({ key, row, input: rowCheckbox });
-
-            const openDetail = (): void => {
-                openDictionaryDetailDrawer({
-                    row,
-                    ctx,
-                    onEdit: () => openEditModalForRow(row),
-                    onRecordAudio: () => openRecorderForRow(row),
-                    onRemoveAudio: async () => {
-                        if (!ensureCanEdit()) return;
-                        await removeEntryAudio(row, ctx);
-                        ctx.notify(`Đã xóa giọng đọc của "${row.v}".`, 'info');
-                        void loadAndRenderPage(false);
-                    },
-                    onToggleHidden: async () => {
-                        await toggleHiddenForRow(row);
-                    },
-                    onDelete: async () => {
-                        await deleteRowWithConfirm(row);
-                    }
-                });
-            };
 
             const vocabTrigger = el('button', {
                 type: 'button',
                 className: 'dash-vocab-cell-btn',
-                title: `Xem chi tiết mục "${row.v}"`,
-                onClick: openDetail
+                'data-row-action': 'detail',
+                title: `Xem chi tiết mục "${row.v}"`
             }, [
                 el('div', { className: 'dash-vocab-top' }, [
                     el('span', { className: 'dash-vocab-vi', textContent: row.v }),
@@ -1530,11 +1533,11 @@ async function renderDictionaryCrudPane(
                     el('button', {
                         className: isPlaying ? 'dash-audio-pill playing is-playing' : 'dash-audio-pill',
                         type: 'button',
+                        'data-row-action': 'play',
                         'data-audio-id': row.a,
                         'data-audio-variant': 'pill',
                         'aria-pressed': String(isPlaying),
-                        title: isLocal ? 'Phát bản ghi âm lưu cục bộ' : 'Nghe giọng đọc',
-                        onClick: () => ctx.playAudio(row.a)
+                        title: isLocal ? 'Phát bản ghi âm lưu cục bộ' : 'Nghe giọng đọc'
                     }, [
                         iconNode(isPlaying ? 'pause' : 'volume-2', 13),
                         el('span', { textContent: isPlaying ? 'Đang phát' : 'Nghe' })
@@ -1544,9 +1547,9 @@ async function renderDictionaryCrudPane(
                     el('button', {
                         type: 'button',
                         className: 'dash-icon-btn dash-icon-btn-sm dash-record-inline-btn',
+                        'data-row-action': 'record',
                         title: isLocal ? 'Thu âm lại (đang lưu cục bộ)' : 'Thu âm thay thế giọng đọc',
-                        'aria-label': `Thu âm lại cho ${row.v}`,
-                        onClick: () => openRecorderForRow(row)
+                        'aria-label': `Thu âm lại cho ${row.v}`
                     }, [iconNode('mic', 13)])
                 );
                 if (isLocal) {
@@ -1563,8 +1566,8 @@ async function renderDictionaryCrudPane(
                     el('button', {
                         type: 'button',
                         className: 'dash-audio-record-pill',
-                        'aria-label': `Thu âm giọng đọc cho ${row.v}`,
-                        onClick: () => openRecorderForRow(row)
+                        'data-row-action': 'record',
+                        'aria-label': `Thu âm giọng đọc cho ${row.v}`
                     }, [
                         iconNode('mic', 13),
                         el('span', { textContent: 'Thu âm' })
@@ -1578,49 +1581,32 @@ async function renderDictionaryCrudPane(
                 textContent: formatShortStatus(row.st)
             });
 
-            let rowBusy = false;
             const detailBtn = el('button', {
                 type: 'button',
                 className: 'dash-icon-btn dash-icon-btn-sm',
+                'data-row-action': 'detail',
                 title: 'Xem chi tiết phiên âm, ví dụ & phương ngữ',
-                'aria-label': `Chi tiết ${row.v}`,
-                onClick: openDetail
+                'aria-label': `Chi tiết ${row.v}`
             }, [iconNode('info', 14)]);
 
             const editBtn = el('button', {
                 type: 'button',
                 className: 'dash-icon-btn dash-icon-btn-sm',
+                'data-row-action': 'edit',
                 title: 'Chỉnh sửa mục từ',
-                'aria-label': `Sửa ${row.v}`,
-                onClick: () => {
-                    if (!rowBusy) openEditModalForRow(row);
-                }
+                'aria-label': `Sửa ${row.v}`
             }, [iconNode('edit-3', 14)]);
 
             const toggleHideBtn = el('button', {
                 type: 'button',
                 className: 'dash-icon-btn dash-icon-btn-sm',
+                'data-row-action': 'toggle-hide',
                 title: row.hidden ? 'Hiển thị lại mục từ' : 'Ẩn tạm khỏi tra cứu',
-                'aria-label': row.hidden ? `Hiện lại ${row.v}` : `Ẩn tạm ${row.v}`,
-                onClick: () => {
-                    if (rowBusy) return;
-                    void (async () => {
-                        rowBusy = true;
-                        toggleHideBtn.disabled = true;
-                        try {
-                            await toggleHiddenForRow(row);
-                        } catch (err: unknown) {
-                            ctx.notify(err instanceof Error ? err.message : 'Không thể đổi trạng thái ẩn.', 'error');
-                        } finally {
-                            rowBusy = false;
-                            toggleHideBtn.disabled = false;
-                        }
-                    })();
-                }
+                'aria-label': row.hidden ? `Hiện lại ${row.v}` : `Ẩn tạm ${row.v}`
             }, [iconNode(row.hidden ? 'eye' : 'eye-off', 14)]);
 
             tbody.appendChild(
-                el('tr', { className: row.hidden ? 'dash-row-hidden' : undefined }, [
+                el('tr', { className: row.hidden ? 'dash-row-hidden' : undefined, 'data-row-key': key }, [
                     el('td', { className: 'dash-td-check', 'data-label': 'Chọn' }, [rowCheckbox]),
                     el('td', { className: 'dash-td-vocab', 'data-label': 'Từ vựng' }, [vocabTrigger]),
                     el('td', { className: 'dash-td-topic', 'data-label': 'Chủ đề' }, [topicCell]),
@@ -1634,6 +1620,59 @@ async function renderDictionaryCrudPane(
                 ])
             );
         }
+
+        // Single delegated change & click listeners on tbody instead of per-row closures.
+        tbody.addEventListener('change', (event) => {
+            const target = event.target as HTMLElement | null;
+            if (!(target instanceof HTMLInputElement) || !target.dataset.rowSelect) return;
+            const key = target.dataset.rowSelect;
+            const row = rowsByKey.get(key);
+            if (!row) return;
+            if (target.checked) {
+                selectedRows.set(key, row);
+            } else {
+                selectedRows.delete(key);
+            }
+            syncBulkBar();
+        });
+
+        tbody.addEventListener('click', (event) => {
+            const target = event.target as HTMLElement | null;
+            const actionBtn = target?.closest<HTMLButtonElement>('[data-row-action]');
+            if (!actionBtn) return;
+            const tr = actionBtn.closest<HTMLTableRowElement>('tr[data-row-key]');
+            const key = tr?.dataset.rowKey;
+            if (!key) return;
+            const row = rowsByKey.get(key);
+            if (!row) return;
+
+            const action = actionBtn.dataset.rowAction;
+            if (action === 'detail') {
+                openDetailForRow(row);
+            } else if (action === 'play') {
+                ctx.playAudio(row.a);
+            } else if (action === 'record') {
+                openRecorderForRow(row);
+            } else if (action === 'edit') {
+                if (!busyRowKeys.has(key)) {
+                    openEditModalForRow(row);
+                }
+            } else if (action === 'toggle-hide') {
+                if (busyRowKeys.has(key)) return;
+                void (async () => {
+                    busyRowKeys.add(key);
+                    actionBtn.disabled = true;
+                    try {
+                        await toggleHiddenForRow(row);
+                    } catch (err: unknown) {
+                        ctx.notify(err instanceof Error ? err.message : 'Không thể đổi trạng thái ẩn.', 'error');
+                    } finally {
+                        busyRowKeys.delete(key);
+                        actionBtn.disabled = false;
+                    }
+                })();
+            }
+        });
 
         const table = el('table', { className: 'dash-table dash-table-dict' }, [
             el('thead', null, [
@@ -1649,11 +1688,12 @@ async function renderDictionaryCrudPane(
             tbody
         ]);
 
+        const activePageSize = getPageSize();
         const pagination = createPaginationBar(
             page,
             totalPages,
             totalItems,
-            PAGE_SIZE,
+            activePageSize,
             (nextPage) => {
                 ctx.state.tuDienPage = nextPage;
                 void loadAndRenderPage(false);
@@ -1708,7 +1748,8 @@ async function renderDictionaryCrudPane(
                 .sort((a, b) => b.rank - a.rank || (a.rank > 0 ? a.row.v.length - b.row.v.length : 0))
                 .map(({ row }) => row)
             : filtered;
-        const paged = paginateList(ranked, ctx.state.tuDienPage, PAGE_SIZE);
+        const activePageSize = getPageSize();
+        const paged = paginateList(ranked, ctx.state.tuDienPage, activePageSize);
         ctx.state.tuDienPage = paged.page;
         renderRowsTable(paged.items, paged.page, paged.totalPages, paged.totalItems);
     };
@@ -1716,6 +1757,7 @@ async function renderDictionaryCrudPane(
     const loadAndRenderPage = async (forceRefresh: boolean): Promise<void> => {
         const seq = ++pageRequestSeq;
         const useCloud = isSupabaseConfigured() && !usingFallback;
+        const activePageSize = getPageSize();
 
         if (!useCloud) {
             if (!localLoaded) {
@@ -1737,12 +1779,12 @@ async function renderDictionaryCrudPane(
             return;
         }
 
-        const cacheKey = buildCloudPageCacheKey(ctx);
+        const cacheKey = buildCloudPageCacheKey(ctx, activePageSize);
         const cached = !forceRefresh ? getCachedCloudDictionaryPage(cacheKey) : null;
         if (cached) {
             fallbackBannerHost.replaceChildren();
             ctx.setCloudSyncStatus('synced');
-            const totalPages = Math.max(1, Math.ceil(cached.total / PAGE_SIZE));
+            const totalPages = Math.max(1, Math.ceil(cached.total / activePageSize));
             const mapped = cached.rows.map((r, idx) => mapSupabaseToTuDienRow(r, idx + 1, ctx));
             renderRowsTable(mapped, ctx.state.tuDienPage, totalPages, cached.total);
             return;
@@ -1752,7 +1794,7 @@ async function renderDictionaryCrudPane(
         try {
             const pageRes = await fetchSupabaseDictionaryPage({
                 page: ctx.state.tuDienPage,
-                pageSize: PAGE_SIZE,
+                pageSize: activePageSize,
                 search: ctx.state.tuDienSearch,
                 kind: ctx.state.tuDienKindFilter,
                 status: ctx.state.tuDienStatusFilter,
@@ -1767,7 +1809,7 @@ async function renderDictionaryCrudPane(
             setCachedCloudDictionaryPage(cacheKey, pageRes);
             fallbackBannerHost.replaceChildren();
             ctx.setCloudSyncStatus('synced');
-            const totalPages = Math.max(1, Math.ceil(pageRes.total / PAGE_SIZE));
+            const totalPages = Math.max(1, Math.ceil(pageRes.total / activePageSize));
             if (ctx.state.tuDienPage > totalPages) {
                 ctx.state.tuDienPage = totalPages;
                 void loadAndRenderPage(false);
@@ -2090,7 +2132,7 @@ async function renderP0SubtabPane(
 ): Promise<void> {
     host.replaceChildren(createLoadingBox('Đang tải danh sách kiểm duyệt chính tả...'));
     try {
-        const data = await loadP0QaData();
+        const p0Items = await loadP0OnlyData();
         let syncWarning = '';
         if (isSupabaseConfigured() && isAdminAuthenticated()) {
             try {
@@ -2110,7 +2152,7 @@ async function renderP0SubtabPane(
         }
         if (ctx.state.activeTab !== 'dictionary' || ctx.state.dictSubTab !== 'p0' || !host.isConnected) return;
 
-        ctx.setP0TotalCount(data.p0.length);
+        ctx.setP0TotalCount(p0Items.length);
         const warningHost = el('div');
         if (syncWarning) {
             warningHost.appendChild(
@@ -2130,9 +2172,9 @@ async function renderP0SubtabPane(
 
         const inner = el('div');
         const refresh = (): void => {
-            const resolved = data.p0.filter((item) => ctx.persisted.p0Fixed[String(item.id)] !== undefined).length;
-            onP0CountsChanged(Math.max(0, data.p0.length - resolved), data.p0.length);
-            renderP0Section(inner, data.p0, ctx, refresh);
+            const resolved = p0Items.filter((item) => ctx.persisted.p0Fixed[String(item.id)] !== undefined).length;
+            onP0CountsChanged(Math.max(0, p0Items.length - resolved), p0Items.length);
+            renderP0Section(inner, p0Items, ctx, refresh);
         };
         host.replaceChildren(warningHost, inner);
         refresh();
@@ -2245,7 +2287,9 @@ export async function renderTuDienTab(container: HTMLElement, ctx: DashboardCont
         }
         if (ctx.state.dictSubTab === 'kwic') {
             headerActionSlot.replaceChildren();
-            void renderKwicSection(subtabHost, ctx);
+            void renderKwicSection(subtabHost, ctx, (fn) => {
+                currentPaneCleanup = fn;
+            });
             return;
         }
         void renderDictionaryCrudPane(subtabHost, headerActionSlot, ctx, (fn) => {

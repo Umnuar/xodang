@@ -1,6 +1,6 @@
 import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import { normalizeOrthography } from '../dashboard-data.service';
-import { el, formatNumber, iconNode } from '../dashboard-dom';
+import { debounce, el, formatNumber, iconNode } from '../dashboard-dom';
 import { formatFriendlyEntryKind } from '../dashboard-labels';
 import type { EntryKindValue } from '../dashboard-types';
 import { inferEntryKindFromText } from './dictionary-modal';
@@ -410,10 +410,16 @@ export function openDictionaryImportModal(options: {
         }
     };
 
+    let lastParsedRaw = '';
     const handleRawText = (raw: string): void => {
+        lastParsedRaw = raw;
         parsedBatch = parseDictionaryImportText(raw);
         renderPreview();
     };
+
+    const debouncedHandleRawText = debounce(() => {
+        handleRawText(textArea.value);
+    }, 250);
 
     fileInput.addEventListener('change', () => {
         const file = fileInput.files?.[0];
@@ -430,7 +436,11 @@ export function openDictionaryImportModal(options: {
     });
 
     textArea.addEventListener('input', () => {
-        handleRawText(textArea.value);
+        if (textArea.value.length > 2000) {
+            debouncedHandleRawText();
+        } else {
+            handleRawText(textArea.value);
+        }
     });
 
     const form = el('form', { className: 'dash-modal dash-modal-lg' }, [
@@ -482,6 +492,9 @@ export function openDictionaryImportModal(options: {
 
     form.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (textArea.value !== lastParsedRaw) {
+            handleRawText(textArea.value);
+        }
         if (parsedBatch.items.length === 0) return;
         submitBtn.disabled = true;
         void (async () => {

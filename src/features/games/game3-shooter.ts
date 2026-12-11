@@ -157,7 +157,12 @@ export class Game3Shooter {
     private pointerMoveHandler: ((e: PointerEvent) => void) | null = null;
     private keyDownHandler: ((e: KeyboardEvent) => void) | null = null;
     private windowResizeHandler: (() => void) | null = null;
+    private windowScrollHandler: (() => void) | null = null;
+    private visibilityChangeHandler: (() => void) | null = null;
     private resizeObserver: ResizeObserver | null = null;
+    private themeObserver: MutationObserver | null = null;
+    private cachedTheme: CanvasTheme | null = null;
+    private canvasRect: DOMRect | null = null;
 
     constructor(container: HTMLElement, callbacks: Game3Callbacks) {
         this.container = container;
@@ -324,7 +329,10 @@ export class Game3Shooter {
             availableH = viewportH - usedH;
         }
         const nextH = measuredW > 0 ? Math.max(1, Math.min(680, Math.floor(availableH))) : 420;
-        const nextDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+        const isLiteMode = typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('lite-mode'));
+        const nextDpr = isLiteMode
+            ? 1
+            : (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
 
         this.logicalWidth = nextW;
         this.logicalHeight = nextH;
@@ -340,6 +348,7 @@ export class Game3Shooter {
         }
         this.canvas.style.width = `${nextW}px`;
         this.canvas.style.height = `${nextH}px`;
+        this.canvasRect = this.canvas.getBoundingClientRect();
 
         if (this.ctx) {
             this.ctx.setTransform(nextDpr, 0, 0, nextDpr, 0, 0);
@@ -379,7 +388,7 @@ export class Game3Shooter {
         this.targets = [];
         this.focusedTargetIndex = 0;
 
-        const theme = resolveCanvasTheme();
+        const theme = this.cachedTheme ?? (this.cachedTheme = resolveCanvasTheme());
         const laneColors = [theme.colorPrimary, theme.colorTertiary, theme.colorSecondary];
         const options = shuffleArray([
             { text: this.currentQuestion.correct, isCorrect: true },
@@ -459,9 +468,22 @@ export class Game3Shooter {
         this.canvas = this.container.querySelector('#shooterCanvas') as HTMLCanvasElement | null;
         if (!this.canvas) return;
         this.ctx = this.canvas.getContext('2d');
+        this.cachedTheme = resolveCanvasTheme();
         this.syncCanvasSize();
         this.aimX = this.logicalWidth / 2;
         this.aimY = this.logicalHeight / 2;
+
+        if (typeof MutationObserver !== 'undefined') {
+            this.themeObserver = new MutationObserver(() => {
+                if (this.isDestroyed) return;
+                this.cachedTheme = resolveCanvasTheme();
+                this.draw();
+            });
+            this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+            if (document.body) {
+                this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            }
+        }
 
         if (typeof ResizeObserver !== 'undefined') {
             const wrap = this.container.querySelector<HTMLElement>('.shooter-canvas-wrap') || this.container;
@@ -482,9 +504,25 @@ export class Game3Shooter {
         };
         window.addEventListener('resize', this.windowResizeHandler);
 
+        this.windowScrollHandler = () => {
+            if (!this.isDestroyed && this.canvas) {
+                this.canvasRect = this.canvas.getBoundingClientRect();
+            }
+        };
+        window.addEventListener('scroll', this.windowScrollHandler, { passive: true });
+
+        this.visibilityChangeHandler = () => {
+            if (typeof document !== 'undefined' && document.hidden && !this.isDestroyed && !this.isPaused) {
+                this.pause();
+            }
+        };
+        document.addEventListener('visibilitychange', this.visibilityChangeHandler);
+
         this.pointerMoveHandler = (e: PointerEvent) => {
             if (!this.canvas || this.isDestroyed || this.isPaused) return;
-            const rect = this.canvas.getBoundingClientRect();
+            const rect = this.canvasRect && this.canvasRect.width > 0 && this.canvasRect.height > 0
+                ? this.canvasRect
+                : this.canvas.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
             this.aimX = ((e.clientX - rect.left) / rect.width) * this.logicalWidth;
             this.aimY = ((e.clientY - rect.top) / rect.height) * this.logicalHeight;
@@ -493,7 +531,9 @@ export class Game3Shooter {
 
         this.pointerDownHandler = (e: PointerEvent) => {
             if (!this.canvas || this.isDestroyed || this.isPaused) return;
-            const rect = this.canvas.getBoundingClientRect();
+            const rect = this.canvasRect && this.canvasRect.width > 0 && this.canvasRect.height > 0
+                ? this.canvasRect
+                : this.canvas.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
             const clickX = ((e.clientX - rect.left) / rect.width) * this.logicalWidth;
             const clickY = ((e.clientY - rect.top) / rect.height) * this.logicalHeight;
@@ -901,7 +941,7 @@ export class Game3Shooter {
         const ctx = this.ctx;
         const w = this.logicalWidth;
         const h = this.logicalHeight;
-        const theme = resolveCanvasTheme();
+        const theme = this.cachedTheme ?? (this.cachedTheme = resolveCanvasTheme());
 
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -971,6 +1011,12 @@ export class Game3Shooter {
     }
 
     private cleanupListeners(): void {
+        if (this.themeObserver) {
+            this.themeObserver.disconnect();
+            this.themeObserver = null;
+        }
+        this.cachedTheme = null;
+        this.canvasRect = null;
         if (this.resizeObserver) {
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
@@ -978,6 +1024,14 @@ export class Game3Shooter {
         if (this.windowResizeHandler) {
             window.removeEventListener('resize', this.windowResizeHandler);
             this.windowResizeHandler = null;
+        }
+        if (this.windowScrollHandler) {
+            window.removeEventListener('scroll', this.windowScrollHandler);
+            this.windowScrollHandler = null;
+        }
+        if (this.visibilityChangeHandler) {
+            document.removeEventListener('visibilitychange', this.visibilityChangeHandler);
+            this.visibilityChangeHandler = null;
         }
         if (this.canvas) {
             if (this.pointerDownHandler) {

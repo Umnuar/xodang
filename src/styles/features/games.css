@@ -625,7 +625,6 @@ body.game-focus-mode .game-active-view {
     inset: 0;
     z-index: 20;
     background: var(--bg-overlay);
-    backdrop-filter: blur(4px);
     padding: 1rem;
     display: flex;
     align-items: center;
@@ -814,6 +813,30 @@ body.game-focus-mode .game-stage {
     transform: rotateY(180deg);
 }
 
+body.lite-mode .memory-card {
+    perspective: none;
+}
+
+body.lite-mode .memory-card-inner {
+    transform-style: flat;
+}
+
+body.lite-mode .memory-card.flipped .memory-card-inner {
+    transform: none;
+}
+
+body.lite-mode .memory-card.flipped .memory-card-front {
+    display: none;
+}
+
+body.lite-mode .memory-card:not(.flipped) .memory-card-back {
+    display: none;
+}
+
+body.lite-mode .memory-card-back {
+    transform: none;
+}
+
 .memory-card-front,
 .memory-card-back {
     position: absolute;
@@ -965,7 +988,6 @@ body.game-focus-mode .game-stage {
     height: 100vh;
     height: 100dvh;
     background: var(--bg-overlay);
-    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;

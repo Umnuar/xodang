@@ -1,3 +1,21 @@
+export const MAX_BATCH_QUEUE_ITEMS = 20;
+export const MAX_BATCH_QUEUE_BYTES_DEFAULT = 40 * 1024 * 1024;
+export const MAX_BATCH_QUEUE_BYTES_LOW_MEM = 20 * 1024 * 1024;
+
+export function getMaxBatchQueueBytes(): number {
+    try {
+        const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : null;
+        const lowMem = typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 2;
+        const liteMode = typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('lite-mode'));
+        if (lowMem || liteMode) {
+            return MAX_BATCH_QUEUE_BYTES_LOW_MEM;
+        }
+    } catch {
+        void 0;
+    }
+    return MAX_BATCH_QUEUE_BYTES_DEFAULT;
+}
+
 export interface BatchQueueItem {
     name: string;
     vietnamese?: string;
@@ -28,6 +46,28 @@ export class BatchQueueManager {
 
     get length(): number {
         return this.items.length;
+    }
+
+    getTotalBytes(): number {
+        return this.items.reduce((sum, item) => sum + (item.blob?.size || 0), 0);
+    }
+
+    canAccept(extraBytes: number, extraCount: number = 1): { ok: boolean; reason?: string } {
+        if (this.items.length + extraCount > MAX_BATCH_QUEUE_ITEMS) {
+            return {
+                ok: false,
+                reason: `Hàng đợi đạt tối đa ${MAX_BATCH_QUEUE_ITEMS} tệp. Vui lòng gửi hoặc xóa bớt trước khi thêm.`
+            };
+        }
+        const maxBytes = getMaxBatchQueueBytes();
+        if (this.getTotalBytes() + extraBytes > maxBytes) {
+            const maxMb = Math.round(maxBytes / (1024 * 1024));
+            return {
+                ok: false,
+                reason: `Tổng dung lượng hàng đợi vượt giới hạn ${maxMb}MB để tránh tràn bộ nhớ. Vui lòng gửi bớt trước khi thêm.`
+            };
+        }
+        return { ok: true };
     }
 
     add(item: BatchQueueItem): void {
@@ -154,8 +194,13 @@ export class BatchQueueManager {
 
     stopPlayback(notify: boolean = true): void {
         if (this.audioPlayer) {
-            this.audioPlayer.pause();
-            this.audioPlayer.currentTime = 0;
+            try {
+                this.audioPlayer.pause();
+                this.audioPlayer.removeAttribute?.('src');
+                this.audioPlayer.load?.();
+            } catch {
+                void 0;
+            }
         }
         this.playingIndex = -1;
         if (notify) {

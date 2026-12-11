@@ -13,7 +13,7 @@ import {
     updateSupabaseChatFaq,
     updateSupabaseGameItem,
     updateSupabaseQuizItem
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { closeAccessibleModal, openAccessibleModal } from '@/utils/modal-a11y';
 import type {
     ChatReviewItem,
