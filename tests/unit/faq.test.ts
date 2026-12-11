@@ -9,7 +9,8 @@ import {
     searchFaqMatches,
     extractLexiconLookupIntent,
     getRandomFaqSuggestions,
-    DEFAULT_FAQ_ITEMS
+    DEFAULT_FAQ_ITEMS,
+    type FaqItem
 } from '@/services/faq.service';
 
 const CHAT_JSON_PATH = path.resolve(__dirname, '../../public/data/chat.json');
@@ -249,6 +250,21 @@ describe('FAQ Service Unit Tests', () => {
             expect(extractLexiconLookupIntent('văn hóa đặc trưng là gì?')).toBeNull();
             expect(extractLexiconLookupIntent('dấu trăng là gì?')).toBeNull();
             expect(extractLexiconLookupIntent('thủ đô là gì?')).toBeNull();
+        });
+
+        it('invalidates cached index immediately on in-place edits inside large (>64) FAQ arrays', () => {
+            const largeFaqs: FaqItem[] = Array.from({ length: 70 }, (_, idx) => ({
+                question: `Câu hỏi mẫu số ${idx} về ngôn ngữ bản địa`,
+                answer: `Đây là nội dung giải đáp mặc định số ${idx} cho bộ thử nghiệm lớn.`
+            }));
+            expect(findFaqAnswer('câu hỏi mật mã đặc biệt', largeFaqs)).toBeNull();
+            largeFaqs[1] = {
+                question: 'Câu hỏi mật mã đặc biệt là gì?',
+                answer: 'Kết quả sau khi cập nhật trực tiếp tại chỉ số 1.'
+            };
+            expect(findFaqAnswer('câu hỏi mật mã đặc biệt', largeFaqs)).toBe(
+                'Kết quả sau khi cập nhật trực tiếp tại chỉ số 1.'
+            );
         });
     });
 });

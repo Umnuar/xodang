@@ -9,10 +9,18 @@ import {
 } from '@/services/dictionary.service';
 import {
     getSuggestionsAsync,
+    isLowEndDevice,
     isSearchWorkerActive,
     searchDictionaryAsync,
-    setSearchCorpus
+    setSearchCorpus,
+    translateTextAsync,
+    warmTranslatorAsync
 } from '@/services/search-client.service';
+import {
+    isVietnameseTtsSupported,
+    speakVietnamese,
+    stopVietnameseSpeech
+} from '@/services/tts.service';
 import { appendWordCards, renderWordCards } from './word-card';
 import { showToast } from '@/components/toast';
 import {
@@ -87,25 +95,55 @@ function isValidOptionalField(value?: string): boolean {
     return lower !== 'null' && lower !== 'undefined';
 }
 
+const PLAYBACK_RATE_STORAGE_KEY = 'tudien_playback_rate';
+
+function loadSavedPlaybackRate(): 0.75 | 1 {
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            return window.localStorage.getItem(PLAYBACK_RATE_STORAGE_KEY) === '0.75' ? 0.75 : 1;
+        }
+    } catch {
+        void 0;
+    }
+    return 1;
+}
+
+function savePlaybackRate(rate: 0.75 | 1): void {
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(PLAYBACK_RATE_STORAGE_KEY, String(rate));
+        }
+    } catch {
+        void 0;
+    }
+}
+
 function getQuickChips(dictionary: DictionaryEntry[], direction: SearchDirection): QuickChipItem[] {
     const isViet = direction === 'viet_to_ethnic';
     const defaults = isViet ? VIET_QUICK_CHIPS : DEFAULT_ETHNIC_QUICK_CHIPS;
-    const headwords = new Map<string, string>();
-    for (const entry of dictionary) {
-        if (!isValidOptionalField(entry.viet) || !isValidOptionalField(entry.ethnic)) continue;
-        const headword = normalizeUnicodeNFC(isViet ? entry.viet : entry.ethnic).trim();
-        if (headword.length <= 20) headwords.set(headword.toLowerCase(), headword);
-    }
-
-    const matchedDefaults = defaults.filter((chip) => headwords.has(chip.query));
-    if (matchedDefaults.length > 0) return matchedDefaults;
-
+    const defaultSet = new Set(defaults.map((chip) => chip.query));
+    const foundDefaults = new Set<string>();
     const fallback: QuickChipItem[] = [];
-    for (const [query, label] of headwords) {
-        fallback.push({ query, label });
-        if (fallback.length === 6) break;
+    const fallbackSeen = new Set<string>();
+
+    for (let i = 0; i < dictionary.length; i += 1) {
+        const entry = dictionary[i];
+        if (!isValidOptionalField(entry.viet) || !isValidOptionalField(entry.ethnic)) continue;
+        const raw = (isViet ? entry.viet : entry.ethnic).trim();
+        if (raw.length > 24) continue;
+        const lower = raw.toLowerCase();
+        const key = defaultSet.has(lower) ? lower : normalizeUnicodeNFC(raw).toLowerCase();
+        if (defaultSet.has(key)) {
+            foundDefaults.add(key);
+            if (foundDefaults.size === defaultSet.size) break;
+        } else if (fallback.length < 6 && raw.length <= 20 && !fallbackSeen.has(key)) {
+            fallbackSeen.add(key);
+            fallback.push({ query: key, label: raw });
+        }
     }
-    return fallback;
+
+    const matchedDefaults = defaults.filter((chip) => foundDefaults.has(chip.query));
+    return matchedDefaults.length > 0 ? matchedDefaults : fallback;
 }
 
 export function renderNoResult(resultDiv: HTMLElement, keyword: string): void {
@@ -159,8 +197,11 @@ async function mountHome(): Promise<void> {
     const sourceCharCount = document.getElementById('sourceCharCount');
     const translationBadge = document.getElementById('translationBadge');
     const translationOutput = document.getElementById('translationOutput');
+    const translationPronunciation = document.getElementById('translationPronunciation');
     const translationSegments = document.getElementById('translationSegments');
     const btnPlayTranslation = document.getElementById('btnPlayTranslation') as HTMLButtonElement | null;
+    const btnPlaybackRate = document.getElementById('btnPlaybackRate') as HTMLButtonElement | null;
+    const btnPlaySource = document.getElementById('btnPlaySource') as HTMLButtonElement | null;
     const btnCopyTranslation = document.getElementById('btnCopyTranslation') as HTMLButtonElement | null;
     const btnAiTranslate = document.getElementById('btnAiTranslate') as HTMLButtonElement | null;
     const speechBtn = document.getElementById('speechButton');
@@ -225,6 +266,9 @@ async function mountHome(): Promise<void> {
             const willOpen = offlineAudioPopover.hidden;
             offlineAudioPopover.hidden = !willOpen;
             btnOfflinePopoverToggle.setAttribute('aria-expanded', String(willOpen));
+            if (willOpen) {
+                void checkOfflineAudioState();
+            }
         });
         btnCloseOfflinePopover?.addEventListener('click', () => {
             closeOfflinePopover();
@@ -252,11 +296,50 @@ async function mountHome(): Promise<void> {
 
     let latestTranslation: TranslationResult | null = null;
     let latestDisplayedTranslationText = '';
+    let latestDisplayedDriveIds: string[] = [];
+    let latestSourceDriveIds: string[] = [];
+    let latestTranslationSeq = 0;
+    let pendingEmptyParagraphSearch: {
+        query: string;
+        direction: SearchDirection;
+        seq: number;
+    } | null = null;
     let aiTranslationSeq = 0;
     let autoAiTimer: number | null = null;
     let clearPendingSearchTimers: () => void = () => {};
     let activeTranslationAudio: HTMLAudioElement | null = null;
+    let activeAudioTriggerBtn: HTMLButtonElement | null = null;
     let activeTranslationPlaybackSeq = 0;
+    let playbackRate: 0.75 | 1 = loadSavedPlaybackRate();
+
+    const syncPlaybackRateButton = (): void => {
+        if (!btnPlaybackRate) return;
+        const isSlow = playbackRate < 1;
+        const label = btnPlaybackRate.querySelector('span');
+        if (label) {
+            label.textContent = isSlow ? '0.75×' : '1×';
+        } else {
+            btnPlaybackRate.textContent = isSlow ? '0.75×' : '1×';
+        }
+        btnPlaybackRate.setAttribute('aria-pressed', String(isSlow));
+        btnPlaybackRate.classList.toggle('is-slow', isSlow);
+    };
+    syncPlaybackRateButton();
+
+    if (btnPlaybackRate) {
+        btnPlaybackRate.addEventListener('click', () => {
+            playbackRate = playbackRate === 1 ? 0.75 : 1;
+            savePlaybackRate(playbackRate);
+            syncPlaybackRateButton();
+            if (activeTranslationAudio) {
+                try {
+                    activeTranslationAudio.playbackRate = playbackRate;
+                } catch {
+                    void 0;
+                }
+            }
+        });
+    }
 
     const clearAutoAiTimer = (): void => {
         if (autoAiTimer !== null) {
@@ -297,6 +380,9 @@ async function mountHome(): Promise<void> {
                 if (btnCopyTranslation) {
                     btnCopyTranslation.disabled = false;
                 }
+                if (btnPlayTranslation && direction === 'ethnic_to_viet') {
+                    btnPlayTranslation.disabled = !aiRes.translatedText.trim();
+                }
             })
             .catch((err: unknown) => {
                 if (disposed || mySeq !== aiTranslationSeq) return;
@@ -336,11 +422,18 @@ async function mountHome(): Promise<void> {
     const scheduleIdleTranslatorWarmup = (entries: DictionaryEntry[]): void => {
         cancelIdleTranslatorWarmup();
         if (disposed || entries.length === 0 || typeof window === 'undefined') return;
+        // On low-RAM/low-CPU devices (<=2GB RAM or <=2 cores), skip speculative eager warmup
+        // and build the translation index strictly on demand (inside the search worker when available).
+        if (isLowEndDevice()) return;
 
         const runWarmup = (): void => {
             idleWarmupHandle = null;
             idleWarmupUsesIdleCallback = false;
             if (disposed || entries !== dictionaryData) return;
+            if (isSearchWorkerActive()) {
+                void warmTranslatorAsync(entries);
+                return;
+            }
             try {
                 getCorpusIndex(entries);
             } catch {
@@ -384,14 +477,54 @@ async function mountHome(): Promise<void> {
 
     const stopTranslationAudio = (): void => {
         activeTranslationPlaybackSeq += 1;
+        stopVietnameseSpeech();
         if (activeTranslationAudio) {
             releaseAudioElement(activeTranslationAudio);
             activeTranslationAudio = null;
         }
+        activeAudioTriggerBtn?.classList.remove('is-playing');
+        activeAudioTriggerBtn = null;
         btnPlayTranslation?.classList.remove('is-playing');
+        btnPlaySource?.classList.remove('is-playing');
     };
 
-    const playAudioSequence = (driveIds: string[]): void => {
+    const playVietnameseTts = (text: string, triggerBtn: HTMLButtonElement | null): void => {
+        const clean = (text || '').trim();
+        if (!clean) return;
+        pauseResultCardAudios();
+        stopTranslationAudio();
+        const mySeq = activeTranslationPlaybackSeq;
+        activeAudioTriggerBtn = triggerBtn;
+        triggerBtn?.classList.add('is-playing');
+
+        const started = speakVietnamese(clean, {
+            rate: playbackRate,
+            onEnd: () => {
+                if (mySeq === activeTranslationPlaybackSeq) {
+                    triggerBtn?.classList.remove('is-playing');
+                    if (activeAudioTriggerBtn === triggerBtn) activeAudioTriggerBtn = null;
+                }
+            },
+            onError: () => {
+                if (mySeq === activeTranslationPlaybackSeq) {
+                    triggerBtn?.classList.remove('is-playing');
+                    if (activeAudioTriggerBtn === triggerBtn) activeAudioTriggerBtn = null;
+                    showToast('Trình duyệt hiện không đọc được giọng Tiếng Việt.', 'warning');
+                }
+            }
+        });
+
+        if (!started) {
+            triggerBtn?.classList.remove('is-playing');
+            if (activeAudioTriggerBtn === triggerBtn) activeAudioTriggerBtn = null;
+            showToast('Trình duyệt này chưa hỗ trợ đọc giọng Tiếng Việt (TTS).', 'warning');
+        }
+    };
+
+    const playAudioSequence = (
+        driveIds: string[],
+        triggerBtn: HTMLButtonElement | null = btnPlayTranslation
+    ): void => {
         const urls = driveIds.map((id) => getAudioUrl(id)).filter(Boolean);
         if (urls.length === 0) {
             showToast('Chưa có file phát âm cho cụm từ này.', 'warning');
@@ -400,18 +533,25 @@ async function mountHome(): Promise<void> {
         pauseResultCardAudios();
         stopTranslationAudio();
         const mySeq = activeTranslationPlaybackSeq;
-        btnPlayTranslation?.classList.add('is-playing');
+        activeAudioTriggerBtn = triggerBtn;
+        triggerBtn?.classList.add('is-playing');
 
         const playAt = (idx: number): void => {
             if (disposed || mySeq !== activeTranslationPlaybackSeq || idx >= urls.length) {
                 if (mySeq === activeTranslationPlaybackSeq) {
                     releaseAudioElement(activeTranslationAudio);
                     activeTranslationAudio = null;
-                    btnPlayTranslation?.classList.remove('is-playing');
+                    triggerBtn?.classList.remove('is-playing');
+                    if (activeAudioTriggerBtn === triggerBtn) activeAudioTriggerBtn = null;
                 }
                 return;
             }
             const audio = new Audio(urls[idx]);
+            try {
+                audio.playbackRate = playbackRate;
+            } catch {
+                void 0;
+            }
             activeTranslationAudio = audio;
             let settled = false;
             const advance = (): void => {
@@ -435,6 +575,17 @@ async function mountHome(): Promise<void> {
         playAt(0);
     };
 
+    const syncSpeechButtonState = (direction: SearchDirection): void => {
+        if (!speechBtn) return;
+        const isVietInput = direction === 'viet_to_ethnic';
+        speechBtn.classList.toggle('is-lang-unsupported', !isVietInput);
+        const label = isVietInput
+            ? 'Nhập bằng giọng nói tiếng Việt'
+            : 'Nhập giọng nói hiện chỉ hỗ trợ Tiếng Việt — đổi chiều sang Việt → Xơ Đăng để dùng mic';
+        speechBtn.title = label;
+        speechBtn.setAttribute('aria-label', label);
+    };
+
     const syncDirectionLabels = (direction: SearchDirection): void => {
         const isVietToEthnic = direction === 'viet_to_ethnic';
         if (sourceLangLabel) sourceLangLabel.textContent = isVietToEthnic ? 'Tiếng Việt' : 'Tiếng Xơ Đăng';
@@ -444,65 +595,161 @@ async function mountHome(): Promise<void> {
                 ? 'Bản dịch tiếng Xơ Đăng sẽ hiển thị tại đây...'
                 : 'Bản dịch tiếng Việt sẽ hiển thị tại đây...';
         }
+        syncSpeechButtonState(direction);
     };
+
+    let resizeRafId: number | null = null;
+    let lastResizeLen = -1;
+    let lastResizeNewlines = -1;
 
     const autoResizeSourceInput = (): void => {
         if (!(wordInput instanceof HTMLTextAreaElement)) return;
-        if (!wordInput.value) {
+        const val = wordInput.value;
+        if (!val) {
+            if (resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(resizeRafId);
+                resizeRafId = null;
+            }
+            lastResizeLen = 0;
+            lastResizeNewlines = 0;
             wordInput.style.minHeight = '';
             return;
         }
-        wordInput.style.minHeight = '112px';
-        wordInput.style.height = 'auto';
-        const nextHeight = Math.max(112, Math.min(wordInput.scrollHeight, 560));
-        wordInput.style.minHeight = `${nextHeight}px`;
-        wordInput.style.height = '';
+        let newlines = 0;
+        for (let i = 0; i < val.length; i += 1) {
+            if (val.charCodeAt(i) === 10) newlines += 1;
+        }
+        // Avoid synchronous scrollHeight forced layout on every keystroke for short single-line input
+        if (val.length < 40 && newlines === 0 && lastResizeLen < 40 && lastResizeNewlines === 0) {
+            lastResizeLen = val.length;
+            return;
+        }
+        if (val.length === lastResizeLen && newlines === lastResizeNewlines) {
+            return;
+        }
+        lastResizeLen = val.length;
+        lastResizeNewlines = newlines;
+
+        const applyMeasure = () => {
+            resizeRafId = null;
+            if (disposed || !(wordInput instanceof HTMLTextAreaElement) || !wordInput.value) return;
+            wordInput.style.minHeight = '112px';
+            wordInput.style.height = 'auto';
+            const nextHeight = Math.max(112, Math.min(wordInput.scrollHeight, 560));
+            wordInput.style.minHeight = `${nextHeight}px`;
+            wordInput.style.height = '';
+        };
+
+        if (typeof requestAnimationFrame === 'function') {
+            if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+            resizeRafId = requestAnimationFrame(applyMeasure);
+        } else {
+            applyMeasure();
+        }
     };
 
     const syncClearButton = (): void => {
         if (!wordInput) return;
+        const hasText = wordInput.value.length > 0;
         if (clearSearchBtn) {
-            clearSearchBtn.hidden = wordInput.value.length === 0;
+            clearSearchBtn.hidden = !hasText;
         }
         if (sourceCharCount) {
             sourceCharCount.textContent = `${wordInput.value.length} / 2000`;
         }
+        if (btnPlaySource && directionSelect?.value === 'viet_to_ethnic') {
+            const canSpeakViet = hasText && isVietnameseTtsSupported();
+            btnPlaySource.hidden = !canSpeakViet;
+            btnPlaySource.disabled = !canSpeakViet;
+            btnPlaySource.title = 'Nghe văn bản Tiếng Việt (TTS)';
+            btnPlaySource.setAttribute('aria-label', 'Nghe văn bản Tiếng Việt');
+        } else if (btnPlaySource && !hasText) {
+            btnPlaySource.hidden = true;
+            btnPlaySource.disabled = true;
+        }
         autoResizeSourceInput();
     };
 
-    const renderTranslationOutput = (query: string, direction: SearchDirection): void => {
-        if (disposed || typeof document === 'undefined' || !translationOutput) return;
-        const trimmed = query.trim();
-        clearAutoAiTimer();
-        const currentSeq = ++aiTranslationSeq;
-        if (btnAiTranslate) {
-            const configured = isAiTranslationConfigured();
-            btnAiTranslate.hidden = !configured;
-            btnAiTranslate.disabled = !configured || !trimmed;
-            btnAiTranslate.classList.remove('is-loading');
+    const buildPronunciationLine = (res: TranslationResult): string => {
+        if (res.mode === 'unmatched' || res.mode === 'empty') return '';
+        const parts: string[] = [];
+        for (let i = 0; i < res.segments.length; i += 1) {
+            const seg = res.segments[i];
+            if (seg.isPunctuation || !seg.matched) continue;
+            const pron = (seg.pronunciation || '').trim();
+            if (pron) {
+                parts.push(pron);
+            }
         }
-        if (!trimmed) {
+        if (parts.length > 0) return parts.join(' ');
+        return (res.primaryEntry?.pronunciation || '').trim();
+    };
+
+    const findAlternativeSenseEntry = (
+        sourceQuery: string,
+        optionText: string,
+        direction: SearchDirection
+    ): DictionaryEntry | null => {
+        const cleanSrc = sourceQuery.trim().toLowerCase();
+        const cleanOpt = optionText.trim().toLowerCase();
+        if (!cleanSrc || !cleanOpt) return null;
+
+        const matchesField = (field: string | undefined, target: string): boolean => {
+            if (!field) return false;
+            const norm = field.trim().toLowerCase();
+            if (norm === target) return true;
+            const parts = norm.split(/[;,/|]/);
+            for (let k = 0; k < parts.length; k += 1) {
+                const p = parts[k].replace(/\([^)]*\)/g, '').trim();
+                if (p === target) return true;
+            }
+            return false;
+        };
+
+        let fallbackMatch: DictionaryEntry | null = null;
+        for (let i = 0; i < dictionaryData.length; i += 1) {
+            const e = dictionaryData[i];
+            const srcOk =
+                direction === 'viet_to_ethnic'
+                    ? matchesField(e.viet, cleanSrc)
+                    : matchesField(e.ethnic, cleanSrc) || matchesField(e.vov4Variant, cleanSrc);
+            if (!srcOk) continue;
+            const tgtOk =
+                direction === 'viet_to_ethnic'
+                    ? matchesField(e.ethnic, cleanOpt) || matchesField(e.vov4Variant, cleanOpt)
+                    : matchesField(e.viet, cleanOpt);
+            if (!tgtOk) continue;
+            if (e.driveId && e.driveId.trim()) return e;
+            if (!fallbackMatch) fallbackMatch = e;
+        }
+        return fallbackMatch;
+    };
+
+    const invalidatePendingTranslation = (clearRendered: boolean): void => {
+        clearAutoAiTimer();
+        latestTranslationSeq += 1;
+        aiTranslationSeq += 1;
+        if (btnCopyTranslation) btnCopyTranslation.disabled = true;
+        if (btnPlayTranslation) btnPlayTranslation.disabled = true;
+        if (clearRendered) {
             latestTranslation = null;
             latestDisplayedTranslationText = '';
-            translationOutput.classList.add('is-placeholder');
-            translationOutput.textContent =
-                direction === 'viet_to_ethnic'
-                    ? 'Bản dịch tiếng Xơ Đăng sẽ hiển thị tại đây...'
-                    : 'Bản dịch tiếng Việt sẽ hiển thị tại đây...';
-            if (translationBadge) {
-                translationBadge.hidden = true;
-                translationBadge.textContent = '';
+            latestDisplayedDriveIds = [];
+            latestSourceDriveIds = [];
+            if (btnPlaySource) {
+                btnPlaySource.disabled = true;
             }
-            if (translationSegments) {
-                translationSegments.hidden = true;
-                translationSegments.replaceChildren();
-            }
-            if (btnCopyTranslation) btnCopyTranslation.disabled = true;
-            if (btnPlayTranslation) btnPlayTranslation.disabled = true;
-            return;
         }
+    };
 
-        const res = translateText(trimmed, direction, dictionaryData);
+    const applyRenderedTranslation = (
+        trimmed: string,
+        direction: SearchDirection,
+        res: TranslationResult,
+        similarMemories: Array<{ source: string; target: string; score: number }>,
+        currentSeq: number
+    ): void => {
+        if (disposed || typeof document === 'undefined' || !translationOutput) return;
         latestTranslation = res;
         latestDisplayedTranslationText = res.mode === 'unmatched' ? '' : res.translatedText;
 
@@ -511,6 +758,17 @@ async function mountHome(): Promise<void> {
             res.mode === 'unmatched'
                 ? 'Chưa tìm thấy bản dịch phù hợp trong kho từ điển.'
                 : res.translatedText;
+
+        const primaryPronLine = buildPronunciationLine(res);
+        if (translationPronunciation) {
+            if (primaryPronLine) {
+                translationPronunciation.hidden = false;
+                translationPronunciation.textContent = `Phiên âm: /${primaryPronLine}/`;
+            } else {
+                translationPronunciation.hidden = true;
+                translationPronunciation.textContent = '';
+            }
+        }
 
         if (translationBadge) {
             translationBadge.className = 'translator-badge';
@@ -540,20 +798,41 @@ async function mountHome(): Promise<void> {
         const playableDriveIds = res.segments
             .map((seg) => seg.driveId || '')
             .filter((id) => Boolean(id && id.trim()));
+        latestDisplayedDriveIds = playableDriveIds;
+        latestSourceDriveIds = playableDriveIds;
 
         if (btnCopyTranslation) {
             btnCopyTranslation.disabled = res.mode === 'unmatched' || !res.translatedText;
         }
         if (btnPlayTranslation) {
-            btnPlayTranslation.disabled = playableDriveIds.length === 0;
+            if (direction === 'ethnic_to_viet') {
+                btnPlayTranslation.disabled = !latestDisplayedTranslationText.trim();
+                btnPlayTranslation.setAttribute('aria-label', 'Nghe đọc bản dịch Tiếng Việt');
+                btnPlayTranslation.title = 'Nghe đọc bản dịch Tiếng Việt';
+            } else {
+                btnPlayTranslation.disabled = playableDriveIds.length === 0;
+                btnPlayTranslation.setAttribute('aria-label', 'Nghe phát âm bản ngữ Tiếng Xơ Đăng');
+                btnPlayTranslation.title = 'Nghe phát âm bản ngữ Tiếng Xơ Đăng';
+            }
+        }
+        if (btnPlaySource) {
+            if (direction === 'ethnic_to_viet') {
+                const hasNativeSource = playableDriveIds.length > 0;
+                btnPlaySource.hidden = !hasNativeSource;
+                btnPlaySource.disabled = !hasNativeSource;
+                btnPlaySource.title = 'Nghe phát âm nguồn Tiếng Xơ Đăng';
+                btnPlaySource.setAttribute('aria-label', 'Nghe phát âm nguồn Tiếng Xơ Đăng');
+            } else {
+                const canSpeakViet = Boolean(trimmed) && isVietnameseTtsSupported();
+                btnPlaySource.hidden = !canSpeakViet;
+                btnPlaySource.disabled = !canSpeakViet;
+                btnPlaySource.title = 'Nghe văn bản Tiếng Việt (TTS)';
+                btnPlaySource.setAttribute('aria-label', 'Nghe văn bản Tiếng Việt');
+            }
         }
 
         if (translationSegments) {
             const wordSegments = res.segments.filter((seg) => !seg.isPunctuation);
-            const similarMemories =
-                res.mode === 'partial' || res.mode === 'unmatched'
-                    ? findSimilarMemoryMatches(trimmed, direction, dictionaryData, 2).filter((m) => m.score >= 0.45)
-                    : [];
             const hasTopAlternatives = Boolean(res.mode === 'exact' && res.alternatives && res.alternatives.length > 0);
             const hasContent =
                 (wordSegments.length > 0 && res.mode !== 'unmatched') ||
@@ -584,13 +863,26 @@ async function mountHome(): Promise<void> {
                     labelSpan.textContent = seg.matched ? `${seg.source} → ${seg.target}` : seg.source;
                     chip.appendChild(labelSpan);
 
+                    const cleanPron = (seg.pronunciation || '').trim();
+                    if (
+                        seg.matched &&
+                        cleanPron &&
+                        cleanPron.toLowerCase() !== seg.target.trim().toLowerCase() &&
+                        cleanPron.toLowerCase() !== seg.source.trim().toLowerCase()
+                    ) {
+                        const pronSpan = document.createElement('span');
+                        pronSpan.className = 'translator-seg-pron';
+                        pronSpan.textContent = `/${cleanPron}/`;
+                        chip.appendChild(pronSpan);
+                    }
+
                     if (seg.driveId) {
                         const iconWrap = document.createElement('span');
                         iconWrap.className = 'translator-seg-audio';
                         iconWrap.innerHTML = getLucideIcon('volume-2', 'lucide-icon', 13);
                         chip.appendChild(iconWrap);
                         chip.addEventListener('click', () => {
-                            playAudioSequence([seg.driveId!]);
+                            playAudioSequence([seg.driveId!], chip);
                         });
                     } else {
                         chip.disabled = true;
@@ -646,10 +938,83 @@ async function mountHome(): Promise<void> {
                 }
 
                 if (hasTopAlternatives && res.alternatives) {
-                    const altBadge = document.createElement('span');
-                    altBadge.className = 'translator-alternatives-note';
-                    altBadge.textContent = `Nghĩa đồng âm khác: ${res.alternatives.join(' · ')}`;
-                    frag.appendChild(altBadge);
+                    const altGroup = document.createElement('div');
+                    altGroup.className = 'translator-alternatives-group';
+                    altGroup.setAttribute('role', 'group');
+                    altGroup.setAttribute('aria-label', 'Chọn nghĩa đồng âm khác');
+
+                    const altLabel = document.createElement('span');
+                    altLabel.className = 'translator-alternatives-label';
+                    altLabel.textContent = 'Nghĩa đồng âm khác:';
+                    altGroup.appendChild(altLabel);
+
+                    const allOptions: string[] = [res.translatedText];
+                    for (let i = 0; i < res.alternatives.length; i += 1) {
+                        const opt = res.alternatives[i];
+                        if (opt && opt.toLowerCase() !== res.translatedText.toLowerCase()) {
+                            allOptions.push(opt);
+                        }
+                    }
+
+                    const pills: HTMLButtonElement[] = [];
+                    for (let i = 0; i < allOptions.length; i += 1) {
+                        const optionText = allOptions[i];
+                        const pill = document.createElement('button');
+                        pill.type = 'button';
+                        pill.className = i === 0 ? 'translator-alt-pill is-selected' : 'translator-alt-pill';
+                        pill.setAttribute('aria-pressed', i === 0 ? 'true' : 'false');
+                        pill.textContent = optionText;
+                        pill.addEventListener('click', () => {
+                            stopTranslationAudio();
+                            latestDisplayedTranslationText = optionText;
+                            if (translationOutput) {
+                                translationOutput.classList.remove('is-placeholder');
+                                translationOutput.textContent = optionText;
+                            }
+                            for (let j = 0; j < pills.length; j += 1) {
+                                const isActive = pills[j] === pill;
+                                pills[j].classList.toggle('is-selected', isActive);
+                                pills[j].setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                            }
+
+                            let selectedPron = '';
+                            let selectedDriveIds: string[] = [];
+                            if (i === 0) {
+                                selectedPron = primaryPronLine;
+                                selectedDriveIds = playableDriveIds;
+                            } else {
+                                const altEntry = findAlternativeSenseEntry(trimmed, optionText, direction);
+                                selectedPron = (altEntry?.pronunciation || '').trim();
+                                const altDriveId = (altEntry?.driveId || '').trim();
+                                if (altDriveId) {
+                                    selectedDriveIds = [altDriveId];
+                                }
+                            }
+                            latestDisplayedDriveIds = selectedDriveIds;
+
+                            if (translationPronunciation) {
+                                if (selectedPron) {
+                                    translationPronunciation.hidden = false;
+                                    translationPronunciation.textContent = `Phiên âm: /${selectedPron}/`;
+                                } else {
+                                    translationPronunciation.hidden = true;
+                                    translationPronunciation.textContent = '';
+                                }
+                            }
+                            if (btnCopyTranslation) {
+                                btnCopyTranslation.disabled = !optionText.trim();
+                            }
+                            if (btnPlayTranslation) {
+                                btnPlayTranslation.disabled =
+                                    direction === 'ethnic_to_viet'
+                                        ? !optionText.trim()
+                                        : selectedDriveIds.length === 0;
+                            }
+                        });
+                        pills.push(pill);
+                        altGroup.appendChild(pill);
+                    }
+                    frag.appendChild(altGroup);
                 }
 
                 for (const mem of similarMemories) {
@@ -663,6 +1028,23 @@ async function mountHome(): Promise<void> {
             }
         }
 
+        if (
+            pendingEmptyParagraphSearch &&
+            pendingEmptyParagraphSearch.seq === latestSearchSeq &&
+            pendingEmptyParagraphSearch.direction === direction &&
+            pendingEmptyParagraphSearch.query.trim() === trimmed
+        ) {
+            const pending = pendingEmptyParagraphSearch;
+            pendingEmptyParagraphSearch = null;
+            renderPaginatedResults(
+                { entries: [], total: 0, hasMore: false, nextOffset: 0 },
+                pending.query,
+                pending.direction,
+                false,
+                pending.seq
+            );
+        }
+
         const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
         if (isOnline && shouldAutoUpgradeToAi(trimmed, res)) {
             autoAiTimer = window.setTimeout(() => {
@@ -671,6 +1053,70 @@ async function mountHome(): Promise<void> {
                 runAiTranslationUpgrade(trimmed, direction, currentSeq, true);
             }, AUTO_AI_DEBOUNCE_MS);
         }
+    };
+
+    const renderTranslationOutput = (query: string, direction: SearchDirection): void => {
+        if (disposed || typeof document === 'undefined' || !translationOutput) return;
+        const trimmed = query.trim();
+        clearAutoAiTimer();
+        const myTranslationSeq = ++latestTranslationSeq;
+        const currentSeq = ++aiTranslationSeq;
+        if (btnAiTranslate) {
+            const configured = isAiTranslationConfigured();
+            btnAiTranslate.hidden = !configured;
+            btnAiTranslate.disabled = !configured || !trimmed;
+            btnAiTranslate.classList.remove('is-loading');
+        }
+        if (!trimmed) {
+            latestTranslation = null;
+            latestDisplayedTranslationText = '';
+            latestDisplayedDriveIds = [];
+            latestSourceDriveIds = [];
+            translationOutput.classList.add('is-placeholder');
+            translationOutput.textContent =
+                direction === 'viet_to_ethnic'
+                    ? 'Bản dịch tiếng Xơ Đăng sẽ hiển thị tại đây...'
+                    : 'Bản dịch tiếng Việt sẽ hiển thị tại đây...';
+            if (translationPronunciation) {
+                translationPronunciation.hidden = true;
+                translationPronunciation.textContent = '';
+            }
+            if (translationBadge) {
+                translationBadge.hidden = true;
+                translationBadge.textContent = '';
+            }
+            if (translationSegments) {
+                translationSegments.hidden = true;
+                translationSegments.replaceChildren();
+            }
+            if (btnCopyTranslation) btnCopyTranslation.disabled = true;
+            if (btnPlayTranslation) btnPlayTranslation.disabled = true;
+            if (btnPlaySource) {
+                btnPlaySource.hidden = true;
+                btnPlaySource.disabled = true;
+            }
+            return;
+        }
+
+        if (!isSearchWorkerActive()) {
+            const res = translateText(trimmed, direction, dictionaryData);
+            const similarMemories =
+                res.mode === 'partial' || res.mode === 'unmatched'
+                    ? findSimilarMemoryMatches(trimmed, direction, dictionaryData, 2).filter((m) => m.score >= 0.45)
+                    : [];
+            applyRenderedTranslation(trimmed, direction, res, similarMemories, currentSeq);
+            return;
+        }
+
+        if (btnCopyTranslation) btnCopyTranslation.disabled = true;
+        if (btnPlayTranslation) btnPlayTranslation.disabled = true;
+        if (btnPlaySource && direction === 'ethnic_to_viet') {
+            btnPlaySource.disabled = true;
+        }
+        void translateTextAsync(trimmed, direction, dictionaryData, true).then(({ result, similarMemories }) => {
+            if (disposed || myTranslationSeq !== latestTranslationSeq) return;
+            applyRenderedTranslation(trimmed, direction, result, similarMemories, currentSeq);
+        });
     };
 
     if (directionSelect) {
@@ -698,11 +1144,29 @@ async function mountHome(): Promise<void> {
 
     if (btnPlayTranslation) {
         btnPlayTranslation.addEventListener('click', () => {
-            if (!latestTranslation) return;
-            const ids = latestTranslation.segments
-                .map((seg) => seg.driveId || '')
-                .filter((id) => Boolean(id && id.trim()));
-            playAudioSequence(ids);
+            const dir = (directionSelect?.value as SearchDirection) || 'viet_to_ethnic';
+            if (dir === 'ethnic_to_viet') {
+                const vietText = latestDisplayedTranslationText.trim();
+                if (!vietText) return;
+                playVietnameseTts(vietText, btnPlayTranslation);
+                return;
+            }
+            if (latestDisplayedDriveIds.length === 0) return;
+            playAudioSequence(latestDisplayedDriveIds, btnPlayTranslation);
+        });
+    }
+
+    if (btnPlaySource) {
+        btnPlaySource.addEventListener('click', () => {
+            const dir = (directionSelect?.value as SearchDirection) || 'viet_to_ethnic';
+            if (dir === 'viet_to_ethnic') {
+                const sourceText = wordInput?.value.trim() || '';
+                if (!sourceText) return;
+                playVietnameseTts(sourceText, btnPlaySource);
+                return;
+            }
+            if (latestSourceDriveIds.length === 0) return;
+            playAudioSequence(latestSourceDriveIds, btnPlaySource);
         });
     }
 
@@ -885,12 +1349,20 @@ async function mountHome(): Promise<void> {
         if (dictCount) dictCount.textContent = `${dictionaryData.length.toLocaleString('vi-VN')}+ từ vựng chuẩn`;
         if (statWords) statWords.textContent = `${dictionaryData.length.toLocaleString('vi-VN')}+`;
 
-        const audioCount = filterValidDriveIds(dictionaryData.map(d => d.driveId)).length;
-        if (statAudio) statAudio.textContent = `${audioCount.toLocaleString('vi-VN')}+`;
-
-        const exampleCount = dictionaryData.filter(
-            d => isValidOptionalField(d.exampleViet) || isValidOptionalField(d.exampleEthnic)
-        ).length;
+        // Single-pass stats calculation across 9,205+ entries (avoids multiple temporary arrays)
+        const seenAudioIds = new Set<string>();
+        let exampleCount = 0;
+        for (let i = 0; i < dictionaryData.length; i += 1) {
+            const item = dictionaryData[i];
+            const cleanDriveId = (item.driveId || '').trim();
+            if (cleanDriveId && cleanDriveId !== 'null' && cleanDriveId !== 'undefined') {
+                seenAudioIds.add(cleanDriveId);
+            }
+            if (isValidOptionalField(item.exampleViet) || isValidOptionalField(item.exampleEthnic)) {
+                exampleCount += 1;
+            }
+        }
+        if (statAudio) statAudio.textContent = `${seenAudioIds.size.toLocaleString('vi-VN')}+`;
         if (statExamples) statExamples.textContent = `${exampleCount.toLocaleString('vi-VN')}+`;
         void setSearchCorpus(dictionaryData);
 
@@ -914,7 +1386,6 @@ async function mountHome(): Promise<void> {
             const entries = await fetchDictionaryData();
             if (!disposed && !receivedCorpusUpdate) {
                 applyLoadedCorpus(entries, true);
-                void checkOfflineAudioState();
             }
         } catch (err: unknown) {
             if (disposed || receivedCorpusUpdate) return;
@@ -969,7 +1440,8 @@ async function mountHome(): Promise<void> {
                 pool.sort((a, b) => b.score - a.score);
                 const extractedEntries = pool.slice(0, MAX_PARAGRAPH_VOCAB_ENTRIES).map((c) => c.entry);
 
-                if (extractedEntries.length > 0) {
+                if (extractedEntries.length > 0 && latestTranslation?.sourceText.trim() === query.trim()) {
+                    pendingEmptyParagraphSearch = null;
                     const initialBatch = extractedEntries.slice(0, FEATURED_PARAGRAPH_VOCAB_LIMIT);
                     const restBatch = extractedEntries.slice(FEATURED_PARAGRAPH_VOCAB_LIMIT);
                     renderWordCards(resultDiv, initialBatch, direction);
@@ -997,6 +1469,9 @@ async function mountHome(): Promise<void> {
                         resultDiv.appendChild(loadMoreWrap);
                     }
                     return;
+                }
+                if (latestTranslation?.sourceText.trim() !== query.trim()) {
+                    pendingEmptyParagraphSearch = { query, direction, seq };
                 }
                 if (searchStatus) searchStatus.textContent = '';
                 resultDiv.replaceChildren();
@@ -1054,9 +1529,9 @@ async function mountHome(): Promise<void> {
         cancelIdleTranslatorWarmup();
         const trimmed = query.trim();
         const seq = ++latestSearchSeq;
-        renderTranslationOutput(trimmed, direction);
 
         if (!trimmed) {
+            renderTranslationOutput('', direction);
             if (searchStatus) searchStatus.textContent = '';
             resultDiv.innerHTML = `
                 <div class="no-result">
@@ -1070,8 +1545,13 @@ async function mountHome(): Promise<void> {
             return;
         }
 
+        // On sync path (no worker), translate first so long-paragraph featured cards see latestTranslation.
+        // On worker path, dispatch fast dictionary search BEFORE translation so cold corpus indexing
+        // in the shared worker never delays immediate dictionary lookup results.
+        pendingEmptyParagraphSearch = null;
         const pageOptions = { offset: 0, limit: SEARCH_PAGE_SIZE };
         if (!isSearchWorkerActive()) {
+            renderTranslationOutput(trimmed, direction);
             const page = searchDictionaryPaginated(trimmed, direction, dictionaryData, pageOptions);
             renderPaginatedResults(page, trimmed, direction, false, seq);
             return;
@@ -1081,6 +1561,7 @@ async function mountHome(): Promise<void> {
             if (seq !== latestSearchSeq) return;
             renderPaginatedResults(page, trimmed, direction, false, seq);
         });
+        renderTranslationOutput(trimmed, direction);
     }
 
     if (resultDiv) {
@@ -1160,6 +1641,7 @@ async function mountHome(): Promise<void> {
             clearSearchTimers();
             closeSuggestionsListbox();
             syncClearButton();
+            invalidatePendingTranslation(false);
             const direction = directionSelect.value as SearchDirection;
             const trimmed = wordInput.value.trim();
 
@@ -1314,6 +1796,8 @@ async function mountHome(): Promise<void> {
                 clearTimeout(suggestionDebounceTimer);
                 suggestionDebounceTimer = undefined;
             }
+            stopTranslationAudio();
+            invalidatePendingTranslation(true);
             const direction = directionSelect.value as SearchDirection;
             syncDirectionLabels(direction);
             void updateSuggestions(wordInput.value, direction, false);
@@ -1395,10 +1879,11 @@ async function mountHome(): Promise<void> {
         }
 
         if (directionSelect.value !== 'viet_to_ethnic') {
-            directionSelect.value = 'viet_to_ethnic';
-            void updateSuggestions(wordInput.value, 'viet_to_ethnic', false);
-            renderQuickChips('viet_to_ethnic');
-            showToast('Đã chuyển sang chiều Việt → Xơ Đăng cho giọng nói tiếng Việt', 'info');
+            showToast(
+                'Nhập giọng nói hiện chỉ hỗ trợ Tiếng Việt — bấm đổi chiều sang Việt → Xơ Đăng để dùng mic',
+                'info'
+            );
+            return;
         }
 
         speechState = 'starting';
@@ -1584,11 +2069,18 @@ async function mountHome(): Promise<void> {
     const unsubscribeDictionary = onDictionaryUpdated((updated: DictionaryEntry[]) => {
         receivedCorpusUpdate = true;
         applyLoadedCorpus(updated, true);
-        void checkOfflineAudioState();
+        if (offlineAudioPopover && !offlineAudioPopover.hidden) {
+            void checkOfflineAudioState();
+        }
     });
     disposeHome = () => {
         disposed = true;
         latestSearchSeq++;
+        latestTranslationSeq++;
+        if (resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(resizeRafId);
+            resizeRafId = null;
+        }
         closeSuggestionsListbox();
         closeOfflinePopover();
         document.removeEventListener('click', handleOfflineDocClick);

@@ -1,9 +1,17 @@
 const CACHE_NAME = 'tudien-modular-v10.0.5';
 const AUDIO_CACHE_NAME = 'tudien-audio';
+const RUNTIME_AUDIO_CACHE_NAME = 'tudien-audio-runtime';
 const STT_RUNTIME_CACHE_NAME = 'tudien-stt-runtime';
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 const OFFLINE_URL = './offline.html';
 const NETWORK_FIRST_TIMEOUT_MS = 3500;
+const MAX_RUNTIME_AUDIO_CACHE_ENTRIES = 400;
+
+// Populated at production build time by vite.config.ts with hashed shell JS/CSS assets
+// so the app shell opens reliably offline after a single online visit.
+const CORE_SHELL_ASSETS: string[] = ['__VITE_CORE_SHELL_PRECACHE__'].filter(
+    (entry) => entry !== '__VITE_CORE_SHELL_PRECACHE__'
+);
 
 const STATIC_PRECACHE = [
     './',
@@ -19,6 +27,15 @@ const STATIC_PRECACHE = [
     './fonts/be-vietnam-pro/be-vietnam-pro-600.woff2',
     './fonts/be-vietnam-pro/be-vietnam-pro-700.woff2'
 ];
+
+const CRITICAL_SHELL_URLS = new Set<string>([
+    './',
+    './index.html',
+    './offline.html',
+    './offline.js',
+    './manifest.json',
+    './theme-init.js'
+]);
 
 interface ExtendableEvent extends Event {
     waitUntil(fn: Promise<unknown>): void;
@@ -101,9 +118,15 @@ function putAndCleanupVersionedJson(
 sw.addEventListener('install', (event: ExtendableEvent) => {
     sw.skipWaiting();
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) =>
-            Promise.allSettled(STATIC_PRECACHE.map((url) => cache.add(url)))
-        )
+        caches.open(CACHE_NAME).then(async (cache) => {
+            const critical = [
+                ...STATIC_PRECACHE.filter((url) => CRITICAL_SHELL_URLS.has(url)),
+                ...CORE_SHELL_ASSETS
+            ];
+            const optional = STATIC_PRECACHE.filter((url) => !CRITICAL_SHELL_URLS.has(url));
+            await Promise.all(critical.map((url) => cache.add(url)));
+            await Promise.allSettled(optional.map((url) => cache.add(url)));
+        })
     );
 });
 
@@ -111,6 +134,7 @@ sw.addEventListener('activate', (event: ExtendableEvent) => {
     const PRESERVED_CACHES = new Set([
         CACHE_NAME,
         AUDIO_CACHE_NAME,
+        RUNTIME_AUDIO_CACHE_NAME,
         STT_RUNTIME_CACHE_NAME,
         TRANSFORMERS_CACHE_NAME
     ]);
@@ -207,6 +231,21 @@ async function buildRangeResponse(fullResponse: Response, rangeHeader: string): 
     });
 }
 
+async function putAudioWithLruCap(audioCache: Cache, key: string, response: Response): Promise<void> {
+    try {
+        await audioCache.put(key, response);
+        if (typeof audioCache.keys === 'function' && typeof audioCache.delete === 'function') {
+            const keys = await audioCache.keys();
+            const excess = keys.length - MAX_RUNTIME_AUDIO_CACHE_ENTRIES;
+            if (excess > 0) {
+                await Promise.all(keys.slice(0, excess).map((req) => audioCache.delete(req)));
+            }
+        }
+    } catch {
+        // Ignore QuotaExceededError or transient CacheStorage failures
+    }
+}
+
 sw.addEventListener('fetch', (event: FetchEvent) => {
     if (event.request.method !== 'GET') return;
 
@@ -271,8 +310,12 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
         const rangeHeader = event.request.headers?.get?.('range') || '';
         const ifRangeHeader = event.request.headers?.get?.('if-range') || '';
         event.respondWith(
-            caches.open(AUDIO_CACHE_NAME).then(async (audioCache) => {
-                const cached = await audioCache.match(event.request.url);
+            Promise.all([
+                caches.open(AUDIO_CACHE_NAME),
+                caches.open(RUNTIME_AUDIO_CACHE_NAME)
+            ]).then(async ([offlineAudioCache, runtimeAudioCache]) => {
+                const offlineCached = await offlineAudioCache.match(event.request.url);
+                const cached = offlineCached || (await runtimeAudioCache.match(event.request.url));
                 if (cached) {
                     if (rangeHeader && cached.type !== 'opaque') {
                         if (!ifRangeHeader || matchesIfRange(cached, ifRangeHeader)) {
@@ -282,9 +325,12 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
                         try {
                             const fresh = await fetch(event.request);
                             if (fresh.ok && fresh.status !== 206 && fresh.type !== 'opaque') {
-                                event.waitUntil(
-                                    audioCache.put(event.request.url, fresh.clone()).catch(() => undefined)
-                                );
+                                if (offlineCached) {
+                                    // Preserve explicit offline pack entries without runtime LRU eviction
+                                    event.waitUntil(offlineAudioCache.put(event.request.url, fresh.clone()).catch(() => {}));
+                                } else {
+                                    event.waitUntil(putAudioWithLruCap(runtimeAudioCache, event.request.url, fresh.clone()));
+                                }
                             }
                             return fresh;
                         } catch {
@@ -302,9 +348,7 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
                         response.status !== 206 &&
                         response.type !== 'opaque'
                     ) {
-                        event.waitUntil(
-                            audioCache.put(event.request.url, response.clone()).catch(() => undefined)
-                        );
+                        event.waitUntil(putAudioWithLruCap(runtimeAudioCache, event.request.url, response.clone()));
                     }
                     return response;
                 } catch {

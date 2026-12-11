@@ -69,7 +69,8 @@ export interface SenseCandidate {
     isIdentity: boolean;
     corpusOrder: number;
     basePrior: number;
-    contextSignature: Map<string, number>;
+    /** Compact interleaved [token, count, ...] pairs for ambiguous candidates (empty when unambiguous). */
+    contextSignature: ReadonlyArray<string | number>;
 }
 
 export interface TmRecord {
@@ -78,20 +79,18 @@ export interface TmRecord {
     target: string;
     sourceKey: string;
     sourceFoldedKey: string;
-    sourceTokens: string[];
-    sourceTokenSet: Set<string>;
-    sourceFoldedTokens: string[];
-    sourceFoldedTokenSet: Set<string>;
-    targetTokens: string[];
+    sourceFoldedUniqueTokens: string[];
+    /** Lazy compatibility getter (zero retained Set allocations per record). */
+    readonly sourceFoldedTokenSet: ReadonlySet<string>;
     entry: DictionaryEntry;
     hasAudio: boolean;
 }
 
 export interface LanguageModel {
     unigramCounts: Map<string, number>;
-    bigramCounts: Map<string, number>;
     totalTokens: number;
     vocabSize: number;
+    getBigramCount(prevToken: string, token: string): number;
     logUnigram(token: string): number;
     logBigram(prevToken: string | null, token: string): number;
 }
@@ -181,8 +180,8 @@ export interface CorpusIndex {
     vietLm: LanguageModel;
     ethnicLm: LanguageModel;
     alignment: AlignmentModel;
-    ethnicHeadwords: Set<string>;
-    vietHeadwords: Set<string>;
+    ethnicHeadwords: ReadonlySet<string>;
+    vietHeadwords: ReadonlySet<string>;
 }
 
 export interface RagRetrievalBundle {

@@ -223,12 +223,19 @@ function computeClauseContextScore(
 
     let score = 0;
 
-    // 1. Entry-level example context signature overlap
-    if (candidate.contextSignature.size > 0) {
+    // 1. Entry-level example context signature overlap (compact interleaved [tok, weight, ...])
+    const sig = candidate.contextSignature;
+    if (sig.length > 0) {
         let sigHits = 0;
         for (let i = 0; i < contextTokens.length; i += 1) {
-            const w = candidate.contextSignature.get(contextTokens[i]);
-            if (w) sigHits += Math.min(2, w);
+            const ct = contextTokens[i];
+            for (let j = 0; j < sig.length; j += 2) {
+                if (sig[j] === ct) {
+                    const w = sig[j + 1] as number;
+                    if (w > 0) sigHits += Math.min(2, w);
+                    break;
+                }
+            }
         }
         if (sigHits > 0) {
             score += 2.2 * Math.log1p(sigHits);
@@ -659,10 +666,7 @@ function decodeClauseViterbi(
                     strongMatch && !copiesSourceWord && t < sourceTokens.length;
                     t += 1
                 ) {
-                    const count =
-                        sourceLm.bigramCounts.get(
-                            `${sourceTokens[t - 1]}\t${sourceTokens[t]}`
-                        ) ?? 0;
+                    const count = sourceLm.getBigramCount(sourceTokens[t - 1], sourceTokens[t]);
                     cohesionBonus += 1.2 * Math.log1p(count);
                 }
                 let internalLm = 0;

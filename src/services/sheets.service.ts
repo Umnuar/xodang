@@ -1,9 +1,21 @@
 import { APP_CONFIG } from '@/shared/constants/config';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { eventBus } from '@/utils/event-bus';
-import { getStorageItemByKey, setStorageItemByKey, removeStorageKeysByPrefix } from './storage.service';
-import { snapshotFallback } from '@snapshot/data';
+import { getStorageItemByKey, setRawStorageItem, removeStorageKeysByPrefix } from './storage.service';
 import { classifyEntryKind, normalizeUnicodeNFC, type DictionaryEntry } from './dictionary.service';
+type SnapshotFallbackData = typeof import('@snapshot/data').snapshotFallback;
+
+let snapshotFallbackCache: SnapshotFallbackData | null = null;
+async function loadSnapshotFallback(): Promise<SnapshotFallbackData | null> {
+    if (snapshotFallbackCache) return snapshotFallbackCache;
+    try {
+        const mod = await import('@snapshot/data');
+        snapshotFallbackCache = mod.snapshotFallback;
+        return snapshotFallbackCache;
+    } catch {
+        return null;
+    }
+}
 import {
     fetchSupabaseChatFaqs,
     fetchSupabaseDictionaryEntries,
@@ -52,6 +64,7 @@ const inFlightRequests = new Map<string, Promise<string[][]>>();
 let dictionaryMemoryCache: DictionaryEntry[] | null = null;
 let inFlightDictionaryPromise: Promise<DictionaryEntry[]> | null = null;
 let inFlightManifestPromise: Promise<StaticDictManifest | null> | null = null;
+let inFlightForcedManifestPromise: Promise<StaticDictManifest | null> | null = null;
 let cachedStaticManifest: StaticDictManifest | null = null;
 let inFlightDeltaSyncPromise: Promise<boolean> | null = null;
 let inFlightSupabaseSyncPromise: Promise<boolean> | null = null;
@@ -83,35 +96,39 @@ function readPersistentCache(range: string): string[][] | null {
 }
 
 function writePersistentCache(range: string, data: string[][]): void {
-    if (data.length === 0) return;
+    if (data.length === 0 || data.length > 500) return;
     const payload: PersistedSheetCache = {
         timestamp: Date.now(),
         version: APP_CONFIG.APP_CACHE_NAME,
         data
     };
+    let serialized = '';
     try {
-        if (JSON.stringify(payload).length > MAX_PERSISTENT_CACHE_CHARS) {
+        serialized = JSON.stringify(payload);
+        if (serialized.length > MAX_PERSISTENT_CACHE_CHARS) {
             return;
         }
     } catch {
         return;
     }
-    setStorageItemByKey<PersistedSheetCache>(`${STORAGE_KEYS.SHEETS_CACHE_PREFIX}${range}`, payload);
+    setRawStorageItem(`${STORAGE_KEYS.SHEETS_CACHE_PREFIX}${range}` as never, serialized);
 }
 
-function resolveOfflineOrPersistedFallback(range: string): string[][] {
+async function resolveOfflineOrPersistedFallback(range: string): Promise<string[][]> {
     const persisted = readPersistentCache(range);
     if (persisted && persisted.length > 0) {
         return persisted;
     }
-    if (range === APP_CONFIG.QUIZ_RANGE && Array.isArray(snapshotFallback.quiz)) {
-        return snapshotFallback.quiz;
+    const snapshot = await loadSnapshotFallback();
+    if (!snapshot) return [];
+    if (range === APP_CONFIG.QUIZ_RANGE && Array.isArray(snapshot.quiz)) {
+        return snapshot.quiz;
     }
-    if (range === APP_CONFIG.CHAT_RANGE && Array.isArray(snapshotFallback.chat)) {
-        return snapshotFallback.chat;
+    if (range === APP_CONFIG.CHAT_RANGE && Array.isArray(snapshot.chat)) {
+        return snapshot.chat;
     }
-    if (range === APP_CONFIG.DICTIONARY_RANGE && Array.isArray(snapshotFallback.dictionary)) {
-        return snapshotFallback.dictionary.map((entry) => [
+    if (range === APP_CONFIG.DICTIONARY_RANGE && Array.isArray(snapshot.dictionary)) {
+        return snapshot.dictionary.map((entry) => [
             entry.viet,
             entry.ethnic,
             entry.pronunciation || '',
@@ -163,7 +180,13 @@ export async function fetchStaticManifest(forceRefresh = false): Promise<StaticD
     if (!forceRefresh && cachedStaticManifest) {
         return cachedStaticManifest;
     }
-    if (!forceRefresh && inFlightManifestPromise) {
+    if (forceRefresh) {
+        if (inFlightForcedManifestPromise) {
+            return inFlightForcedManifestPromise;
+        }
+    } else if (inFlightForcedManifestPromise) {
+        return inFlightForcedManifestPromise;
+    } else if (inFlightManifestPromise) {
         return inFlightManifestPromise;
     }
     const gen = cacheGeneration;
@@ -175,13 +198,19 @@ export async function fetchStaticManifest(forceRefresh = false): Promise<StaticD
         }
         return valid;
     })();
-    if (!forceRefresh) {
+    if (forceRefresh) {
+        inFlightForcedManifestPromise = manifestPromise;
+    } else {
         inFlightManifestPromise = manifestPromise;
     }
     try {
         return await manifestPromise;
     } finally {
-        if (inFlightManifestPromise === manifestPromise) inFlightManifestPromise = null;
+        if (forceRefresh) {
+            if (inFlightForcedManifestPromise === manifestPromise) inFlightForcedManifestPromise = null;
+        } else {
+            if (inFlightManifestPromise === manifestPromise) inFlightManifestPromise = null;
+        }
     }
 }
 
@@ -191,11 +220,12 @@ async function fetchStaticChunkRows(meta: StaticChunkMeta): Promise<string[][] |
     return Array.isArray(parsed) ? (parsed as string[][]) : null;
 }
 
-function mapSnapshotDictionaryFallback(): DictionaryEntry[] {
-    if (!Array.isArray(snapshotFallback.dictionary)) {
+async function mapSnapshotDictionaryFallback(): Promise<DictionaryEntry[]> {
+    const snapshot = await loadSnapshotFallback();
+    if (!snapshot || !Array.isArray(snapshot.dictionary)) {
         return [];
     }
-    return snapshotFallback.dictionary.map((entry) => {
+    return snapshot.dictionary.map((entry) => {
         const viet = normalizeUnicodeNFC(entry.viet || '').trim();
         const ethnic = normalizeUnicodeNFC(entry.ethnic || '').trim();
         const mapped: DictionaryEntry = {
@@ -336,7 +366,7 @@ export async function fetchSheetValues(options: FetchSheetOptions = {}): Promise
 
     const requestPromise = (async (): Promise<string[][]> => {
         if (!apiKey || apiKey === 'YOUR_GOOGLE_SHEETS_API_KEY_HERE') {
-            const fallback = resolveOfflineOrPersistedFallback(range);
+            const fallback = await resolveOfflineOrPersistedFallback(range);
             if (fallback.length > 0) memoryCache.set(range, fallback);
             return fallback;
         }
@@ -345,7 +375,7 @@ export async function fetchSheetValues(options: FetchSheetOptions = {}): Promise
             const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(range)}?key=${encodeURIComponent(apiKey)}`;
             const response = await fetchWithTimeout(url);
             if (!response.ok) {
-                const fallback = resolveOfflineOrPersistedFallback(range);
+                const fallback = await resolveOfflineOrPersistedFallback(range);
                 if (fallback.length > 0) memoryCache.set(range, fallback);
                 return fallback;
             }
@@ -356,11 +386,11 @@ export async function fetchSheetValues(options: FetchSheetOptions = {}): Promise
                 writePersistentCache(range, values);
                 return values;
             }
-            const fallback = resolveOfflineOrPersistedFallback(range);
+            const fallback = await resolveOfflineOrPersistedFallback(range);
             if (fallback.length > 0) memoryCache.set(range, fallback);
             return fallback;
         } catch {
-            const fallback = resolveOfflineOrPersistedFallback(range);
+            const fallback = await resolveOfflineOrPersistedFallback(range);
             if (fallback.length > 0) memoryCache.set(range, fallback);
             return fallback;
         }
@@ -377,7 +407,7 @@ export async function fetchSheetValues(options: FetchSheetOptions = {}): Promise
 async function fetchStaticRowChunkWithCache(
     chunkKey: 'quiz' | 'chat',
     fallbackRange: string,
-    snapshotRows: string[][] | null
+    snapshotField: 'quiz' | 'chat'
 ): Promise<string[][]> {
     if (memoryCache.has(fallbackRange)) {
         return memoryCache.get(fallbackRange)!;
@@ -421,6 +451,8 @@ async function fetchStaticRowChunkWithCache(
             return persisted;
         }
 
+        const snapshot = await loadSnapshotFallback();
+        const snapshotRows = snapshot ? snapshot[snapshotField] : null;
         if (Array.isArray(snapshotRows) && snapshotRows.length > 0) {
             memoryCache.set(fallbackRange, snapshotRows);
             return snapshotRows;
@@ -443,6 +475,7 @@ export function clearSheetsCache(clearPersistent: boolean = false): void {
     dictionaryMemoryCache = null;
     inFlightDictionaryPromise = null;
     inFlightManifestPromise = null;
+    inFlightForcedManifestPromise = null;
     cachedStaticManifest = null;
     inFlightDeltaSyncPromise = null;
     inFlightSupabaseSyncPromise = null;
@@ -742,7 +775,10 @@ function triggerBackgroundSupabaseRefresh(
                 }
             }
 
-            const merged = mergeSupabaseDictionaryRows(baseEntries ?? mapSnapshotDictionaryFallback(), sbRows);
+            const merged = mergeSupabaseDictionaryRows(
+                baseEntries ?? (await mapSnapshotDictionaryFallback()),
+                sbRows
+            );
             if (generation !== cacheGeneration || merged.length === 0) {
                 return false;
             }
@@ -843,7 +879,7 @@ export async function fetchDictionaryData(): Promise<DictionaryEntry[]> {
             }
         }
 
-        const fallback = mapSnapshotDictionaryFallback();
+        const fallback = await mapSnapshotDictionaryFallback();
         if (generation === cacheGeneration) {
             if (fallback.length > 0) {
                 dictionaryMemoryCache = fallback;
@@ -879,7 +915,7 @@ export async function fetchChatData(): Promise<string[][]> {
             void 0;
         }
     }
-    return fetchStaticRowChunkWithCache('chat', APP_CONFIG.CHAT_RANGE, snapshotFallback.chat);
+    return fetchStaticRowChunkWithCache('chat', APP_CONFIG.CHAT_RANGE, 'chat');
 }
 
 export async function fetchQuizData(): Promise<string[][]> {
@@ -907,5 +943,5 @@ export async function fetchQuizData(): Promise<string[][]> {
             void 0;
         }
     }
-    return fetchStaticRowChunkWithCache('quiz', APP_CONFIG.QUIZ_RANGE, snapshotFallback.quiz);
+    return fetchStaticRowChunkWithCache('quiz', APP_CONFIG.QUIZ_RANGE, 'quiz');
 }
