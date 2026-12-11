@@ -14,7 +14,7 @@ import {
     isLocalAudioRef,
     saveLocalEntryAudio
 } from '../dashboard-audio-store';
-import { invalidateCloudDictionaryCache } from '../dashboard-data.service';
+import { updateCachedCloudDictionaryRowAudio } from '../dashboard-data.service';
 import { el, iconNode } from '../dashboard-dom';
 import { nextFieldId, openDashboardConfirmModal } from '../dashboard-shared';
 import type { DashboardContext, TuDienRow } from '../dashboard-types';
@@ -40,6 +40,9 @@ export interface VoiceRecorderWidgetHandle {
     getClip: () => CapturedAudioClip | null;
     getState: () => VoiceRecorderState;
     setLocked: (locked: boolean) => void;
+    toggleRecordOrStop: () => void;
+    togglePreview: () => void;
+    triggerSave: () => void;
     reset: () => void;
     destroy: () => void;
 }
@@ -185,6 +188,8 @@ export async function saveEntryAudio(
     }
 
     const previousAudio = (row.a || '').trim();
+    const hadServerAudioBefore = Boolean(previousAudio) && !isLocalAudioRef(previousAudio);
+    const hadExistingCloudRow = Boolean(row.sbId);
     const canSaveCloud =
         isSupabaseConfigured() &&
         isAdminAuthenticated() &&
@@ -200,7 +205,7 @@ export async function saveEntryAudio(
 
         try {
             if (row.sbId) {
-                await updateSupabaseDictionaryAudio(row.sbId, uploaded.publicUrl, previousAudio);
+                await updateSupabaseDictionaryAudio(row.sbId, uploaded.publicUrl, hadServerAudioBefore ? previousAudio : undefined);
             } else {
                 const created = await createSupabaseDictionaryEntry({
                     source_index: row.i > 0 ? row.i : null,
@@ -233,9 +238,13 @@ export async function saveEntryAudio(
             ctx.persisted.tuDienEdits[row.i].audioUrl = uploaded.publicUrl;
             await ctx.savePersisted();
         }
-        invalidateCloudDictionaryCache();
+        updateCachedCloudDictionaryRowAudio(row.sbId, uploaded.publicUrl);
         ctx.setCloudSyncStatus('synced');
-        ctx.refreshAppData('dictionary', { skipPendingCount: true });
+        ctx.refreshAppData('dictionary', {
+            lightweight: true,
+            audioCountDelta: row.hidden || hadServerAudioBefore ? 0 : 1,
+            dictTotalDelta: !hadExistingCloudRow && !row.hidden ? 1 : 0
+        });
         return { audioUrl: uploaded.publicUrl, storageMode: 'cloud' };
     }
 
@@ -292,6 +301,8 @@ export async function removeEntryAudio(
     const previousAudio = (row.a || '').trim();
     if (!previousAudio) return;
 
+    const hadServerAudioBefore = !isLocalAudioRef(previousAudio);
+    const hadExistingCloudRow = Boolean(row.sbId);
     const canSaveCloud =
         isSupabaseConfigured() &&
         isAdminAuthenticated() &&
@@ -299,7 +310,9 @@ export async function removeEntryAudio(
 
     if (canSaveCloud) {
         if (row.sbId) {
-            await updateSupabaseDictionaryAudio(row.sbId, '', previousAudio);
+            if (hadServerAudioBefore) {
+                await updateSupabaseDictionaryAudio(row.sbId, '', previousAudio);
+            }
         } else {
             const created = await createSupabaseDictionaryEntry({
                 source_index: row.i > 0 ? row.i : null,
@@ -320,11 +333,19 @@ export async function removeEntryAudio(
         }
         if (isLocalAudioRef(previousAudio)) {
             await deleteLocalEntryAudio(previousAudio);
+            if (ctx.persisted.tuDienEdits[row.i] && ctx.persisted.tuDienEdits[row.i].audioUrl === previousAudio) {
+                ctx.persisted.tuDienEdits[row.i].audioUrl = '';
+                await ctx.savePersisted();
+            }
         }
         row.a = '';
-        invalidateCloudDictionaryCache();
+        updateCachedCloudDictionaryRowAudio(row.sbId, '');
         ctx.setCloudSyncStatus('synced');
-        ctx.refreshAppData('dictionary', { skipPendingCount: true });
+        ctx.refreshAppData('dictionary', {
+            lightweight: true,
+            audioCountDelta: !row.hidden && hadServerAudioBefore ? -1 : 0,
+            dictTotalDelta: !hadExistingCloudRow && !row.hidden ? 1 : 0
+        });
         return;
     }
 
@@ -753,8 +774,8 @@ export function createVoiceRecorderWidget(options: {
         });
     });
 
-    previewBtn.addEventListener('click', () => {
-        if (!previewUrl || !currentClip) return;
+    const togglePreviewPlayback = (): void => {
+        if (destroyed || externallyLocked || state !== 'recorded' || !previewUrl || !currentClip) return;
         if (isPreviewPlaying && previewAudio) {
             stopPreviewPlayback();
             syncUi();
@@ -790,7 +811,9 @@ export function createVoiceRecorderWidget(options: {
             });
         }
         syncUi();
-    });
+    };
+
+    previewBtn.addEventListener('click', togglePreviewPlayback);
 
     const reset = (): void => {
         recorder.cancel();
@@ -809,33 +832,49 @@ export function createVoiceRecorderWidget(options: {
         reset();
     });
 
-    if (saveBtn && options.onSaveClip) {
-        saveBtn.addEventListener('click', () => {
-            if (!currentClip || state === 'uploading') return;
-            const clipToSave = currentClip;
-            void (async () => {
-                stopPreviewPlayback();
-                errorMessage = '';
-                state = 'uploading';
+    const triggerSave = (): void => {
+        if (destroyed || externallyLocked || !saveBtn || !options.onSaveClip || !currentClip || state !== 'recorded') {
+            return;
+        }
+        const clipToSave = currentClip;
+        void (async () => {
+            stopPreviewPlayback();
+            errorMessage = '';
+            state = 'uploading';
+            syncUi();
+            try {
+                await options.onSaveClip!(clipToSave);
+                if (destroyed) return;
+                revokePreviewUrl();
+                currentClip = null;
+                elapsedSec = 0;
+                state = 'idle';
+                options.onClipChanged?.(null);
                 syncUi();
-                try {
-                    await options.onSaveClip!(clipToSave);
-                    if (destroyed) return;
-                    revokePreviewUrl();
-                    currentClip = null;
-                    elapsedSec = 0;
-                    state = 'idle';
-                    options.onClipChanged?.(null);
-                    syncUi();
-                } catch (err: unknown) {
-                    if (destroyed) return;
-                    errorMessage = err instanceof Error ? err.message : 'Không thể lưu giọng đọc vào mục từ.';
-                    state = 'recorded';
-                    syncUi();
-                }
-            })();
-        });
+            } catch (err: unknown) {
+                if (destroyed) return;
+                errorMessage = err instanceof Error ? err.message : 'Không thể lưu giọng đọc vào mục từ.';
+                state = 'recorded';
+                syncUi();
+            }
+        })();
+    };
+
+    if (saveBtn && options.onSaveClip) {
+        saveBtn.addEventListener('click', triggerSave);
     }
+
+    const toggleRecordOrStop = (): void => {
+        if (destroyed || externallyLocked || state === 'requesting_mic' || state === 'uploading') {
+            return;
+        }
+        if (state === 'recording') {
+            meter.stop();
+            recorder.stop();
+            return;
+        }
+        void startRecording();
+    };
 
     const root = el('div', {
         className: options.compact ? 'dash-rec-widget dash-rec-widget-compact' : 'dash-rec-widget'
@@ -864,6 +903,9 @@ export function createVoiceRecorderWidget(options: {
             }
             syncUi();
         },
+        toggleRecordOrStop,
+        togglePreview: togglePreviewPlayback,
+        triggerSave,
         reset,
         destroy: () => {
             if (destroyed) return;

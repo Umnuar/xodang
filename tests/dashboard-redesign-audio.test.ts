@@ -3,18 +3,26 @@ import * as nodePath from 'path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import dashboardHtml from '@/features/dashboard/dashboard.html?raw';
 import { APP_CONFIG } from '@/shared/constants/config';
+import { AudioRecorder, SPEECH_AUDIO_BITS_PER_SECOND } from '@/features/contribute/recorder';
 import { initDashboard } from '@/features/dashboard/dashboard';
 import {
     clearMemoryLocalAudioClipsForTests,
+    getLocalAudioCacheStatsForTests,
     isLocalAudioRef,
-    resolveLocalAudioUrl
+    listPendingLocalAudioClips,
+    MAX_LOCAL_AUDIO_MEMORY_CACHE,
+    resolveLocalAudioUrl,
+    saveLocalEntryAudio,
+    setActivePlayingLocalAudioRef
 } from '@/features/dashboard/dashboard-audio-store';
 import { clearDashboardDataCache } from '@/features/dashboard/dashboard-data.service';
 import { setLocalPreviewUnlocked } from '@/features/dashboard/dashboard-store';
+import { renderAudioStudioPanel } from '@/features/dashboard/tabs/audio-studio-section';
 import {
     createSupabaseDictionaryEntry,
     extractAudioStoragePathFromUrl,
     fetchSupabaseQuizItems,
+    resetSupabaseSchemaCachesForTests,
     signInAdmin,
     updateSupabaseDictionaryAudio,
     uploadDictionaryEntryAudio,
@@ -75,11 +83,13 @@ class MockMediaRecorder {
 
     state: 'inactive' | 'recording' = 'inactive';
     mimeType: string;
+    options?: { mimeType?: string; audioBitsPerSecond?: number };
     ondataavailable: ((e: { data: Blob }) => void) | null = null;
     onstop: (() => void) | null = null;
 
-    constructor(_stream: MediaStream, opts?: { mimeType?: string }) {
+    constructor(_stream: MediaStream, opts?: { mimeType?: string; audioBitsPerSecond?: number }) {
         this.mimeType = opts?.mimeType || 'audio/webm';
+        this.options = opts;
         MockMediaRecorder.instances.push(this);
     }
 
@@ -218,6 +228,7 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
         installMemoryStorage();
         clearDashboardDataCache();
         clearMemoryLocalAudioClipsForTests();
+        resetSupabaseSchemaCachesForTests();
         eventBus.clear();
         MockMediaRecorder.instances = [];
         MockAudio.instances = [];
@@ -918,5 +929,572 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
             expect(dashRoot.querySelector('.dash-table-chat')).not.toBeNull();
         });
         expect(dashRoot.querySelectorAll('.dash-table-chat td .dash-clamp-1, .dash-table-chat td .dash-clamp-2')).toHaveLength(0);
+    });
+
+    it('P1-1: configures 32 kbps mono speech recording with noise filters and falls back cleanly on unsupported constraints or bitrate', async () => {
+        const getUserMediaMock = vi.fn(async (constraints?: MediaStreamConstraints) => {
+            if (constraints && typeof constraints.audio === 'object') {
+                const err = new Error('Overconstrained');
+                err.name = 'OverconstrainedError';
+                throw err;
+            }
+            const stream = new MockMediaStream();
+            activeStreams.push(stream);
+            return stream as unknown as MediaStream;
+        });
+        Object.defineProperty(navigator, 'mediaDevices', {
+            value: { getUserMedia: getUserMediaMock },
+            configurable: true
+        });
+
+        const ctorOpts: Array<MediaRecorderOptions | undefined> = [];
+        class BitrateFallbackMediaRecorder extends MockMediaRecorder {
+            constructor(stream: MediaStream, opts?: MediaRecorderOptions) {
+                ctorOpts.push(opts);
+                if (opts?.audioBitsPerSecond) {
+                    throw new Error('audioBitsPerSecond unsupported');
+                }
+                super(stream, opts);
+            }
+        }
+        vi.stubGlobal('MediaRecorder', BitrateFallbackMediaRecorder);
+
+        const rec = new AudioRecorder();
+        await rec.start(() => {});
+
+        expect(getUserMediaMock).toHaveBeenCalledTimes(2);
+        expect(getUserMediaMock.mock.calls[0]?.[0]).toEqual({
+            audio: {
+                channelCount: 1,
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+            }
+        });
+        expect(getUserMediaMock.mock.calls[1]?.[0]).toEqual({ audio: true });
+        expect(ctorOpts[0]?.audioBitsPerSecond).toBe(SPEECH_AUDIO_BITS_PER_SECOND);
+        expect(ctorOpts[1]?.audioBitsPerSecond).toBeUndefined();
+        rec.cancel();
+        expect(activeStreams[0].tracks[0].stopped).toBe(true);
+    });
+
+    it('P0-2: avoids 9,295-row fetchDictionaryData, 9 HEAD metrics, and table reloads per Studio clip, flushing once on Studio close', async () => {
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const fixtures = makeDashboardFixtures();
+        const networkLog: Array<{ url: string; method: string }> = [];
+        const cloudRows = [
+            {
+                id: 501,
+                source_index: 10,
+                viet: 'cái nhà',
+                ethnic: 'Hngêi',
+                entry_kind: 'word',
+                pronunciation: 'h-ngêi',
+                audio_url: '',
+                example_viet: '',
+                example_ethnic: '',
+                topic: 'Đời sống',
+                dak_to_variant: '',
+                vov4_variant: '',
+                status: 'DA_XAC_THUC_DA_NGUON',
+                is_hidden: false
+            },
+            {
+                id: 502,
+                source_index: 11,
+                viet: 'ngọn núi',
+                ethnic: 'Ngŏk',
+                entry_kind: 'word',
+                pronunciation: 'ngŏk',
+                audio_url: '',
+                example_viet: '',
+                example_ethnic: '',
+                topic: 'Thiên nhiên',
+                dak_to_variant: '',
+                vov4_variant: '',
+                status: 'DA_XAC_THUC_DA_NGUON',
+                is_hidden: false
+            }
+        ];
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+                networkLog.push({ url, method });
+
+                if (url.includes('/auth/v1/token')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            access_token: 'admin-jwt-p02',
+                            expires_in: 3600,
+                            user: { id: 'admin-p02', email: 'admin@xodang.edu.vn' }
+                        })
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/admin_users')) {
+                    return { ok: true, json: async () => [{ user_id: 'admin-p02', email: 'admin@xodang.edu.vn' }] } as Response;
+                }
+                if (url.endsWith('overview.json')) {
+                    return { ok: true, json: async () => fixtures.overview } as Response;
+                }
+                if (method === 'HEAD') {
+                    const count = url.includes('audio_url=neq.') ? '1200' : '9253';
+                    return {
+                        ok: true,
+                        headers: new Headers({ 'content-range': `0-0/${count}` }),
+                        text: async () => ''
+                    } as Response;
+                }
+                if (url.includes('/storage/v1/object/contributions-audio/') && method === 'POST') {
+                    return { ok: true, text: async () => '' } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'PATCH') {
+                    const body = JSON.parse(String(init?.body || '{}')) as { audio_url?: string };
+                    const target = cloudRows.find((r) => url.includes(`id=eq.${r.id}`));
+                    if (target && typeof body.audio_url === 'string') {
+                        target.audio_url = body.audio_url;
+                    }
+                    return {
+                        ok: true,
+                        text: async () => JSON.stringify([target || { id: 501, audio_url: body.audio_url }])
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'GET') {
+                    const missing = cloudRows.filter((r) => !r.audio_url);
+                    return {
+                        ok: true,
+                        headers: new Headers({ 'content-range': `0-${Math.max(0, missing.length - 1)}/${missing.length}` }),
+                        text: async () => JSON.stringify(missing)
+                    } as Response;
+                }
+                return { ok: true, text: async () => '[]', json: async () => [] } as Response;
+            })
+        );
+
+        await signInAdmin('admin@xodang.edu.vn', 'secret');
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+
+        // Open Audio Studio from Overview
+        const studioLaunchBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Thu âm nhanh (Phòng thu)')
+        )!;
+        studioLaunchBtn.click();
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelector('.dash-studio-panel')).not.toBeNull();
+        });
+
+        // Clear network log right before saving clip #1 inside Studio
+        networkLog.length = 0;
+        const studio = dashboardEl.querySelector<HTMLElement>('.dash-studio-panel')!;
+        const fileInput = studio.querySelector<HTMLInputElement>('input[type="file"]')!;
+        const clipFile = new File(['opus-voice-1'], 'cai-nha.webm', { type: 'audio/webm' });
+        Object.defineProperty(fileInput, 'files', { value: [clipFile], configurable: true });
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+        await vi.waitFor(() => {
+            expect(studio.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+        });
+
+        const saveNextBtn = Array.from(studio.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Lưu & sang từ tiếp theo')
+        )!;
+        saveNextBtn.click();
+
+        await vi.waitFor(() => {
+            expect(dashboardEl.querySelector('.dash-studio-panel')?.textContent).toContain('ngọn núi');
+        });
+
+        // Assert ONLY upload POST + entry PATCH happened — ZERO HEAD metrics, ZERO 9,295-row full fetch, ZERO table page reload!
+        expect(networkLog.some((c) => c.method === 'HEAD')).toBe(false);
+        expect(networkLog.some((c) => c.url.includes('limit=1000') || c.url.endsWith('words.json'))).toBe(false);
+        expect(
+            networkLog.filter((c) => c.method === 'GET' && c.url.includes('/rest/v1/dictionary_entries'))
+        ).toHaveLength(0);
+        expect(networkLog.filter((c) => c.method === 'POST' && c.url.includes('/storage/v1/object/'))).toHaveLength(1);
+        expect(networkLog.filter((c) => c.method === 'PATCH' && c.url.includes('/rest/v1/dictionary_entries'))).toHaveLength(1);
+
+        // Close Studio after recording -> triggers single flush (table reload + live metrics refresh)
+        networkLog.length = 0;
+        const closeBtn = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-studio-panel button')).find((b) =>
+            b.textContent?.includes('Đóng phòng thu')
+        )!;
+        closeBtn.click();
+
+        await vi.waitFor(() => {
+            expect(networkLog.some((c) => c.method === 'HEAD')).toBe(true);
+            expect(networkLog.some((c) => c.method === 'GET' && c.url.includes('/rest/v1/dictionary_entries'))).toBe(true);
+        });
+    });
+
+    it('P0-3: auto-fetches next batch seamlessly, supports Space/R/Enter/Arrow shortcuts with input guards & cleanup, and shows local-mode warning banner', async () => {
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const openAuthSpy = vi.fn();
+        const notifySpy = vi.fn();
+
+        const batch1 = [
+            { i: 1, sbId: 1, v: 'nước', x: 'Đăk', p: 'đăk', a: '', ev: '', ex: '', t: 'Thiên nhiên', d: '', b: '', s: [], f: 0, st: 'DA_XAC_THUC_DA_NGUON', tr: '' },
+            { i: 2, sbId: 2, v: 'lửa', x: 'Ùnh', p: 'ùnh', a: '', ev: '', ex: '', t: 'Thiên nhiên', d: '', b: '', s: [], f: 0, st: 'DA_XAC_THUC_DA_NGUON', tr: '' }
+        ];
+        const batch2 = [
+            { i: 3, sbId: 3, v: 'mưa', x: 'Mêi', p: 'mêi', a: '', ev: '', ex: '', t: 'Thiên nhiên', d: '', b: '', s: [], f: 0, st: 'DA_XAC_THUC_DA_NGUON', tr: '' }
+        ];
+
+        let resolveBatch2!: (val: { rows: typeof batch2; totalMissing: number; hasMore: boolean }) => void;
+        const loadMoreEntries = vi.fn(
+            () =>
+                new Promise<{ rows: typeof batch2; totalMissing: number; hasMore: boolean }>((resolve) => {
+                    resolveBatch2 = resolve;
+                })
+        );
+
+        const stubCtx = {
+            state: { playingAudioId: null } as unknown as Parameters<typeof renderAudioStudioPanel>[0]['ctx']['state'],
+            persisted: {
+                queue: [],
+                p0Fixed: {},
+                gameFixed: {},
+                quizFixed: {},
+                kwicJudgments: {},
+                tuDienEdits: {},
+                addedEntries: [],
+                quizEdits: {},
+                addedQuizzes: [],
+                deletedQuizIds: [],
+                gameEdits: {},
+                addedGames: [],
+                deletedGameIds: [],
+                chatEdits: {},
+                addedChats: [],
+                deletedChatIds: []
+            },
+            overview: null,
+            rerender: vi.fn(),
+            rerenderChrome: vi.fn(),
+            jumpToTab: vi.fn(),
+            exportCsv: vi.fn(),
+            stageEdit: vi.fn(() => true),
+            savePersisted: vi.fn(async () => {}),
+            playAudio: vi.fn(),
+            syncAudioButtons: vi.fn(),
+            notify: notifySpy,
+            openAuthModal: openAuthSpy,
+            refreshAppData: vi.fn(),
+            setPendingCount: vi.fn(),
+            setCloudSyncStatus: vi.fn(),
+            setP0TotalCount: vi.fn(),
+            registerViewCleanup: vi.fn(() => () => {}),
+            registerOverlayCleanup: vi.fn(() => () => {})
+        };
+
+        const handle = renderAudioStudioPanel({
+            host,
+            entries: batch1,
+            totalMissingCount: 8053,
+            loadMoreEntries,
+            ctx: stubCtx,
+            ensureCanEdit: () => true,
+            onEntrySaved: vi.fn(),
+            onCloseStudio: vi.fn()
+        });
+
+        // Banner visible because Supabase configured & admin not logged in
+        expect(host.textContent).toContain('Đang ở chế độ lưu cục bộ trên máy (chưa đăng nhập quản trị)');
+        const loginBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+            b.textContent?.includes('Đăng nhập ngay')
+        )!;
+        loginBtn.click();
+        expect(openAuthSpy).toHaveBeenCalledTimes(1);
+
+        // Progress reflects true filtered totalMissingCount (8,053), and prefetch triggered because initial queue <= 3
+        expect(host.textContent).toContain('Đã thu 0 từ phiên này · Còn 8.053 mục thiếu giọng đọc');
+        expect(loadMoreEntries).toHaveBeenCalledTimes(1);
+
+        // Shortcuts ignored while focused inside an <input>
+        const externalInput = document.createElement('input');
+        document.body.appendChild(externalInput);
+        externalInput.focus();
+        externalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        expect(host.textContent).toContain('nước');
+        externalInput.blur();
+        externalInput.remove();
+
+        // ArrowRight skips to entry #2 ("lửa"), ArrowLeft returns to entry #1 ("nước")
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        expect(host.textContent).toContain('lửa');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        expect(host.textContent).toContain('nước');
+
+        // Space starts recording, Space stops recording, R plays preview, Enter saves & advances!
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-rec-state="recording"]')).not.toBeNull();
+        });
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-rec-state="recorded"]')).not.toBeNull();
+        });
+        const audioBeforeR = MockAudio.instances.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+        expect(MockAudio.instances.length).toBeGreaterThan(audioBeforeR);
+
+        // Save #1 via Enter -> advances to #2
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await vi.waitFor(() => {
+            expect(host.textContent).toContain('lửa');
+        });
+
+        // Save #2 BEFORE batch2 resolves (H3 regression test: queue becomes empty while prefetch in flight -> shows loading -> renders batch2 cleanly!)
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+        await vi.waitFor(() => expect(host.querySelector('[data-rec-state="recording"]')).not.toBeNull());
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+        await vi.waitFor(() => expect(host.querySelector('[data-rec-state="recorded"]')).not.toBeNull());
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+        await vi.waitFor(() => {
+            expect(host.textContent).toContain('Đang tự động nạp lô từ thiếu giọng đọc tiếp theo');
+        });
+
+        resolveBatch2({ rows: batch2, totalMissing: 8053, hasMore: false });
+        await vi.waitFor(() => {
+            expect(host.textContent).toContain('mưa');
+            expect(host.textContent).toContain('Đã thu 2 từ phiên này · Còn 8.051 mục thiếu giọng đọc');
+        });
+
+        // destroy() removes keydown listener so Space does NOT trigger getUserMedia afterwards
+        const streamsBeforeDestroy = activeStreams.length;
+        handle.destroy();
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+        await Promise.resolve();
+        expect(activeStreams.length).toBe(streamsBeforeDestroy);
+        host.remove();
+    });
+
+    it('P1-2: caps LRU audio cache at 24 entries while preserving active playing clip, and syncs pending local clips to Supabase Cloud', async () => {
+        // Install lightweight fake IndexedDB so saveLocalEntryAudio marks clips durable & exercises memory+URL LRU eviction
+        const idbRecords = new Map<string, unknown>();
+        const fakeIdb: IDBFactory = {
+            open: () => {
+                const req = {} as IDBOpenDBRequest;
+                queueMicrotask(() => {
+                    const fakeDb = {
+                        objectStoreNames: { contains: () => true },
+                        createObjectStore: () => ({}),
+                        close: () => {},
+                        transaction: () => {
+                            const tx = {} as IDBTransaction;
+                            const store = {
+                                put: (val: { id: string }) => {
+                                    idbRecords.set(val.id, val);
+                                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                                    return {} as IDBRequest;
+                                },
+                                get: (id: string) => {
+                                    const gReq = {} as IDBRequest;
+                                    queueMicrotask(() => {
+                                        (gReq as unknown as { result: unknown }).result = idbRecords.get(id);
+                                        gReq.onsuccess?.(new Event('success'));
+                                        tx.oncomplete?.(new Event('complete'));
+                                    });
+                                    return gReq;
+                                },
+                                getAll: () => {
+                                    const aReq = {} as IDBRequest;
+                                    queueMicrotask(() => {
+                                        (aReq as unknown as { result: unknown[] }).result = Array.from(idbRecords.values());
+                                        aReq.onsuccess?.(new Event('success'));
+                                        tx.oncomplete?.(new Event('complete'));
+                                    });
+                                    return aReq;
+                                },
+                                delete: (id: string) => {
+                                    idbRecords.delete(id);
+                                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                                    return {} as IDBRequest;
+                                }
+                            };
+                            (tx as unknown as { objectStore: () => unknown }).objectStore = () => store;
+                            return tx;
+                        }
+                    } as unknown as IDBDatabase;
+                    (req as unknown as { result: IDBDatabase }).result = fakeDb;
+                    req.onsuccess?.(new Event('success'));
+                });
+                return req;
+            }
+        } as unknown as IDBFactory;
+
+        const originalIdb = globalThis.indexedDB;
+        Object.defineProperty(globalThis, 'indexedDB', { value: fakeIdb, configurable: true, writable: true });
+
+        try {
+            const savedIds: string[] = [];
+            const savedUrls: string[] = [];
+            for (let idx = 0; idx < MAX_LOCAL_AUDIO_MEMORY_CACHE + 3; idx++) {
+                const saved = await saveLocalEntryAudio(`row_${idx}`, new Blob([`clip-${idx}`], { type: 'audio/webm' }), {
+                    fileName: `clip_${idx}.webm`
+                });
+                savedIds.push(saved.localAudioId);
+                savedUrls.push(saved.objectUrl);
+                if (idx === 0) {
+                    setActivePlayingLocalAudioRef(saved.localAudioId);
+                }
+            }
+
+            const stats = getLocalAudioCacheStatsForTests();
+            expect(stats.memorySize).toBeLessThanOrEqual(MAX_LOCAL_AUDIO_MEMORY_CACHE);
+            expect(stats.urlCacheSize).toBeLessThanOrEqual(MAX_LOCAL_AUDIO_MEMORY_CACHE);
+            // Pinned clip #0 URL was NOT revoked; unpinned oldest clip #1 URL WAS revoked
+            expect(revokedObjectUrls).not.toContain(savedUrls[0]);
+            expect(revokedObjectUrls).toContain(savedUrls[1]);
+
+            const pendingList = await listPendingLocalAudioClips();
+            expect(pendingList.length).toBe(MAX_LOCAL_AUDIO_MEMORY_CACHE + 3);
+            setActivePlayingLocalAudioRef(null);
+        } finally {
+            Object.defineProperty(globalThis, 'indexedDB', { value: originalIdb, configurable: true, writable: true });
+        }
+
+        // Now verify the "Đồng bộ X bản thu cục bộ" toolbar button end-to-end
+        clearMemoryLocalAudioClipsForTests();
+        const fixtures = makeDashboardFixtures();
+        const localSaved = await saveLocalEntryAudio('row_2', new Blob(['local-voice-sync'], { type: 'audio/webm' }), {
+            fileName: 'xin_chao.webm'
+        });
+        window.localStorage.setItem(
+            'xd_dashboard_state_v2',
+            JSON.stringify({
+                queue: [],
+                p0Fixed: {},
+                gameFixed: {},
+                quizFixed: {},
+                kwicJudgments: {},
+                tuDienEdits: {
+                    2: {
+                        viet: 'xin chào buổi sáng',
+                        ethnic: 'Bơ rơ ha hơgê',
+                        audioUrl: localSaved.localAudioId,
+                        dakTo: 'bơrơha',
+                        status: 'CAN_GIAO_VIEN_DUYET'
+                    }
+                },
+                addedEntries: [],
+                quizEdits: {},
+                addedQuizzes: [],
+                deletedQuizIds: [],
+                gameEdits: {},
+                addedGames: [],
+                deletedGameIds: [],
+                chatEdits: {},
+                addedChats: [],
+                deletedChatIds: []
+            })
+        );
+
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo';
+
+        const syncCalls: Array<{ url: string; method: string }> = [];
+        const cloudEntry = {
+            id: 202,
+            source_index: 2,
+            viet: 'xin chào buổi sáng',
+            ethnic: 'Bơ rơ ha hơgê',
+            entry_kind: 'phrase',
+            pronunciation: 'bơ-rơ-ha hơ-gê',
+            audio_url: '',
+            example_viet: '',
+            example_ethnic: '',
+            topic: 'Giao tiếp',
+            dak_to_variant: 'bơrơha',
+            vov4_variant: '',
+            status: 'CAN_GIAO_VIEN_DUYET',
+            is_hidden: false
+        };
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+                syncCalls.push({ url, method });
+
+                if (url.includes('/auth/v1/token')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            access_token: 'admin-jwt-sync',
+                            expires_in: 3600,
+                            user: { id: 'admin-sync', email: 'admin@xodang.edu.vn' }
+                        })
+                    } as Response;
+                }
+                if (url.includes('/rest/v1/admin_users')) {
+                    return { ok: true, json: async () => [{ user_id: 'admin-sync', email: 'admin@xodang.edu.vn' }] } as Response;
+                }
+                if (url.endsWith('overview.json')) {
+                    return { ok: true, json: async () => fixtures.overview } as Response;
+                }
+                if (method === 'HEAD') {
+                    return { ok: true, headers: new Headers({ 'content-range': '0-0/1' }), text: async () => '' } as Response;
+                }
+                if (url.includes('/storage/v1/object/contributions-audio/') && method === 'POST') {
+                    return { ok: true, text: async () => '' } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'PATCH') {
+                    const body = JSON.parse(String(init?.body || '{}')) as { audio_url?: string };
+                    cloudEntry.audio_url = body.audio_url || '';
+                    return { ok: true, text: async () => JSON.stringify([cloudEntry]) } as Response;
+                }
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'GET') {
+                    return {
+                        ok: true,
+                        headers: new Headers({ 'content-range': '0-0/1' }),
+                        text: async () => JSON.stringify([cloudEntry])
+                    } as Response;
+                }
+                return { ok: true, text: async () => '[]', json: async () => [] } as Response;
+            })
+        );
+
+        await signInAdmin('admin@xodang.edu.vn', 'secret');
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+        dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+
+        await vi.waitFor(() => {
+            const btn = dashboardEl.querySelector<HTMLButtonElement>('.dash-sync-local-btn');
+            expect(btn).not.toBeNull();
+            expect(btn!.style.display).not.toBe('none');
+            expect(btn!.textContent).toContain('Đồng bộ 1 bản thu cục bộ');
+        });
+
+        const syncBtn = dashboardEl.querySelector<HTMLButtonElement>('.dash-sync-local-btn')!;
+        syncBtn.click();
+
+        await vi.waitFor(() => {
+            expect(syncBtn.style.display).toBe('none');
+        });
+
+        expect(syncCalls.some((c) => c.method === 'POST' && c.url.includes('/storage/v1/object/contributions-audio/'))).toBe(true);
+        expect(
+            syncCalls.some(
+                (c) =>
+                    c.method === 'PATCH' &&
+                    c.url.includes('/rest/v1/dictionary_entries?id=eq.202') &&
+                    c.url.includes('or=(audio_url.is.null,audio_url.eq.)')
+            )
+        ).toBe(true);
+        expect(cloudEntry.audio_url).toContain('/storage/v1/object/public/contributions-audio/');
+        expect(await resolveLocalAudioUrl(localSaved.localAudioId)).toBeNull();
     });
 });

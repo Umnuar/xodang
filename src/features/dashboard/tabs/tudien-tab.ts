@@ -5,10 +5,14 @@ import {
     createSupabaseDictionaryEntry,
     deleteSupabaseDictionaryEntry,
     deleteSupabaseStorageAudio,
+    fetchSupabaseDictionaryEntryById,
     fetchSupabaseDictionaryPage,
     fetchSupabaseP0Reviews,
+    findSupabaseDictionaryBySourceIndex,
+    findSupabaseDictionaryDuplicate,
     isAdminAuthenticated,
     isSupabaseConfigured,
+    updateSupabaseDictionaryAudio,
     updateSupabaseDictionaryEntry,
     uploadDictionaryEntryAudio,
     type SupabaseDictionaryRow
@@ -18,6 +22,7 @@ import type {
     DictionaryHealthFilter,
     DictionarySubTabId,
     EntryKindFilter,
+    TuDienEdit,
     TuDienRow
 } from '../dashboard-types';
 import {
@@ -32,6 +37,7 @@ import {
 } from '../dashboard-labels';
 import {
     deleteLocalEntryAudio,
+    getLocalEntryAudioRecord,
     isLocalAudioRef,
     saveLocalEntryAudio
 } from '../dashboard-audio-store';
@@ -42,7 +48,8 @@ import {
     loadTuDienData,
     normalizeOrthography,
     paginateList,
-    setCachedCloudDictionaryPage
+    setCachedCloudDictionaryPage,
+    updateCachedCloudDictionaryRowAudio
 } from '../dashboard-data.service';
 import {
     createEmptyBox,
@@ -57,6 +64,7 @@ import {
     openDashboardConfirmModal,
     wireSubtabListKeyboard
 } from '../dashboard-shared';
+import { saveDashboardStateDurable } from '../dashboard-store';
 import {
     openEntryAudioRecorderModal,
     removeEntryAudio
@@ -70,6 +78,7 @@ import { renderKwicSection } from './kwic-tab';
 
 const PAGE_SIZE = 40;
 const BASE_SEARCH_BLOB_CACHE = new WeakMap<TuDienRow[], Map<number, string>>();
+let activeLocalAudioSyncInFlight = false;
 
 function createErrorPanel(message: string, onRetry: () => void): HTMLElement {
     const retryBtn = el('button', { className: 'dash-btn dash-btn-primary', type: 'button' }, [
@@ -184,13 +193,34 @@ async function renderDictionaryCrudPane(
     headerActionSlot.replaceChildren();
 
     let activeStudio: AudioStudioHandle | null = null;
-    const teardownStudio = (): void => {
+    let studioDirty = false;
+    const flushAfterStudioIfDirty = (shouldReloadTable: boolean): void => {
+        if (!studioDirty) return;
+        studioDirty = false;
+        invalidateCloudDictionaryCache();
+        if (isSupabaseConfigured() && isAdminAuthenticated()) {
+            ctx.refreshAppData('dictionary', { skipPendingCount: true });
+        }
+        if (
+            shouldReloadTable &&
+            host.isConnected &&
+            ctx.state.activeTab === 'dictionary' &&
+            ctx.state.dictSubTab === 'entries'
+        ) {
+            void loadAndRenderPage(true);
+        }
+    };
+    const teardownStudio = (shouldReloadTable = false): void => {
         if (activeStudio) {
+            if (activeStudio.getRecordedCount() > 0) {
+                studioDirty = true;
+            }
             activeStudio.destroy();
             activeStudio = null;
         }
+        flushAfterStudioIfDirty(shouldReloadTable);
     };
-    onCleanupRegister(teardownStudio);
+    onCleanupRegister(() => teardownStudio(false));
 
     const searchInput = el('input', {
         className: 'dash-input',
@@ -258,6 +288,12 @@ async function renderDictionaryCrudPane(
         el('span', { textContent: ctx.state.tuDienStudioMode ? 'Đang mở Phòng thu' : 'Thu âm nhanh' })
     ]);
 
+    const syncLocalAudioBtn = el('button', {
+        type: 'button',
+        className: 'dash-btn dash-btn-secondary dash-btn-sm dash-sync-local-btn',
+        style: { display: 'none' }
+    }, [iconNode('upload', 14), el('span', { textContent: 'Đồng bộ bản thu cục bộ' })]);
+
     const refreshBtn = el('button', {
         type: 'button',
         className: 'dash-icon-btn dash-icon-btn-sm',
@@ -275,7 +311,7 @@ async function renderDictionaryCrudPane(
         className: 'dash-btn dash-btn-primary dash-btn-sm'
     }, [iconNode('plus', 15), el('span', { textContent: 'Thêm từ / cụm từ / câu' })]);
 
-    headerActionSlot.replaceChildren(studioToggleBtn, importBtn, refreshBtn, addBtn);
+    headerActionSlot.replaceChildren(syncLocalAudioBtn, studioToggleBtn, importBtn, refreshBtn, addBtn);
 
     const fallbackBannerHost = el('div');
     const studioHost = el('div');
@@ -373,7 +409,70 @@ async function renderDictionaryCrudPane(
     let usingFallback = false;
     let pageRequestSeq = 0;
     let currentVisibleRows: TuDienRow[] = [];
+    let currentPageNum = 1;
+    let currentTotalPages = 1;
+    let currentTotalItems = 0;
     let collectedTopics: string[] = [];
+
+    interface PendingLocalAudioItem {
+        rowIdx: number;
+        localAudioId: string;
+        edit?: TuDienEdit;
+        addedEntry?: TuDienRow;
+    }
+
+    const collectPendingLocalAudioItems = (): PendingLocalAudioItem[] => {
+        const items: PendingLocalAudioItem[] = [];
+        const seenRowIdx = new Set<number>();
+        const addedByIdx = new Map<number, TuDienRow>();
+        for (const entry of ctx.persisted.addedEntries) {
+            addedByIdx.set(entry.i, entry);
+        }
+
+        for (const [key, edit] of Object.entries(ctx.persisted.tuDienEdits)) {
+            if (!edit || edit.deleted || !isLocalAudioRef(edit.audioUrl)) continue;
+            const rowIdx = Number(key);
+            if (!Number.isFinite(rowIdx)) continue;
+            seenRowIdx.add(rowIdx);
+            items.push({
+                rowIdx,
+                localAudioId: (edit.audioUrl || '').trim(),
+                edit,
+                addedEntry: addedByIdx.get(rowIdx)
+            });
+        }
+
+        for (const entry of ctx.persisted.addedEntries) {
+            if (seenRowIdx.has(entry.i) || !isLocalAudioRef(entry.a)) continue;
+            seenRowIdx.add(entry.i);
+            items.push({
+                rowIdx: entry.i,
+                localAudioId: entry.a.trim(),
+                addedEntry: entry
+            });
+        }
+
+        return items;
+    };
+
+    const refreshLocalSyncButton = (progressText?: string): void => {
+        const pending = collectPendingLocalAudioItems();
+        if (pending.length === 0 && !activeLocalAudioSyncInFlight) {
+            syncLocalAudioBtn.style.display = 'none';
+            syncLocalAudioBtn.disabled = false;
+            return;
+        }
+        syncLocalAudioBtn.style.display = '';
+        syncLocalAudioBtn.disabled = activeLocalAudioSyncInFlight;
+        syncLocalAudioBtn.replaceChildren(
+            iconNode(activeLocalAudioSyncInFlight ? 'rotate-cw' : 'upload', 14, activeLocalAudioSyncInFlight ? 'lucide-icon dash-spin' : 'lucide-icon'),
+            el('span', {
+                textContent: progressText || `Đồng bộ ${formatNumber(pending.length)} bản thu cục bộ`
+            })
+        );
+    };
+
+    refreshLocalSyncButton();
 
     const getLocalSearchIndex = (): Map<number, string> => {
         if (localSearchIndex) {
@@ -721,14 +820,141 @@ async function renderDictionaryCrudPane(
                 if (localLoaded && localSearchIndex) {
                     localSearchIndex.set(row.i, buildSearchBlob(row));
                 }
-                void loadAndRenderPage(false);
+                refreshLocalSyncButton();
+                if (!isSupabaseConfigured() || usingFallback) {
+                    renderLocalPage();
+                } else if (ctx.state.tuDienHealthFilter === 'MISSING_AUDIO' || ctx.state.tuDienAudioOnly) {
+                    invalidateCloudDictionaryCache();
+                    void loadAndRenderPage(true);
+                } else {
+                    renderRowsTable(currentVisibleRows, currentPageNum, currentTotalPages, currentTotalItems);
+                }
             }
         });
     };
 
+    interface StudioFilterSnapshot {
+        search: string;
+        kind: EntryKindFilter;
+        status: string;
+        topic: string;
+        showHidden: boolean;
+    }
+
+    const captureStudioFilters = (): StudioFilterSnapshot => ({
+        search: ctx.state.tuDienSearch,
+        kind: ctx.state.tuDienKindFilter,
+        status: ctx.state.tuDienStatusFilter || 'ALL',
+        topic: ctx.state.tuDienTopicFilter || 'ALL',
+        showHidden: ctx.state.tuDienShowHidden
+    });
+
+    const filterLocalMissingRows = (snapshot: StudioFilterSnapshot): TuDienRow[] => {
+        const query = normalizeOrthography(snapshot.search.trim().toLowerCase());
+        return localRows.filter((row) => {
+            if (!snapshot.showHidden && row.hidden) return false;
+            if ((row.a || '').trim()) return false;
+            if (snapshot.kind !== 'ALL' && (row.kind || 'word') !== snapshot.kind) return false;
+            if (snapshot.status !== 'ALL' && row.st !== snapshot.status) return false;
+            if (snapshot.topic !== 'ALL' && (row.t || '').trim().toLowerCase() !== snapshot.topic.toLowerCase()) return false;
+            if (!query) return true;
+            const blob = getLocalSearchIndex().get(row.i) ?? buildSearchBlob(row);
+            return blob.includes(query);
+        });
+    };
+
+    const createStudioBatchLoader = (snapshot: StudioFilterSnapshot) => {
+        let nextScanPage = 1;
+        return {
+            resetCursor: () => {
+                nextScanPage = 1;
+            },
+            loadMore: async (
+                excludeIds: Set<number>
+            ): Promise<{ rows: TuDienRow[]; totalMissing: number; hasMore: boolean }> => {
+                const useCloud = isSupabaseConfigured() && !usingFallback;
+                if (!useCloud) {
+                    if (!localLoaded) {
+                        await ensureLocalLoaded();
+                    }
+                    const missingLocal = filterLocalMissingRows(snapshot);
+                    const remaining = missingLocal.filter((row) => !excludeIds.has(row.sbId ?? row.i));
+                    const fresh = remaining.slice(0, PAGE_SIZE);
+                    return {
+                        rows: fresh,
+                        totalMissing: missingLocal.length,
+                        hasMore: remaining.length > fresh.length
+                    };
+                }
+
+                const fresh: TuDienRow[] = [];
+                const seenFresh = new Set<number>();
+                let latestTotal = 0;
+                const maxRequests = 8;
+                let page = Math.max(1, nextScanPage);
+                let reachedEndOfServer = false;
+
+                for (let attempt = 0; attempt < maxRequests; attempt++) {
+                    const pageRes = await fetchSupabaseDictionaryPage({
+                        page,
+                        pageSize: PAGE_SIZE,
+                        search: snapshot.search,
+                        kind: snapshot.kind,
+                        status: snapshot.status,
+                        topic: snapshot.topic,
+                        audioOnly: false,
+                        healthFilter: 'MISSING_AUDIO',
+                        showHidden: snapshot.showHidden
+                    });
+                    latestTotal = pageRes.total;
+                    const mapped = pageRes.rows.map((r, idx) => mapSupabaseToTuDienRow(r, idx + 1, ctx));
+                    for (const row of mapped) {
+                        if (row.hidden || (row.a || '').trim()) continue;
+                        const rowId = row.sbId ?? row.i;
+                        if (excludeIds.has(rowId) || seenFresh.has(rowId)) continue;
+                        seenFresh.add(rowId);
+                        fresh.push(row);
+                    }
+                    const totalPages = Math.max(1, Math.ceil(pageRes.total / PAGE_SIZE));
+                    if (pageRes.rows.length < PAGE_SIZE || page >= totalPages) {
+                        reachedEndOfServer = true;
+                        nextScanPage = 1;
+                        break;
+                    }
+                    page += 1;
+                    nextScanPage = page;
+                    if (fresh.length > 0) {
+                        break;
+                    }
+                }
+
+                return {
+                    rows: fresh,
+                    totalMissing: latestTotal,
+                    hasMore: !reachedEndOfServer
+                };
+            }
+        };
+    };
+
+    const getEstimatedTotalMissingForStudio = (initialList: TuDienRow[]): number => {
+        const useCloud = isSupabaseConfigured() && !usingFallback;
+        if (!useCloud) {
+            return initialList.length;
+        }
+        if (ctx.state.tuDienHealthFilter === 'MISSING_AUDIO' && currentTotalItems > 0) {
+            return currentTotalItems;
+        }
+        if (ctx.state.liveMetrics) {
+            const liveMissing = Math.max(0, ctx.state.liveMetrics.dictTotal - ctx.state.liveMetrics.dictWithAudio);
+            if (liveMissing > 0) return liveMissing;
+        }
+        return initialList.length;
+    };
+
     const renderStudioIfEnabled = (forceRecreate = false): void => {
         if (!ctx.state.tuDienStudioMode) {
-            teardownStudio();
+            teardownStudio(false);
             studioHost.replaceChildren();
             return;
         }
@@ -737,26 +963,243 @@ async function renderDictionaryCrudPane(
         if (activeStudio && !forceRecreate) {
             return;
         }
-        teardownStudio();
-        const sourceList = localLoaded && !isSupabaseConfigured()
-            ? localRows.filter((row) => !row.hidden && !(row.a || '').trim())
-            : currentVisibleRows;
+        teardownStudio(false);
+        const filterSnapshot = captureStudioFilters();
+        const batchLoader = createStudioBatchLoader(filterSnapshot);
+        const isLocalOnly = localLoaded && (!isSupabaseConfigured() || usingFallback);
+        const sourceList = isLocalOnly
+            ? filterLocalMissingRows(filterSnapshot)
+            : currentVisibleRows.filter((row) => !row.hidden && !(row.a || '').trim());
+        const totalMissingCount = getEstimatedTotalMissingForStudio(sourceList);
         activeStudio = renderAudioStudioPanel({
             host: studioHost,
             entries: sourceList,
+            totalMissingCount,
+            loadMoreEntries: batchLoader.loadMore,
             ctx,
             ensureCanEdit,
-            onEntrySaved: () => {
-                void loadAndRenderPage(false);
+            onEntrySaved: (savedRow) => {
+                studioDirty = true;
+                batchLoader.resetCursor();
+                const savedId = savedRow.sbId ?? savedRow.i;
+                for (const row of currentVisibleRows) {
+                    if ((row.sbId ?? row.i) === savedId) {
+                        row.a = savedRow.a;
+                        if (savedRow.sbId) row.sbId = savedRow.sbId;
+                    }
+                }
+                if (localLoaded) {
+                    for (const row of localRows) {
+                        if ((row.sbId ?? row.i) === savedId) {
+                            row.a = savedRow.a;
+                        }
+                    }
+                    if (localSearchIndex) {
+                        localSearchIndex.set(savedRow.i, buildSearchBlob(savedRow));
+                    }
+                }
+                updateCachedCloudDictionaryRowAudio(savedRow.sbId, savedRow.a);
+                refreshLocalSyncButton();
+                if (!ctx.state.tuDienStudioMode) {
+                    flushAfterStudioIfDirty(true);
+                }
             },
-            onCloseStudio: () => {
+            onCloseStudio: (recordedInSession) => {
+                if (recordedInSession > 0) {
+                    studioDirty = true;
+                }
                 ctx.state.tuDienStudioMode = false;
                 syncFilterChipsUi();
-                teardownStudio();
+                activeStudio = null;
                 studioHost.replaceChildren();
+                flushAfterStudioIfDirty(true);
             }
         });
     };
+
+    const syncAllLocalAudioToCloud = async (): Promise<void> => {
+        if (activeLocalAudioSyncInFlight) return;
+        const pending = collectPendingLocalAudioItems();
+        if (pending.length === 0) {
+            refreshLocalSyncButton();
+            return;
+        }
+        if (!isSupabaseConfigured()) {
+            ctx.notify('Chưa cấu hình máy chủ trực tuyến để đồng bộ bản thu cục bộ.', 'warning');
+            return;
+        }
+        if (!isAdminAuthenticated()) {
+            ctx.openAuthModal();
+            ctx.notify('Vui lòng đăng nhập tài khoản quản trị để đồng bộ bản thu cục bộ lên máy chủ.', 'warning');
+            return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            ctx.notify('Thiết bị đang ngoại tuyến. Vui lòng kết nối mạng rồi đồng bộ lại.', 'warning');
+            return;
+        }
+
+        activeLocalAudioSyncInFlight = true;
+        let syncedCount = 0;
+        let failedCount = 0;
+        let firstError = '';
+
+        try {
+            for (let idx = 0; idx < pending.length; idx++) {
+                const item = pending[idx];
+                refreshLocalSyncButton(`Đang đồng bộ ${idx + 1}/${pending.length}...`);
+
+                try {
+                    const record = await getLocalEntryAudioRecord(item.localAudioId);
+                    if (!record || !record.blob) {
+                        throw new Error('Không tìm thấy tệp âm thanh gốc trong bộ nhớ trình duyệt.');
+                    }
+
+                    const visibleMatch = currentVisibleRows.find((r) => r.i === item.rowIdx);
+                    const localMatch = localRows.find((r) => r.i === item.rowIdx);
+                    const rowMeta = visibleMatch || localMatch || item.addedEntry;
+
+                    let resolvedSbId: number | null = rowMeta?.sbId ?? null;
+                    let serverRow: SupabaseDictionaryRow | null = null;
+
+                    if (resolvedSbId) {
+                        serverRow = await fetchSupabaseDictionaryEntryById(resolvedSbId);
+                    } else if (!item.addedEntry) {
+                        if (item.rowIdx < 0) {
+                            resolvedSbId = Math.abs(item.rowIdx);
+                            serverRow = await fetchSupabaseDictionaryEntryById(resolvedSbId);
+                        } else if (item.rowIdx > 0) {
+                            serverRow = await findSupabaseDictionaryBySourceIndex(item.rowIdx);
+                            if (serverRow) {
+                                resolvedSbId = serverRow.id;
+                            }
+                        }
+                    }
+
+                    const viet = (item.edit?.viet ?? rowMeta?.v ?? serverRow?.viet ?? '').trim();
+                    const ethnic = (item.edit?.ethnic ?? rowMeta?.x ?? serverRow?.ethnic ?? '').trim();
+
+                    if (!serverRow && item.addedEntry && viet && ethnic) {
+                        const existingDup = await findSupabaseDictionaryDuplicate(viet, ethnic);
+                        if (existingDup) {
+                            serverRow = existingDup;
+                            resolvedSbId = existingDup.id;
+                        }
+                    }
+
+                    if (serverRow && (serverRow.audio_url || '').trim()) {
+                        throw new Error(
+                            `Mục "${viet || `#${item.rowIdx}`}" đã có giọng đọc trên máy chủ nên bản thu cục bộ được giữ lại để tránh ghi đè.`
+                        );
+                    }
+
+                    if (!resolvedSbId && (!viet || !ethnic)) {
+                        throw new Error(`Thiếu thông tin từ vựng cho mục #${item.rowIdx}, không thể tự tạo bản ghi mới.`);
+                    }
+
+                    const uploaded = await uploadDictionaryEntryAudio(record.blob, {
+                        entryId: resolvedSbId ?? (item.rowIdx > 0 ? item.rowIdx : null),
+                        viet: viet || `entry_${item.rowIdx}`,
+                        ethnic,
+                        filename: record.fileName
+                    });
+
+                    try {
+                        if (resolvedSbId) {
+                            await updateSupabaseDictionaryAudio(resolvedSbId, uploaded.publicUrl, undefined, {
+                                onlyIfAudioEmpty: true
+                            });
+                        } else {
+                            const created = await createSupabaseDictionaryEntry({
+                                source_index: item.rowIdx > 0 ? item.rowIdx : null,
+                                viet,
+                                ethnic,
+                                entry_kind: item.edit?.kind ?? rowMeta?.kind ?? 'word',
+                                pronunciation: item.edit?.pronunciation ?? rowMeta?.p ?? '',
+                                audio_url: uploaded.publicUrl,
+                                example_viet: item.edit?.exampleViet ?? rowMeta?.ev ?? '',
+                                example_ethnic: item.edit?.exampleEthnic ?? rowMeta?.ex ?? '',
+                                topic: item.edit?.topic ?? rowMeta?.t ?? '',
+                                dak_to_variant: item.edit?.dakTo ?? rowMeta?.d ?? '',
+                                vov4_variant: item.edit?.vov4 ?? rowMeta?.b ?? '',
+                                status: item.edit?.status ?? rowMeta?.st ?? 'DA_XAC_THUC_DA_NGUON',
+                                is_hidden: Boolean(item.edit?.hidden ?? rowMeta?.hidden)
+                            });
+                            resolvedSbId = created.id;
+                        }
+                    } catch (dbErr: unknown) {
+                        await deleteSupabaseStorageAudio(uploaded.path);
+                        throw dbErr;
+                    }
+
+                    // Compare-before-commit: only update persisted state if no newer local take replaced this clip.
+                    const currentEdit = ctx.persisted.tuDienEdits[item.rowIdx];
+                    const currentAdded = ctx.persisted.addedEntries.find((entry) => entry.i === item.rowIdx);
+                    const editMatches = currentEdit && (currentEdit.audioUrl || '').trim() === item.localAudioId;
+                    const addedMatches = currentAdded && (currentAdded.a || '').trim() === item.localAudioId;
+
+                    if (editMatches && currentEdit) {
+                        ctx.persisted.tuDienEdits[item.rowIdx] = {
+                            ...currentEdit,
+                            audioUrl: uploaded.publicUrl
+                        };
+                    }
+                    if (addedMatches) {
+                        ctx.persisted.addedEntries = ctx.persisted.addedEntries.filter((entry) => entry.i !== item.rowIdx);
+                        if (localLoaded) {
+                            localRows = localRows.filter((entry) => entry.i !== item.rowIdx);
+                            localSearchIndex?.delete(item.rowIdx);
+                        }
+                    }
+
+                    const durable = await saveDashboardStateDurable(ctx.persisted);
+                    if (durable) {
+                        await deleteLocalEntryAudio(item.localAudioId);
+                    }
+
+                    if (visibleMatch && visibleMatch.a.trim() === item.localAudioId) {
+                        visibleMatch.a = uploaded.publicUrl;
+                        if (resolvedSbId) visibleMatch.sbId = resolvedSbId;
+                    }
+                    if (localMatch && localMatch.a.trim() === item.localAudioId) {
+                        localMatch.a = uploaded.publicUrl;
+                        if (resolvedSbId) localMatch.sbId = resolvedSbId;
+                    }
+                    updateCachedCloudDictionaryRowAudio(resolvedSbId ?? undefined, uploaded.publicUrl);
+                    syncedCount += 1;
+                } catch (itemErr: unknown) {
+                    failedCount += 1;
+                    if (!firstError) {
+                        firstError = itemErr instanceof Error ? itemErr.message : 'Lỗi không xác định khi tải lên.';
+                    }
+                }
+            }
+        } finally {
+            activeLocalAudioSyncInFlight = false;
+            refreshLocalSyncButton();
+        }
+
+        if (syncedCount > 0) {
+            invalidateCloudDictionaryCache();
+            ctx.setCloudSyncStatus('synced');
+            ctx.refreshAppData('dictionary', { skipPendingCount: true });
+            void loadAndRenderPage(true);
+        }
+
+        if (failedCount === 0) {
+            ctx.notify(`Đã đồng bộ thành công ${formatNumber(syncedCount)} bản thu cục bộ lên máy chủ.`, 'success');
+        } else if (syncedCount > 0) {
+            ctx.notify(
+                `Đã đồng bộ ${formatNumber(syncedCount)}/${formatNumber(pending.length)} bản thu. ${formatNumber(failedCount)} mục lỗi: ${firstError}`,
+                'warning'
+            );
+        } else {
+            ctx.notify(`Không thể đồng bộ bản thu cục bộ: ${firstError}`, 'error');
+        }
+    };
+
+    syncLocalAudioBtn.addEventListener('click', () => {
+        void syncAllLocalAudioToCloud();
+    });
 
     const renderRowsTable = (
         pageItems: TuDienRow[],
@@ -765,6 +1208,10 @@ async function renderDictionaryCrudPane(
         totalItems: number
     ): void => {
         currentVisibleRows = pageItems;
+        currentPageNum = page;
+        currentTotalPages = totalPages;
+        currentTotalItems = totalItems;
+        refreshLocalSyncButton();
         renderStudioIfEnabled();
 
         if (totalItems === 0 || pageItems.length === 0) {
@@ -1305,13 +1752,20 @@ async function renderDictionaryCrudPane(
     };
 
     studioToggleBtn.addEventListener('click', () => {
-        ctx.state.tuDienStudioMode = !ctx.state.tuDienStudioMode;
-        if (ctx.state.tuDienStudioMode && ctx.state.tuDienHealthFilter !== 'MISSING_AUDIO') {
+        const nextOpen = !ctx.state.tuDienStudioMode;
+        ctx.state.tuDienStudioMode = nextOpen;
+        if (!nextOpen) {
+            syncFilterChipsUi();
+            teardownStudio(true);
+            studioHost.replaceChildren();
+            return;
+        }
+        if (ctx.state.tuDienHealthFilter !== 'MISSING_AUDIO') {
             ctx.state.tuDienHealthFilter = 'MISSING_AUDIO';
             ctx.state.tuDienAudioOnly = false;
             ctx.state.tuDienPage = 1;
             syncFilterChipsUi();
-            teardownStudio();
+            teardownStudio(false);
             void loadAndRenderPage(false);
             return;
         }
@@ -1513,9 +1967,16 @@ async function renderDictionaryCrudPane(
         });
     });
 
+    const resetStudioForFilterChange = (): void => {
+        if (ctx.state.tuDienStudioMode) {
+            teardownStudio(false);
+        }
+    };
+
     const onSearch = debounce(() => {
         ctx.state.tuDienSearch = searchInput.value;
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         void loadAndRenderPage(false);
     }, 180);
     searchInput.addEventListener('input', onSearch);
@@ -1523,18 +1984,21 @@ async function renderDictionaryCrudPane(
     topicSelect.addEventListener('change', () => {
         ctx.state.tuDienTopicFilter = topicSelect.value;
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         void loadAndRenderPage(false);
     });
 
     kindSelect.addEventListener('change', () => {
         ctx.state.tuDienKindFilter = kindSelect.value as EntryKindFilter;
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         void loadAndRenderPage(false);
     });
 
     statusSelect.addEventListener('change', () => {
         ctx.state.tuDienStatusFilter = statusSelect.value;
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         void loadAndRenderPage(false);
     });
 
@@ -1544,6 +2008,7 @@ async function renderDictionaryCrudPane(
             ctx.state.tuDienHealthFilter = 'ALL';
         }
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         syncFilterChipsUi();
         void loadAndRenderPage(false);
     });
@@ -1551,6 +2016,7 @@ async function renderDictionaryCrudPane(
     hiddenChip.addEventListener('click', () => {
         ctx.state.tuDienShowHidden = !ctx.state.tuDienShowHidden;
         ctx.state.tuDienPage = 1;
+        resetStudioForFilterChange();
         syncFilterChipsUi();
         void loadAndRenderPage(false);
     });

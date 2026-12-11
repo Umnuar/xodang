@@ -202,18 +202,21 @@ async function readFromIndexedDb(): Promise<unknown | null> {
     });
 }
 
-async function writeToIndexedDb(state: DashboardPersistedState): Promise<void> {
+async function writeToIndexedDb(state: DashboardPersistedState): Promise<boolean> {
+    if (typeof indexedDB === 'undefined' || !indexedDB) {
+        return true;
+    }
     const db = await openDashboardDb();
     if (!db) {
-        return;
+        return false;
     }
 
     return new Promise((resolve) => {
         let settled = false;
-        const finish = (): void => {
+        const finish = (ok: boolean): void => {
             if (!settled) {
                 settled = true;
-                resolve();
+                resolve(ok);
             }
         };
 
@@ -222,22 +225,22 @@ async function writeToIndexedDb(state: DashboardPersistedState): Promise<void> {
             const store = tx.objectStore(IDB_STORE_NAME);
             const request = store.put(state, IDB_STATE_KEY);
 
-            request.onerror = () => finish();
+            request.onerror = () => finish(false);
             tx.oncomplete = () => {
                 closeDbSafely(db);
-                finish();
+                finish(true);
             };
             tx.onerror = () => {
                 closeDbSafely(db);
-                finish();
+                finish(false);
             };
             tx.onabort = () => {
                 closeDbSafely(db);
-                finish();
+                finish(false);
             };
         } catch {
             closeDbSafely(db);
-            finish();
+            finish(false);
         }
     });
 }
@@ -263,17 +266,27 @@ export async function loadDashboardState(): Promise<DashboardPersistedState> {
     return createEmptyPersistedState();
 }
 
-export async function saveDashboardState(persisted: DashboardPersistedState): Promise<void> {
+export async function saveDashboardStateDurable(persisted: DashboardPersistedState): Promise<boolean> {
     const normalized = normalizePersistedState(persisted);
+    let localStorageOk = false;
     const storage = getLocalStorageSafely();
     if (storage) {
         try {
             storage.setItem(LOCAL_STORAGE_STATE_KEY, JSON.stringify(normalized));
+            localStorageOk = true;
         } catch {
-            void 0;
+            localStorageOk = false;
         }
     }
-    await writeToIndexedDb(normalized);
+    const idbOk = await writeToIndexedDb(normalized);
+    if (typeof indexedDB !== 'undefined' && indexedDB) {
+        return idbOk;
+    }
+    return localStorageOk || idbOk;
+}
+
+export async function saveDashboardState(persisted: DashboardPersistedState): Promise<void> {
+    await saveDashboardStateDurable(persisted);
 }
 
 export function isLocalPreviewUnlocked(): boolean {

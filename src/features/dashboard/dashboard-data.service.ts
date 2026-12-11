@@ -55,6 +55,21 @@ export function setCachedCloudDictionaryPage(
     cloudDictionaryPageCache.set(cacheKey, result);
 }
 
+export function updateCachedCloudDictionaryRowAudio(
+    sbId: number | undefined,
+    nextAudioUrl: string
+): void {
+    if (!sbId) return;
+    const cleanUrl = (nextAudioUrl || '').trim();
+    for (const page of cloudDictionaryPageCache.values()) {
+        for (const row of page.rows) {
+            if (row.id === sbId) {
+                row.audio_url = cleanUrl;
+            }
+        }
+    }
+}
+
 export function getCachedKwicData(): KwicRow[] | null {
     return (dataCache.get('kwic') as KwicRow[] | undefined) ?? null;
 }

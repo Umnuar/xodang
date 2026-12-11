@@ -310,7 +310,12 @@ export interface DashboardContext {
     openAuthModal: () => void;
     refreshAppData: (
         scope: 'dictionary' | 'quiz' | 'chat' | 'all',
-        options?: { skipPendingCount?: boolean }
+        options?: {
+            skipPendingCount?: boolean;
+            lightweight?: boolean;
+            audioCountDelta?: number;
+            dictTotalDelta?: number;
+        }
     ) => void;
     setPendingCount: (count: number | null) => void;
     setCloudSyncStatus: (status: CloudSyncStatus, detail?: string) => void;

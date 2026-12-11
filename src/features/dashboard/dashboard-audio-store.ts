@@ -2,6 +2,7 @@ const AUDIO_IDB_NAME = 'tudien-xedang-dashboard-audio';
 const AUDIO_IDB_VERSION = 1;
 const AUDIO_STORE_NAME = 'clips';
 const LOCAL_AUDIO_PREFIX = 'local-audio:';
+export const MAX_LOCAL_AUDIO_MEMORY_CACHE = 24;
 
 export interface LocalAudioClipRecord {
     id: string;
@@ -15,8 +16,67 @@ export interface LocalAudioClipRecord {
 }
 
 const memoryClips = new Map<string, LocalAudioClipRecord>();
+const memoryOnlyClipIds = new Set<string>();
 const objectUrlCache = new Map<string, string>();
 const inflightUrlLookups = new Map<string, Promise<string | null>>();
+let activePlayingLocalAudioRef: string | null = null;
+
+export function setActivePlayingLocalAudioRef(audioRef: string | null): void {
+    const trimmed = (audioRef || '').trim();
+    activePlayingLocalAudioRef = isLocalAudioRef(trimmed) ? trimmed : null;
+}
+
+function touchMemoryClip(id: string, record: LocalAudioClipRecord, durableInIdb: boolean): void {
+    memoryClips.delete(id);
+    memoryClips.set(id, record);
+    if (durableInIdb) {
+        memoryOnlyClipIds.delete(id);
+    } else {
+        memoryOnlyClipIds.add(id);
+    }
+    evictOverflowMemoryClips();
+}
+
+function evictOverflowMemoryClips(): void {
+    const evictableCount = (): number => {
+        let count = 0;
+        for (const key of memoryClips.keys()) {
+            if (!memoryOnlyClipIds.has(key)) count += 1;
+        }
+        return count;
+    };
+    while (evictableCount() > MAX_LOCAL_AUDIO_MEMORY_CACHE) {
+        let evictKey: string | undefined;
+        for (const key of memoryClips.keys()) {
+            if (key !== activePlayingLocalAudioRef && !memoryOnlyClipIds.has(key)) {
+                evictKey = key;
+                break;
+            }
+        }
+        if (evictKey === undefined) break;
+        memoryClips.delete(evictKey);
+    }
+}
+
+function touchObjectUrl(id: string, url: string): void {
+    objectUrlCache.delete(id);
+    objectUrlCache.set(id, url);
+    evictOverflowObjectUrls();
+}
+
+function evictOverflowObjectUrls(): void {
+    while (objectUrlCache.size > MAX_LOCAL_AUDIO_MEMORY_CACHE) {
+        let evictKey: string | undefined;
+        for (const key of objectUrlCache.keys()) {
+            if (key !== activePlayingLocalAudioRef) {
+                evictKey = key;
+                break;
+            }
+        }
+        if (evictKey === undefined) break;
+        revokeCachedUrl(evictKey);
+    }
+}
 
 export function isLocalAudioRef(audioRef: string | null | undefined): boolean {
     return typeof audioRef === 'string' && audioRef.trim().startsWith(LOCAL_AUDIO_PREFIX);
@@ -136,6 +196,41 @@ async function getClipFromIdb(id: string): Promise<LocalAudioClipRecord | null> 
     });
 }
 
+async function getAllClipsFromIdb(): Promise<LocalAudioClipRecord[]> {
+    const db = await openAudioDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = (rows: LocalAudioClipRecord[]): void => {
+            if (!settled) {
+                settled = true;
+                resolve(rows);
+            }
+        };
+        try {
+            const tx = db.transaction(AUDIO_STORE_NAME, 'readonly');
+            const req = tx.objectStore(AUDIO_STORE_NAME).getAll();
+            req.onsuccess = () => {
+                const raw = Array.isArray(req.result) ? (req.result as LocalAudioClipRecord[]) : [];
+                done(raw.filter((item) => item && typeof item.id === 'string' && item.blob instanceof Blob));
+            };
+            req.onerror = () => done([]);
+            tx.oncomplete = () => closeDbQuietly(db);
+            tx.onerror = () => {
+                closeDbQuietly(db);
+                done([]);
+            };
+            tx.onabort = () => {
+                closeDbQuietly(db);
+                done([]);
+            };
+        } catch {
+            closeDbQuietly(db);
+            done([]);
+        }
+    });
+}
+
 async function deleteClipFromIdb(id: string): Promise<void> {
     const db = await openAudioDb();
     if (!db) return;
@@ -201,17 +296,18 @@ export async function saveLocalEntryAudio(
         pendingSync: true
     };
 
+    const hasIdb = getIndexedDbFactory() !== null;
     const persisted = await putClipInIdb(record);
     if (!persisted) {
         throw new Error('Không thể lưu bản ghi âm vào bộ nhớ cục bộ của trình duyệt. Vui lòng thử lại.');
     }
 
-    memoryClips.set(localAudioId, record);
+    touchMemoryClip(localAudioId, record, hasIdb);
 
     let objectUrl = '';
     if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
         objectUrl = URL.createObjectURL(blob);
-        objectUrlCache.set(localAudioId, objectUrl);
+        touchObjectUrl(localAudioId, objectUrl);
     }
 
     return { localAudioId, objectUrl };
@@ -221,12 +317,31 @@ export async function getLocalEntryAudioRecord(audioRef: string): Promise<LocalA
     const trimmed = (audioRef || '').trim();
     if (!isLocalAudioRef(trimmed)) return null;
     const mem = memoryClips.get(trimmed);
-    if (mem) return mem;
+    if (mem) {
+        touchMemoryClip(trimmed, mem, !memoryOnlyClipIds.has(trimmed));
+        return mem;
+    }
     const fromIdb = await getClipFromIdb(trimmed);
     if (fromIdb) {
-        memoryClips.set(trimmed, fromIdb);
+        touchMemoryClip(trimmed, fromIdb, true);
     }
     return fromIdb;
+}
+
+export async function listPendingLocalAudioClips(): Promise<LocalAudioClipRecord[]> {
+    const fromIdb = await getAllClipsFromIdb();
+    const merged = new Map<string, LocalAudioClipRecord>();
+    for (const rec of fromIdb) {
+        if (rec.pendingSync !== false) {
+            merged.set(rec.id, rec);
+        }
+    }
+    for (const [id, rec] of memoryClips.entries()) {
+        if (rec.pendingSync !== false && !merged.has(id)) {
+            merged.set(id, rec);
+        }
+    }
+    return Array.from(merged.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export async function resolveLocalAudioUrl(audioRef: string): Promise<string | null> {
@@ -234,21 +349,39 @@ export async function resolveLocalAudioUrl(audioRef: string): Promise<string | n
     if (!isLocalAudioRef(trimmed)) return null;
 
     const cached = objectUrlCache.get(trimmed);
-    if (cached) return cached;
+    if (cached) {
+        touchObjectUrl(trimmed, cached);
+        return cached;
+    }
 
     const inflight = inflightUrlLookups.get(trimmed);
     if (inflight) return inflight;
 
-    const lookup = (async (): Promise<string | null> => {
+    let lookup!: Promise<string | null>;
+    lookup = (async (): Promise<string | null> => {
         const record = await getLocalEntryAudioRecord(trimmed);
+        if (inflightUrlLookups.get(trimmed) !== lookup) {
+            return null;
+        }
         if (!record || !record.blob) return null;
         const alreadyCached = objectUrlCache.get(trimmed);
-        if (alreadyCached) return alreadyCached;
+        if (alreadyCached) {
+            touchObjectUrl(trimmed, alreadyCached);
+            return alreadyCached;
+        }
         if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
             return null;
         }
         const url = URL.createObjectURL(record.blob);
-        objectUrlCache.set(trimmed, url);
+        if (inflightUrlLookups.get(trimmed) !== lookup) {
+            try {
+                URL.revokeObjectURL(url);
+            } catch {
+                void 0;
+            }
+            return null;
+        }
+        touchObjectUrl(trimmed, url);
         return url;
     })().finally(() => {
         if (inflightUrlLookups.get(trimmed) === lookup) {
@@ -263,20 +396,33 @@ export async function resolveLocalAudioUrl(audioRef: string): Promise<string | n
 export async function deleteLocalEntryAudio(audioRef: string): Promise<void> {
     const trimmed = (audioRef || '').trim();
     if (!isLocalAudioRef(trimmed)) return;
+    if (activePlayingLocalAudioRef === trimmed) {
+        activePlayingLocalAudioRef = null;
+    }
     inflightUrlLookups.delete(trimmed);
     revokeCachedUrl(trimmed);
     memoryClips.delete(trimmed);
+    memoryOnlyClipIds.delete(trimmed);
     await deleteClipFromIdb(trimmed);
 }
 
 export function revokeAllLocalAudioUrls(): void {
+    activePlayingLocalAudioRef = null;
     inflightUrlLookups.clear();
     for (const id of Array.from(objectUrlCache.keys())) {
         revokeCachedUrl(id);
     }
 }
 
+export function getLocalAudioCacheStatsForTests(): { memorySize: number; urlCacheSize: number } {
+    return {
+        memorySize: memoryClips.size,
+        urlCacheSize: objectUrlCache.size
+    };
+}
+
 export function clearMemoryLocalAudioClipsForTests(): void {
     revokeAllLocalAudioUrls();
     memoryClips.clear();
+    memoryOnlyClipIds.clear();
 }
