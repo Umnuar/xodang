@@ -128,6 +128,17 @@ export interface AlignmentModel {
     pairCount: number;
     phraseInductionMs?: number;
     getScore(direction: SearchDirection, sourceToken: string, targetToken: string): AlignmentScore | null;
+    getPriorSignal(
+        direction: SearchDirection,
+        sourceToken: string,
+        targetToken: string,
+        isSinglePair: boolean
+    ): number;
+    getPhrasePriorSignal(
+        direction: SearchDirection,
+        sourceKey: string,
+        targetTokens: string[]
+    ): number;
     getNullProb(direction: SearchDirection, sourceToken: string): number;
     getTopTargets(direction: SearchDirection, sourceToken: string, limit?: number): InducedLexiconEntry[];
     getInducedBestTarget(direction: SearchDirection, sourceToken: string): InducedLexiconEntry | null;

@@ -357,6 +357,118 @@ describe('PWA Service Worker & Cache Preservation Tests (Rule 8 Compliance)', ()
             const fallbackManifestRes = await timeoutResp!;
             expect(await fallbackManifestRes.text()).toBe('{"version":1}');
             vi.useRealTimers();
+
+            // Supabase Storage audio URL caching + 206 Partial Content Range slicing + If-Range + opaque guard
+            const supaAudioUrl = 'https://example.supabase.co/storage/v1/object/public/contributions-audio/uploads/word_1.m4a';
+            const audioBytes = new Uint8Array([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+            audioCache.put.mockClear();
+            vi.stubGlobal('fetch', vi.fn(async () => new Response(audioBytes, {
+                status: 200,
+                headers: { 'Content-Type': 'audio/mp4', ETag: '"v1-audio"' }
+            })));
+
+            const audioWaitUntil: Promise<unknown>[] = [];
+            let fullAudioResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: supaAudioUrl,
+                    destination: 'audio',
+                    cache: 'default',
+                    mode: 'cors',
+                    headers: new Headers()
+                },
+                waitUntil: (p: Promise<unknown>) => audioWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    fullAudioResp = p;
+                }
+            });
+            const firstAudio = await fullAudioResp!;
+            expect(firstAudio.status).toBe(200);
+            await Promise.all(audioWaitUntil);
+            expect(cacheStores.get('tudien-audio')!.has(supaAudioUrl)).toBe(true);
+
+            // Range request against cached Supabase audio with matching If-Range returns 206 Partial Content slice
+            let rangeResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: supaAudioUrl,
+                    destination: 'audio',
+                    cache: 'default',
+                    mode: 'cors',
+                    headers: new Headers({ Range: 'bytes=2-5', 'If-Range': '"v1-audio"' })
+                },
+                waitUntil: () => {},
+                respondWith: (p: Promise<Response> | Response) => {
+                    rangeResp = p;
+                }
+            });
+            const partialAudio = await rangeResp!;
+            expect(partialAudio.status).toBe(206);
+            expect(partialAudio.headers.get('Content-Range')).toBe('bytes 2-5/10');
+            expect(partialAudio.headers.get('Accept-Ranges')).toBe('bytes');
+            expect(Array.from(new Uint8Array(await partialAudio.arrayBuffer()))).toEqual([12, 13, 14, 15]);
+
+            // Mismatched If-Range forwards to network instead of returning stale 206 slice
+            const freshBytes = new Uint8Array([99, 98, 97]);
+            const ifRangeFetch = vi.fn(async () => new Response(freshBytes, {
+                status: 200,
+                headers: { 'Content-Type': 'audio/mp4', ETag: '"v2-audio"' }
+            }));
+            vi.stubGlobal('fetch', ifRangeFetch);
+            const ifRangeWaitUntil: Promise<unknown>[] = [];
+            let ifRangeResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: supaAudioUrl,
+                    destination: 'audio',
+                    cache: 'default',
+                    mode: 'cors',
+                    headers: new Headers({ Range: 'bytes=2-5', 'If-Range': '"v2-audio"' })
+                },
+                waitUntil: (p: Promise<unknown>) => ifRangeWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    ifRangeResp = p;
+                }
+            });
+            const revalidatedAudio = await ifRangeResp!;
+            expect(ifRangeFetch).toHaveBeenCalledTimes(1);
+            expect(revalidatedAudio.status).toBe(200);
+            await Promise.all(ifRangeWaitUntil);
+
+            // Uncached Range request passes straight through to network and does NOT cache 206 or opaque responses
+            const uncachedSupaUrl = 'https://example.supabase.co/storage/v1/object/public/contributions-audio/uploads/stream_only.webm';
+            const opaqueMockResponse = {
+                ok: true,
+                status: 200,
+                type: 'opaque',
+                clone: () => opaqueMockResponse
+            } as unknown as Response;
+            const opaqueNetFetch = vi.fn(async () => opaqueMockResponse);
+            vi.stubGlobal('fetch', opaqueNetFetch);
+            const streamWaitUntil: Promise<unknown>[] = [];
+            let streamResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: uncachedSupaUrl,
+                    destination: 'audio',
+                    cache: 'default',
+                    mode: 'no-cors',
+                    headers: new Headers()
+                },
+                waitUntil: (p: Promise<unknown>) => streamWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    streamResp = p;
+                }
+            });
+            const streamed = await streamResp!;
+            expect(streamed.type).toBe('opaque');
+            expect(opaqueNetFetch).toHaveBeenCalledTimes(1);
+            await Promise.all(streamWaitUntil);
+            expect(cacheStores.get('tudien-audio')!.has(uncachedSupaUrl)).toBe(false);
         } finally {
             (globalThis as Record<string, unknown>).addEventListener = origAddEventListener;
             (globalThis as Record<string, unknown>).skipWaiting = origSkipWaiting;

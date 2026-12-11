@@ -35,9 +35,86 @@ const PURE_NUMBER_REGEX = /^(?:[+-]?\d+(?:[.,:/-]\d+)*%?)$/;
 const CODE_IDENTIFIER_REGEX = /^(?=.*\p{L})(?=.*\d)[\p{L}\d]+(?:[-_./][\p{L}\d]+)*$/u;
 
 const NON_ASCII_REGEX = /[^\x00-\x7f]/;
+const PARENS_REGEX = /\([^)]*\)/g;
+const WHITESPACE_REGEX = /\s+/g;
+const NON_SIMPLE_SPACE_REGEX = /[\t\n\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const TOKENIZE_NORM_REGEX = /[']?[\p{L}\p{N}\p{M}]+(?:[-'][\p{L}\p{N}\p{M}]+)*/gu;
+const TOKENIZE_FOLD_ASCII_REGEX = /[a-z0-9]+(?:['-][a-z0-9]+)*/g;
+const TOKENIZE_FOLD_UNICODE_REGEX = /[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*/gu;
+const HAS_ALNUM_REGEX = /[\p{L}\p{N}]/u;
+const SINGLE_WORD_CHAR_REGEX = /^[\p{L}\p{N}\p{M}]$/u;
+const SINGLE_ALNUM_CHAR_REGEX = /^[\p{L}\p{N}]$/u;
+const CLEAN_TERM_PUNCT_REGEX = /[;,/()]/;
+const TRAILING_TM_PUNCT_REGEX = /[.?!…]+$/u;
+const TRAILING_CROSSREF_PUNCT_REGEX = /[.,;:!?]+$/;
+const SEE_EXTRA_REGEX = /^xem\s+thêm/iu;
+const SEE_COLON_REGEX = /^xem(?:\s+thêm)?\s*:/iu;
+const SEE_EXTRA_META_REGEX = /^xem\s+thêm(?:\s|:)/iu;
+
+// Programmatically derived BMP character tables (built once from JS Unicode runtime in <0.5ms;
+// zero hardcoded vocabulary, 100% identical to Unicode property classes and stripDiacritics).
+const BMP_TABLE_SIZE = 0x2000;
+const LATIN_FOLD_TABLE: Array<string | undefined> = new Array(BMP_TABLE_SIZE);
+const WORD_CHAR_BMP = new Uint8Array(BMP_TABLE_SIZE);
+const ALNUM_CHAR_BMP = new Uint8Array(BMP_TABLE_SIZE);
+(function initUnicodeTables() {
+    for (let cp = 0; cp < BMP_TABLE_SIZE; cp += 1) {
+        const ch = String.fromCharCode(cp);
+        if (SINGLE_WORD_CHAR_REGEX.test(ch)) {
+            WORD_CHAR_BMP[cp] = 1;
+            if (SINGLE_ALNUM_CHAR_REGEX.test(ch)) {
+                ALNUM_CHAR_BMP[cp] = 1;
+            }
+        }
+        if ((cp >= 0x00c0 && cp <= 0x024f) || (cp >= 0x1e00 && cp <= 0x1eff)) {
+            LATIN_FOLD_TABLE[cp] = stripDiacritics(ch).toLowerCase();
+        }
+    }
+})();
+
+function hasAlnumFast(str: string): boolean {
+    for (let i = 0; i < str.length; i += 1) {
+        const c = str.charCodeAt(i);
+        if (c < BMP_TABLE_SIZE) {
+            if (ALNUM_CHAR_BMP[c] === 1) return true;
+        } else {
+            return HAS_ALNUM_REGEX.test(str);
+        }
+    }
+    return false;
+}
+
+// Returns true iff every character is guaranteed already in canonical NFC with no caron vowels
+// and no variant apostrophes (skips expensive ICU normalize('NFC') on 99%+ of corpus strings).
+function isAlreadyCanonicalOrthography(str: string): boolean {
+    for (let i = 0; i < str.length; i += 1) {
+        const c = str.charCodeAt(i);
+        if (c < 0x80) {
+            if (c === 0x60) return false; // backtick `
+            continue;
+        }
+        // Combining marks or caron precomposed vowels need full NFC/caron normalization
+        if (c >= 0x00c0 && c <= 0x024f) {
+            // Exclude precomposed caron vowels: Ě(011A) ě(011B) Ǎ(01CD) ǎ(01CE) Ǐ(01CF) ǐ(01D0) Ǒ(01D1) ǒ(01D2) Ǔ(01D3) ǔ(01D4)
+            if (c === 0x011a || c === 0x011b || (c >= 0x01cd && c <= 0x01d4)) {
+                return false;
+            }
+            continue;
+        }
+        if (c >= 0x1e00 && c <= 0x1eff) {
+            continue;
+        }
+        // Any other non-ASCII char (combining diacritics U+0300..U+036F, curly quotes, punctuation, etc.)
+        return false;
+    }
+    return true;
+}
 
 export function normalizeOrthography(raw: string): string {
     if (!raw) return '';
+    if (isAlreadyCanonicalOrthography(raw)) {
+        return raw;
+    }
     if (!NON_ASCII_REGEX.test(raw)) {
         return raw.indexOf('`') >= 0 ? raw.replace(/`/g, "'") : raw;
     }
@@ -50,11 +127,21 @@ export function normalizeOrthography(raw: string): string {
         : nfc;
 }
 
+export function cleanNormalizedPhraseKey(norm: string): string {
+    if (!norm) return '';
+    const stripped = norm.indexOf('(') >= 0 ? norm.replace(PARENS_REGEX, ' ') : norm;
+    const trimmed = stripped.trim();
+    if (!trimmed) return '';
+    const collapsed =
+        trimmed.indexOf('  ') >= 0 || NON_SIMPLE_SPACE_REGEX.test(trimmed)
+            ? trimmed.replace(WHITESPACE_REGEX, ' ')
+            : trimmed;
+    return collapsed.toLowerCase();
+}
+
 export function cleanPhraseKey(raw: string): string {
     if (!raw) return '';
-    const norm = normalizeOrthography(raw);
-    const stripped = norm.indexOf('(') >= 0 ? norm.replace(/\([^)]*\)/g, ' ') : norm;
-    return stripped.replace(/\s+/g, ' ').trim().toLowerCase();
+    return cleanNormalizedPhraseKey(normalizeOrthography(raw));
 }
 
 export function hasDiacritics(text: string): boolean {
@@ -74,16 +161,31 @@ export function hasDiacritics(text: string): boolean {
 
 export function foldCleanKeyToAscii(cleanKey: string): string {
     if (!cleanKey) return '';
-    // Fast ASCII path: skip NFD allocation when already pure ASCII
-    let isAscii = true;
+    let firstNonAscii = -1;
     for (let i = 0; i < cleanKey.length; i += 1) {
         if (cleanKey.charCodeAt(i) > 127) {
-            isAscii = false;
+            firstNonAscii = i;
             break;
         }
     }
-    if (isAscii) return cleanKey;
-    return stripDiacritics(cleanKey).toLowerCase();
+    if (firstNonAscii < 0) return cleanKey;
+
+    let out = cleanKey.slice(0, firstNonAscii);
+    for (let i = firstNonAscii; i < cleanKey.length; i += 1) {
+        const c = cleanKey.charCodeAt(i);
+        if (c < 128) {
+            out += cleanKey[i];
+        } else {
+            const mapped = c < BMP_TABLE_SIZE ? LATIN_FOLD_TABLE[c] : undefined;
+            if (mapped !== undefined) {
+                out += mapped;
+            } else {
+                // Fallback for combining marks or non-Latin characters
+                return stripDiacritics(cleanKey).toLowerCase();
+            }
+        }
+    }
+    return out;
 }
 
 export function cleanFoldedKey(raw: string): string {
@@ -112,15 +214,32 @@ export function normalizePreglottalToken(token: string): string {
 export function normalizePreglottalKey(phraseKey: string): string {
     if (!phraseKey || (phraseKey.indexOf('ƀ') < 0 && phraseKey.indexOf("'") < 0)) return phraseKey;
     if (phraseKey.indexOf(' ') < 0) return normalizePreglottalToken(phraseKey);
-    const tokens = phraseKey.split(' ').filter(Boolean);
+    const tokens = phraseKey.split(' ');
     let changed = false;
-    const out = tokens.map((tok) => {
+    const out: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        if (!tok) continue;
         const next = normalizePreglottalToken(tok);
         if (next !== tok) changed = true;
-        return next;
-    });
+        out.push(next);
+    }
     return changed ? out.join(' ') : phraseKey;
 }
+
+const DIALECT_DIPHTHONG_CHECK_REGEX = /(?:oăng|óang|oáng|òang|õang|eăng|éang|eáng|èang|ẽang|iâng|íêng|iếng|ìêng|ĩêng|iêng|iăng|íang|iáng|ìang|ĩang|uăn|úan|uán|ùan|ũan|âi)/;
+const DIALECT_VOWEL_CHAR_MAP = new Map<number, string>([
+    ['ă'.charCodeAt(0), 'a'], ['á'.charCodeAt(0), 'a'], ['à'.charCodeAt(0), 'a'],
+    ['ả'.charCodeAt(0), 'a'], ['ã'.charCodeAt(0), 'a'], ['ạ'.charCodeAt(0), 'a'],
+    ['ĕ'.charCodeAt(0), 'e'], ['é'.charCodeAt(0), 'e'], ['è'.charCodeAt(0), 'e'],
+    ['ẻ'.charCodeAt(0), 'e'], ['ẽ'.charCodeAt(0), 'e'], ['ẹ'.charCodeAt(0), 'e'],
+    ['ĭ'.charCodeAt(0), 'i'], ['í'.charCodeAt(0), 'i'], ['ì'.charCodeAt(0), 'i'],
+    ['ỉ'.charCodeAt(0), 'i'], ['ĩ'.charCodeAt(0), 'i'], ['ị'.charCodeAt(0), 'i'],
+    ['ŏ'.charCodeAt(0), 'o'], ['ó'.charCodeAt(0), 'o'], ['ò'.charCodeAt(0), 'o'],
+    ['ỏ'.charCodeAt(0), 'o'], ['õ'.charCodeAt(0), 'o'], ['ọ'.charCodeAt(0), 'o'],
+    ['ŭ'.charCodeAt(0), 'u'], ['ú'.charCodeAt(0), 'u'], ['ù'.charCodeAt(0), 'u'],
+    ['ủ'.charCodeAt(0), 'u'], ['ũ'.charCodeAt(0), 'u'], ['ụ'.charCodeAt(0), 'u']
+]);
 
 /**
  * Token-local Sedang dialect orthographic normalization (Đăk Tô 2008 <-> Tu Mơ Rông / VOV4).
@@ -133,32 +252,49 @@ export function normalizeDialectToken(token: string): string {
 
     // Preserve preglottal 'b (distinct phoneme from plain b in Sedang phonology) while
     // unifying ƀ <-> 'b and stripping stray leading glottal marks before non-b consonants.
-    return clean
-        .replace(/ƀ/g, "'b")
-        .replace(/^'(?=[^b])/u, '')
-        .replace(/oăng|óang|oáng|òang|õang/g, 'oang')
-        .replace(/eăng|éang|eáng|èang|ẽang/g, 'eang')
-        .replace(/iâng|íêng|iếng|ìêng|ĩêng|iêng/g, 'ieng')
-        .replace(/iăng|íang|iáng|ìang|ĩang/g, 'iang')
-        .replace(/uăn|úan|uán|ùan|ũan/g, 'uan')
-        .replace(/âi/g, 'ai')
-        .replace(/[ăáàảãạ]/g, 'a')
-        .replace(/[ĕéèẻẽẹ]/g, 'e')
-        .replace(/[ĭíìỉĩị]/g, 'i')
-        .replace(/[ŏóòỏõọ]/g, 'o')
-        .replace(/[ŭúùủũụ]/g, 'u');
+    let res = clean;
+    if (res.indexOf('ƀ') >= 0) res = res.replace(/ƀ/g, "'b");
+    if (res.charCodeAt(0) === 39 && res.charCodeAt(1) !== 98) res = res.slice(1);
+    if (DIALECT_DIPHTHONG_CHECK_REGEX.test(res)) {
+        res = res
+            .replace(/oăng|óang|oáng|òang|õang/g, 'oang')
+            .replace(/eăng|éang|eáng|èang|ẽang/g, 'eang')
+            .replace(/iâng|íêng|iếng|ìêng|ĩêng|iêng/g, 'ieng')
+            .replace(/iăng|íang|iáng|ìang|ĩang/g, 'iang')
+            .replace(/uăn|úan|uán|ùan|ũan/g, 'uan')
+            .replace(/âi/g, 'ai');
+    }
+
+    // Single-pass vowel register fold (equivalent to 5 chained regex replaces)
+    let firstMapped = -1;
+    for (let i = 0; i < res.length; i += 1) {
+        if (DIALECT_VOWEL_CHAR_MAP.has(res.charCodeAt(i))) {
+            firstMapped = i;
+            break;
+        }
+    }
+    if (firstMapped < 0) return res;
+    let out = res.slice(0, firstMapped);
+    for (let i = firstMapped; i < res.length; i += 1) {
+        const mapped = DIALECT_VOWEL_CHAR_MAP.get(res.charCodeAt(i));
+        out += mapped !== undefined ? mapped : res[i];
+    }
+    return out;
 }
 
 export function normalizeDialectKey(phraseKey: string): string {
     if (!phraseKey) return '';
     if (phraseKey.indexOf(' ') < 0) return normalizeDialectToken(phraseKey);
-    const tokens = phraseKey.split(' ').filter(Boolean);
+    const tokens = phraseKey.split(' ');
     let changed = false;
-    const out = tokens.map((tok) => {
+    const out: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        if (!tok) continue;
         const next = normalizeDialectToken(tok);
         if (next !== tok) changed = true;
-        return next;
-    });
+        out.push(next);
+    }
     return changed ? out.join(' ') : phraseKey;
 }
 
@@ -194,34 +330,49 @@ export function normalizeDenasalToken(token: string): string {
 export function normalizeDenasalKey(phraseKey: string): string {
     if (!phraseKey) return '';
     if (phraseKey.indexOf(' ') < 0) return normalizeDenasalToken(phraseKey);
-    const tokens = phraseKey.split(' ').filter(Boolean);
+    const tokens = phraseKey.split(' ');
     let changed = false;
-    const out = tokens.map((tok) => {
+    const out: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        if (!tok) continue;
         const next = normalizeDenasalToken(tok);
         if (next !== tok) changed = true;
-        return next;
-    });
+        out.push(next);
+    }
     return changed ? out.join(' ') : phraseKey;
 }
 
-export function normalizeTmKey(raw: string): string {
-    return normalizeOrthography(raw)
-        .replace(/\s+/g, ' ')
+export function normalizeAlreadyNormalizedTmKey(norm: string): string {
+    return norm
+        .replace(WHITESPACE_REGEX, ' ')
         .trim()
-        .replace(/[.?!…]+$/u, '')
+        .replace(TRAILING_TM_PUNCT_REGEX, '')
         .trim()
         .toLowerCase();
 }
 
+export function normalizeTmKey(raw: string): string {
+    return normalizeAlreadyNormalizedTmKey(normalizeOrthography(raw));
+}
+
 export function normalizeTmFoldedKey(raw: string): string {
     const key = normalizeTmKey(raw);
-    return key ? stripDiacritics(key).toLowerCase().replace(/\s+/g, ' ').trim() : '';
+    return key ? stripDiacritics(key).toLowerCase().replace(WHITESPACE_REGEX, ' ').trim() : '';
+}
+
+export function foldAlreadyNormalizedTmKey(tmKey: string): string {
+    if (!tmKey) return '';
+    const folded = foldCleanKeyToAscii(tmKey);
+    return folded.indexOf('  ') >= 0 || NON_SIMPLE_SPACE_REGEX.test(folded)
+        ? folded.replace(WHITESPACE_REGEX, ' ').trim()
+        : folded.trim();
 }
 
 export function applyTrailingPunctuation(source: string, target: string, keepTargetEnding = false): string {
-    const ending = source.trimEnd().match(/[.?!…]+$/u)?.[0];
+    const ending = source.trimEnd().match(TRAILING_TM_PUNCT_REGEX)?.[0];
     if (!ending && keepTargetEnding) return target;
-    return target.trimEnd().replace(/[.?!…]+$/u, '') + (ending ?? '');
+    return target.trimEnd().replace(TRAILING_TM_PUNCT_REGEX, '') + (ending ?? '');
 }
 
 export function tokenizeInput(text: string): RawToken[] {
@@ -243,16 +394,85 @@ export function tokenizeInput(text: string): RawToken[] {
     return tokens;
 }
 
+export function tokenizeAlreadyNormalizedLower(normLower: string): string[] {
+    const len = normLower.length;
+    if (len === 0) return [];
+    const tokens: string[] = [];
+    let i = 0;
+    while (i < len) {
+        const c = normLower.charCodeAt(i);
+        if (c >= BMP_TABLE_SIZE) {
+            const matches = normLower.match(TOKENIZE_NORM_REGEX);
+            return matches ? matches : [];
+        }
+        let start = -1;
+        if (WORD_CHAR_BMP[c] === 1) {
+            start = i;
+            i += 1;
+        } else if (c === 39 && i + 1 < len) {
+            const next = normLower.charCodeAt(i + 1);
+            if (next >= BMP_TABLE_SIZE) {
+                const matches = normLower.match(TOKENIZE_NORM_REGEX);
+                return matches ? matches : [];
+            }
+            if (WORD_CHAR_BMP[next] === 1) {
+                start = i;
+                i += 2;
+            } else {
+                i += 1;
+                continue;
+            }
+        } else {
+            i += 1;
+            continue;
+        }
+
+        while (i < len) {
+            const ch = normLower.charCodeAt(i);
+            if (ch >= BMP_TABLE_SIZE) {
+                const matches = normLower.match(TOKENIZE_NORM_REGEX);
+                return matches ? matches : [];
+            }
+            if (WORD_CHAR_BMP[ch] === 1) {
+                i += 1;
+            } else if ((ch === 45 || ch === 39) && i + 1 < len) {
+                const after = normLower.charCodeAt(i + 1);
+                if (after >= BMP_TABLE_SIZE) {
+                    const matches = normLower.match(TOKENIZE_NORM_REGEX);
+                    return matches ? matches : [];
+                }
+                if (WORD_CHAR_BMP[after] === 1) {
+                    i += 2;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        tokens.push(normLower.slice(start, i));
+    }
+    return tokens;
+}
+
+export function tokenizeAlreadyFoldedLower(foldedLower: string): string[] {
+    if (!foldedLower) return [];
+    const regex = NON_ASCII_REGEX.test(foldedLower)
+        ? TOKENIZE_FOLD_UNICODE_REGEX
+        : TOKENIZE_FOLD_ASCII_REGEX;
+    const matches = foldedLower.match(regex);
+    return matches ? matches : [];
+}
+
 export function tokenizeNormalizedWords(text: string): string[] {
     const clean = normalizeOrthography(text).toLowerCase();
-    const matches = clean.match(/[']?[\p{L}\p{N}\p{M}]+(?:[-'][\p{L}\p{N}\p{M}]+)*/gu);
+    const matches = clean.match(TOKENIZE_NORM_REGEX);
     return matches ? matches : [];
 }
 
 export function tokenizeFoldedWords(text: string): string[] {
-    const folded = stripDiacritics(normalizeOrthography(text).toLowerCase());
-    const matches = folded.match(/[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*/gu);
-    return matches ? matches : [];
+    const folded = foldCleanKeyToAscii(normalizeOrthography(text).toLowerCase());
+    return tokenizeAlreadyFoldedLower(folded);
 }
 
 export function isSkippableExample(text: string): boolean {
@@ -261,11 +481,24 @@ export function isSkippableExample(text: string): boolean {
 }
 
 export function isSingleCleanTerm(raw: string): boolean {
-    return !/[;,/()]/.test(normalizeOrthography(raw).trim());
+    return !CLEAN_TERM_PUNCT_REGEX.test(normalizeOrthography(raw).trim());
+}
+
+export function isAlreadyNormalizedSingleCleanTerm(norm: string): boolean {
+    return !CLEAN_TERM_PUNCT_REGEX.test(norm);
+}
+
+export function countCleanKeyWords(cleanKey: string): number {
+    if (!cleanKey) return 0;
+    let words = 1;
+    for (let i = 0; i < cleanKey.length; i += 1) {
+        if (cleanKey.charCodeAt(i) === 32) words += 1;
+    }
+    return words;
 }
 
 export function countCleanWords(raw: string): number {
-    return cleanPhraseKey(raw).split(' ').filter(Boolean).length;
+    return countCleanKeyWords(cleanPhraseKey(raw));
 }
 
 export function isTitleCaseWord(word: string): boolean {
@@ -303,31 +536,41 @@ export function preserveInitialCase(source: string, target: string): string {
  * cross-references when `<target>` is a known ethnic headword AND NOT a standalone Vietnamese
  * headword, preventing real Vietnamese phrases like "Xem phim" or "Xem lại" from being dropped.
  */
-export function extractCrossRefTarget(
-    rawViet: string,
+export function extractCrossRefTargetNormalized(
+    trimmed: string,
     ethnicHeadwords?: ReadonlySet<string>,
     vietHeadwords?: ReadonlySet<string>
 ): string | null {
-    const trimmed = normalizeOrthography(rawViet).trim();
     if (!trimmed) return null;
+    // Fast-path first-char check: cross-ref patterns ONLY start with d/đ/b/c/x (case-insensitive)
+    const c0 = trimmed.charCodeAt(0);
+    if (
+        c0 !== 100 && c0 !== 68 && // d/D
+        c0 !== 273 && c0 !== 272 && // đ/Đ
+        c0 !== 98 && c0 !== 66 && // b/B
+        c0 !== 99 && c0 !== 67 && // c/C
+        c0 !== 120 && c0 !== 88 // x/X
+    ) {
+        return null;
+    }
 
     const explicitMatch = EXPLICIT_CROSS_REF_REGEX.exec(trimmed);
     if (explicitMatch) {
-        return explicitMatch[1].replace(/[.,;:!?]+$/, '').trim() || null;
+        return explicitMatch[1].replace(TRAILING_CROSSREF_PUNCT_REGEX, '').trim() || null;
     }
 
     const seeMatch = SEE_CROSS_REF_REGEX.exec(trimmed);
     if (!seeMatch) return null;
 
-    const candidate = seeMatch[1].replace(/[.,;:!?]+$/, '').trim();
+    const candidate = seeMatch[1].replace(TRAILING_CROSSREF_PUNCT_REGEX, '').trim();
     if (!candidate) return null;
 
     if (!ethnicHeadwords) {
         // Without corpus verification, only treat explicit "xem thêm ..." as cross-ref
-        return /^xem\s+thêm/iu.test(trimmed) ? candidate : null;
+        return SEE_EXTRA_REGEX.test(trimmed) ? candidate : null;
     }
 
-    const candKey = cleanPhraseKey(candidate);
+    const candKey = cleanNormalizedPhraseKey(candidate);
     if (!candKey) return null;
 
     const isKnownEthnic = ethnicHeadwords.has(candKey);
@@ -335,65 +578,112 @@ export function extractCrossRefTarget(
 
     // Require target to exist in ethnic lexicon and not be an everyday Vietnamese word
     // (unless the notation explicitly says "xem thêm:" or "xem:")
-    if (isKnownEthnic && (!isKnownViet || /^xem(?:\s+thêm)?\s*:/iu.test(trimmed))) {
+    if (isKnownEthnic && (!isKnownViet || SEE_COLON_REGEX.test(trimmed))) {
         return candidate;
     }
 
     return null;
 }
 
-export function isExplicitMetaCrossRef(raw: string): boolean {
-    const trimmed = normalizeOrthography(raw).trim();
-    return EXPLICIT_CROSS_REF_REGEX.test(trimmed) || /^xem\s+thêm(?:\s|:)/iu.test(trimmed);
+export function extractCrossRefTarget(
+    rawViet: string,
+    ethnicHeadwords?: ReadonlySet<string>,
+    vietHeadwords?: ReadonlySet<string>
+): string | null {
+    const trimmed = normalizeOrthography(rawViet).trim();
+    return extractCrossRefTargetNormalized(trimmed, ethnicHeadwords, vietHeadwords);
 }
 
-export function extractPrimaryGloss(raw: string): string {
-    const clean = normalizeOrthography(raw)
-        .replace(/\([^)]*\)/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+export function isExplicitMetaCrossRef(raw: string): boolean {
+    const trimmed = normalizeOrthography(raw).trim();
+    return EXPLICIT_CROSS_REF_REGEX.test(trimmed) || SEE_EXTRA_META_REGEX.test(trimmed);
+}
+
+function extractPrimaryGlossFromClean(clean: string): string {
     if (!clean) return '';
-    const firstPart = clean.split(/[;/]/)[0]?.trim() || clean;
-    const commaParts = firstPart.split(',');
-    if (commaParts.length > 1 && commaParts[0].trim().length >= 2) {
-        return commaParts[0].trim();
+    const semiIdx = clean.indexOf(';');
+    const slashIdx = clean.indexOf('/');
+    let splitIdx = -1;
+    if (semiIdx >= 0 && slashIdx >= 0) splitIdx = Math.min(semiIdx, slashIdx);
+    else splitIdx = semiIdx >= 0 ? semiIdx : slashIdx;
+    const firstPart = splitIdx >= 0 ? clean.slice(0, splitIdx).trim() || clean : clean;
+    const commaIdx = firstPart.indexOf(',');
+    if (commaIdx >= 0) {
+        const beforeComma = firstPart.slice(0, commaIdx).trim();
+        if (beforeComma.length >= 2) return beforeComma;
     }
     return firstPart;
 }
 
-export function extractCleanTargetGlosses(
-    raw: string,
+export function extractPrimaryGloss(raw: string): string {
+    const clean = normalizeOrthography(raw)
+        .replace(PARENS_REGEX, ' ')
+        .replace(WHITESPACE_REGEX, ' ')
+        .trim();
+    return extractPrimaryGlossFromClean(clean);
+}
+
+export function extractCleanTargetGlossesNormalized(
+    trimmed: string,
     isEthnicToViet: boolean,
     ethnicHeadwords?: ReadonlySet<string>,
     vietHeadwords?: ReadonlySet<string>
 ): string[] {
-    const trimmed = normalizeOrthography(raw).trim();
     if (!trimmed) return [];
-    if (isEthnicToViet && extractCrossRefTarget(trimmed, ethnicHeadwords, vietHeadwords)) {
+    if (isEthnicToViet && extractCrossRefTargetNormalized(trimmed, ethnicHeadwords, vietHeadwords)) {
         return [];
     }
 
-    const withoutParens = trimmed.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const withoutParens =
+        trimmed.indexOf('(') >= 0
+            ? trimmed.replace(PARENS_REGEX, ' ').replace(WHITESPACE_REGEX, ' ').trim()
+            : trimmed.indexOf('  ') >= 0 || NON_SIMPLE_SPACE_REGEX.test(trimmed)
+              ? trimmed.replace(WHITESPACE_REGEX, ' ').trim()
+              : trimmed;
     if (!withoutParens) return [];
+
+    // Fast path for the ~85% of entries with a single clean gloss (no ';', '/', ',')
+    if (
+        withoutParens.indexOf(';') < 0 &&
+        withoutParens.indexOf('/') < 0 &&
+        withoutParens.indexOf(',') < 0
+    ) {
+        if (!hasAlnumFast(withoutParens)) return [];
+        if (
+            isEthnicToViet &&
+            withoutParens !== trimmed &&
+            extractCrossRefTargetNormalized(withoutParens, ethnicHeadwords, vietHeadwords)
+        ) {
+            return [];
+        }
+        return [withoutParens];
+    }
 
     const glosses: string[] = [];
     const seenKeys = new Set<string>();
     const addGloss = (candidate: string) => {
-        const clean = candidate.replace(/\s+/g, ' ').trim();
-        if (!clean || !/[\p{L}\p{N}]/u.test(clean)) return;
-        if (isEthnicToViet && extractCrossRefTarget(clean, ethnicHeadwords, vietHeadwords)) return;
-        const key = cleanPhraseKey(clean);
+        const clean =
+            candidate.indexOf('  ') >= 0 || NON_SIMPLE_SPACE_REGEX.test(candidate)
+                ? candidate.replace(WHITESPACE_REGEX, ' ').trim()
+                : candidate.trim();
+        if (!clean || !hasAlnumFast(clean)) return;
+        if (isEthnicToViet && extractCrossRefTargetNormalized(clean, ethnicHeadwords, vietHeadwords)) return;
+        const key = cleanNormalizedPhraseKey(clean);
         if (!key || seenKeys.has(key)) return;
         seenKeys.add(key);
         glosses.push(clean);
     };
 
-    const primary = extractPrimaryGloss(withoutParens);
+    const primary = extractPrimaryGlossFromClean(withoutParens);
     if (primary) addGloss(primary);
 
     for (const semiPart of withoutParens.split(/[;/]/)) {
         const trimmedSemi = semiPart.trim();
         if (!trimmedSemi) continue;
+        if (trimmedSemi.indexOf(',') < 0) {
+            addGloss(trimmedSemi);
+            continue;
+        }
         const commaParts = trimmedSemi
             .split(',')
             .map((part) => part.trim())
@@ -401,7 +691,7 @@ export function extractCleanTargetGlosses(
         const looksLikeGlossList =
             commaParts.length > 1 &&
             !/[.?!]$/.test(trimmedSemi) &&
-            commaParts.every((part) => countCleanWords(part) <= 4);
+            commaParts.every((part) => countCleanKeyWords(cleanNormalizedPhraseKey(part)) <= 4);
 
         if (looksLikeGlossList) {
             for (const commaPart of commaParts) {
@@ -413,4 +703,14 @@ export function extractCleanTargetGlosses(
     }
 
     return glosses;
+}
+
+export function extractCleanTargetGlosses(
+    raw: string,
+    isEthnicToViet: boolean,
+    ethnicHeadwords?: ReadonlySet<string>,
+    vietHeadwords?: ReadonlySet<string>
+): string[] {
+    const trimmed = normalizeOrthography(raw).trim();
+    return extractCleanTargetGlossesNormalized(trimmed, isEthnicToViet, ethnicHeadwords, vietHeadwords);
 }

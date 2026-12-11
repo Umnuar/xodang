@@ -209,6 +209,8 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         pairCount: 0,
         phraseInductionMs: 0,
         getScore: () => null,
+        getPriorSignal: () => 0,
+        getPhrasePriorSignal: () => 0,
         getNullProb: () => 0,
         getTopTargets: () => [],
         getInducedBestTarget: () => null,
@@ -669,7 +671,8 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
                 const pV2X = probV2X[eid];
                 pairFwdX2V[matRow + xi] = pX2V;
                 pairFwdV2X[matRow + xi] = pV2X;
-                pairBiScore[matRow + xi] = Math.sqrt(Math.max(0, pX2V * pV2X));
+                const prod = pX2V * pV2X;
+                pairBiScore[matRow + xi] = prod > 0 ? Math.sqrt(prod) : 0;
 
                 const scoreW = realPriorX * pX2V;
                 sum += scoreW;
@@ -867,14 +870,17 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
 
                 for (let len = 2; len <= 3 && i1 + len <= srcLen; len += 1) {
                     const i2 = i1 + len - 1;
-                    let srcKey: string;
-                    if (len === 2) {
-                        srcKey = `${srcArr[i1]},${srcArr[i1 + 1]}`;
-                    } else {
+                    // Fast exit: if no source token in [i1..i2] is aligned, skip before any DF/string work
+                    if (
+                        srcMask[i1] === 0 &&
+                        srcMask[i1 + 1] === 0 &&
+                        (len === 2 || srcMask[i2] === 0)
+                    ) {
+                        continue;
+                    }
+                    if (len === 3) {
                         const bg12 = srcArr[i1 + 1] * srcStride + srcArr[i1 + 2];
                         if ((srcBigramDF.get(bg12) || 0) < 2) continue;
-                        srcKey = `${srcArr[i1]},${srcArr[i1 + 1]},${srcArr[i1 + 2]}`;
-                        if ((srcTrigramDF.get(srcKey) || 0) < 2) continue;
                     }
 
                     let minJ = tgtLen;
@@ -996,6 +1002,13 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
                         }
                         if (lostTranslation) continue;
                     }
+
+                    // Only allocate string keys AFTER all alignment, consistency & guard filters pass!
+                    const srcKey =
+                        len === 2
+                            ? `${srcArr[i1]},${srcArr[i1 + 1]}`
+                            : `${srcArr[i1]},${srcArr[i1 + 1]},${srcArr[i1 + 2]}`;
+                    if (len === 3 && (srcTrigramDF.get(srcKey) || 0) < 2) continue;
 
                     const tgtKey =
                         outLen === 1
@@ -1582,6 +1595,103 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         return computeTokenNullProb(xid, xUnalignedCount, xNullPostSum, xEligibleOcc);
     };
 
+    // Zero-allocation fast path for corpus-index sense prior scoring (avoids AlignmentScore object + PMI log2)
+    const getPriorSignal = (
+        direction: SearchDirection,
+        sourceToken: string,
+        targetToken: string,
+        isSinglePair: boolean
+    ): number => {
+        const xid = direction === 'ethnic_to_viet' ? xVocab.get(sourceToken) : xVocab.get(targetToken);
+        if (xid === undefined) return 0;
+        const vid = direction === 'ethnic_to_viet' ? vVocab.get(targetToken) : vVocab.get(sourceToken);
+        if (vid === undefined) return 0;
+        const eid = sharedEdges.get(xid, vid);
+        if (eid < 0) return 0;
+
+        const pX2V = probX2V[eid];
+        const pV2X = probV2X[eid];
+        const forwardProb = direction === 'ethnic_to_viet' ? pX2V : pV2X;
+        const prod = pX2V * pV2X;
+        const bidirectional = prod > 0 ? Math.sqrt(prod) : 0;
+        const cooc = edgeCooc[eid];
+        const denom = xDocFreq[xid] + vDocFreq[vid];
+        const dice = denom > 0 ? Math.min(1, (2 * cooc) / denom) : 0;
+
+        if (isSinglePair) {
+            return (
+                4.6 * bidirectional +
+                2.6 * forwardProb +
+                1.4 * dice +
+                0.55 * Math.log1p(cooc)
+            );
+        }
+        return (
+            4.0 * bidirectional +
+            2.0 * forwardProb +
+            1.0 * dice +
+            0.45 * Math.log1p(cooc)
+        );
+    };
+
+    const getPhrasePriorSignal = (
+        direction: SearchDirection,
+        sourceKey: string,
+        targetTokens: string[]
+    ): number => {
+        const tLen = targetTokens.length;
+        if (tLen === 0) return 0;
+        const isE2V = direction === 'ethnic_to_viet';
+        if (sourceKey.indexOf(' ') < 0 && tLen === 1) {
+            return getPriorSignal(direction, sourceKey, targetTokens[0], true);
+        }
+
+        const srcVocab = isE2V ? xVocab : vVocab;
+        const tgtVocab = isE2V ? vVocab : xVocab;
+        const tgtIds: number[] = [];
+        for (let j = 0; j < tLen; j += 1) {
+            const tid = tgtVocab.get(targetTokens[j]);
+            if (tid !== undefined) tgtIds.push(tid);
+        }
+        if (tgtIds.length === 0) return 0;
+
+        const srcTokens = sourceKey.indexOf(' ') >= 0 ? sourceKey.split(' ') : [sourceKey];
+        const sLen = srcTokens.length;
+        let sumBest = 0;
+        let matchedPairs = 0;
+        for (let i = 0; i < sLen; i += 1) {
+            const sid = srcVocab.get(srcTokens[i]);
+            if (sid === undefined) continue;
+            let bestForSrc = 0;
+            for (let j = 0; j < tgtIds.length; j += 1) {
+                const tid = tgtIds[j];
+                const xid = isE2V ? sid : tid;
+                const vid = isE2V ? tid : sid;
+                const eid = sharedEdges.get(xid, vid);
+                if (eid < 0) continue;
+                const pX2V = probX2V[eid];
+                const pV2X = probV2X[eid];
+                const forwardProb = isE2V ? pX2V : pV2X;
+                const prod = pX2V * pV2X;
+                const bidirectional = prod > 0 ? Math.sqrt(prod) : 0;
+                const cooc = edgeCooc[eid];
+                const denom = xDocFreq[xid] + vDocFreq[vid];
+                const dice = denom > 0 ? Math.min(1, (2 * cooc) / denom) : 0;
+                const val =
+                    4.0 * bidirectional +
+                    2.0 * forwardProb +
+                    1.0 * dice +
+                    0.45 * Math.log1p(cooc);
+                if (val > bestForSrc) bestForSrc = val;
+            }
+            if (bestForSrc > 0) {
+                sumBest += bestForSrc;
+                matchedPairs += 1;
+            }
+        }
+        return matchedPairs > 0 ? sumBest / sLen : 0;
+    };
+
     const getInducedPhrases = (direction: SearchDirection): InducedPhraseEntry[] =>
         direction === 'viet_to_ethnic' ? inducedPhrasesV2X : inducedPhrasesX2V;
 
@@ -1589,6 +1699,8 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         pairCount: numPairs,
         phraseInductionMs,
         getScore,
+        getPriorSignal,
+        getPhrasePriorSignal,
         getNullProb,
         getTopTargets,
         getInducedBestTarget,

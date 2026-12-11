@@ -412,4 +412,110 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         expandBtn?.click();
         expect(document.querySelectorAll('#result .word-card').length).toBeGreaterThan(6);
     });
+
+    it('releases Audio elements across sequential translation clips without double-advancing on error and pauses sequence when word-card audio plays', async () => {
+        const originalSupabaseUrl = APP_CONFIG.SUPABASE_URL;
+        (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://example.supabase.co';
+
+        interface FakeAudioInstance {
+            src: string;
+            paused: boolean;
+            pause: ReturnType<typeof vi.fn>;
+            load: ReturnType<typeof vi.fn>;
+            removeAttribute: ReturnType<typeof vi.fn>;
+            play: ReturnType<typeof vi.fn>;
+            emit: (type: string) => void;
+        }
+        const createdAudios: FakeAudioInstance[] = [];
+
+        class MockAudio {
+            src: string;
+            paused = false;
+            private listeners = new Map<string, Array<() => void>>();
+            pause = vi.fn(() => {
+                this.paused = true;
+            });
+            load = vi.fn();
+            removeAttribute = vi.fn((attr: string) => {
+                if (attr === 'src') this.src = '';
+            });
+            play = vi.fn(() => {
+                this.paused = false;
+                // First clip rejects AND dispatches error -> must advance ONCE (to clip 2), never skip!
+                if (createdAudios.length === 1) {
+                    queueMicrotask(() => this.emit('error'));
+                    return Promise.reject(new Error('decode error'));
+                }
+                return Promise.resolve();
+            });
+            constructor(url: string) {
+                this.src = url;
+                createdAudios.push(this as unknown as FakeAudioInstance);
+            }
+            addEventListener(type: string, cb: () => void): void {
+                const list = this.listeners.get(type) || [];
+                list.push(cb);
+                this.listeners.set(type, list);
+            }
+            emit(type: string): void {
+                const list = (this.listeners.get(type) || []).slice();
+                this.listeners.delete(type);
+                for (const cb of list) cb();
+            }
+        }
+
+        const idleCallbacks: Array<() => void> = [];
+        const cancelIdleSpy = vi.fn();
+        vi.stubGlobal('Audio', MockAudio as unknown as typeof Audio);
+        (window as unknown as Record<string, unknown>).requestIdleCallback = vi.fn((cb: () => void) => {
+            idleCallbacks.push(cb);
+            return 42;
+        });
+        (window as unknown as Record<string, unknown>).cancelIdleCallback = cancelIdleSpy;
+
+        const supaAudio1 = 'https://example.supabase.co/storage/v1/object/public/contributions-audio/uploads/rung.webm';
+        const supaAudio2 = 'https://example.supabase.co/storage/v1/object/public/contributions-audio/uploads/nuoc.m4a';
+        vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
+            { viet: 'Rừng', ethnic: 'Bri', driveId: supaAudio1 },
+            { viet: 'Nước', ethnic: 'Đak', driveId: supaAudio2 }
+        ]);
+
+        try {
+            await initHome();
+            expect(idleCallbacks.length).toBe(1);
+
+            const wordInput = document.getElementById('word') as HTMLTextAreaElement;
+            const searchForm = document.getElementById('searchForm') as HTMLFormElement;
+            wordInput.value = 'rừng nước';
+            searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            // Explicit search cancels pending idle warm-up cleanly
+            expect(cancelIdleSpy).toHaveBeenCalledWith(42);
+
+            const btnPlay = document.getElementById('btnPlayTranslation') as HTMLButtonElement;
+            expect(btnPlay.disabled).toBe(false);
+            btnPlay.click();
+
+            await vi.waitFor(() => {
+                expect(createdAudios.length).toBe(2);
+            });
+            // Clip 1 rejected + errored, yet advanced strictly ONCE to Clip 2 and released Clip 1's src!
+            expect(createdAudios[0].removeAttribute).toHaveBeenCalledWith('src');
+            expect(createdAudios[0].load).toHaveBeenCalled();
+            expect(createdAudios[1].src).toBe(supaAudio2);
+
+            // Playing a word-card <audio> pauses & releases the active translation sequence audio
+            const resultDiv = document.getElementById('result')!;
+            const cardAudio = document.createElement('audio');
+            resultDiv.appendChild(cardAudio);
+            cardAudio.dispatchEvent(new Event('play', { bubbles: false }));
+
+            expect(createdAudios[1].pause).toHaveBeenCalled();
+            expect(createdAudios[1].removeAttribute).toHaveBeenCalledWith('src');
+            expect(btnPlay.classList.contains('is-playing')).toBe(false);
+        } finally {
+            (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = originalSupabaseUrl;
+            delete (window as unknown as Record<string, unknown>).requestIdleCallback;
+            delete (window as unknown as Record<string, unknown>).cancelIdleCallback;
+        }
+    });
 });

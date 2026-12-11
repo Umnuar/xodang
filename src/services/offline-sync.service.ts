@@ -23,9 +23,10 @@ export function getAudioUrl(driveId: string): string {
         try {
             const parsed = new URL(cleanId);
             if (!isAllowedHttpsOrigin(cleanId) || /%2f|%5c/i.test(parsed.pathname)) return '';
+            const supabaseOrigin = (APP_CONFIG.SUPABASE_URL || '').trim().replace(/\/+$/, '');
             for (const base of [
                 APP_CONFIG.AUDIO_BASE_URL,
-                APP_CONFIG.SUPABASE_URL && `${APP_CONFIG.SUPABASE_URL}/storage/v1/object/public/contributions-audio`
+                supabaseOrigin && `${supabaseOrigin}/storage/v1/object/public/contributions-audio`
             ]) {
                 if (!isAllowedHttpsOrigin(base)) continue;
                 const allowed = new URL(base);
@@ -457,7 +458,7 @@ async function fetchIndividualAudioIds(
     emitProgress: (loaded: number, total: number, percent: number, force?: boolean) => void
 ): Promise<{ added: number; quotaExceeded: boolean }> {
     if (ids.length === 0) return { added: 0, quotaExceeded: false };
-    const queue = [...ids];
+    let cursor = 0;
     let loaded = baseLoaded;
     let added = 0;
     let aborted = false;
@@ -466,14 +467,14 @@ async function fetchIndividualAudioIds(
     const concurrency = 4;
 
     async function worker(): Promise<void> {
-        while (!aborted && queue.length > 0) {
-            const id = queue.shift()!;
+        while (!aborted && cursor < ids.length) {
+            const id = ids[cursor++];
             const url = getAudioUrl(id);
             if (!url) continue;
             try {
                 const res = await fetch(url, { cache: 'no-store', signal: abortController.signal });
                 if (aborted) break;
-                if (res.ok) {
+                if (res.ok && res.status !== 206 && res.type !== 'opaque') {
                     await cache.put(url, res.clone());
                     const entry = packIndex?.files[id];
                     if (entry) {
@@ -487,7 +488,7 @@ async function fetchIndividualAudioIds(
                 if (isQuotaExceededError(err)) {
                     quotaExceeded = true;
                     aborted = true;
-                    queue.length = 0;
+                    cursor = ids.length;
                     abortController.abort();
                     break;
                 }
@@ -545,12 +546,12 @@ async function executeOfflineAudioDownload(
                     emitProgress(upToDateCount, total, fraction * 60);
                 });
 
-                const queue = [...packableIds];
+                let packCursor = 0;
                 let aborted = false;
 
                 const putWorker = async (): Promise<void> => {
-                    while (!aborted && queue.length > 0) {
-                        const id = queue.shift()!;
+                    while (!aborted && packCursor < packableIds.length) {
+                        const id = packableIds[packCursor++];
                         const entry = packIndex.files[id];
                         if (!Array.isArray(entry)) continue;
                         const [offset, len, hash] = entry;
@@ -568,7 +569,7 @@ async function executeOfflineAudioDownload(
                                 await cache.put(getAudioUrl(id), response);
                             } catch (err) {
                                 aborted = true;
-                                queue.length = 0;
+                                packCursor = packableIds.length;
                                 if (isQuotaExceededError(err)) {
                                     quotaExceeded = true;
                                     break;

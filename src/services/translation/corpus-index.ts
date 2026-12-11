@@ -5,22 +5,22 @@ import {
     type BilingualSentenceTokens
 } from './alignment-model';
 import {
-    cleanPhraseKey,
-    countCleanWords,
-    extractCleanTargetGlosses,
-    extractCrossRefTarget,
+    cleanNormalizedPhraseKey,
+    countCleanKeyWords,
+    extractCleanTargetGlossesNormalized,
+    extractCrossRefTargetNormalized,
+    foldAlreadyNormalizedTmKey,
     foldCleanKeyToAscii,
     foldInternalHyphens,
-    isSingleCleanTerm,
+    isAlreadyNormalizedSingleCleanTerm,
     isSkippableExample,
+    normalizeAlreadyNormalizedTmKey,
     normalizeDenasalKey,
     normalizeDialectKey,
     normalizeOrthography,
     normalizePreglottalKey,
-    normalizeTmFoldedKey,
-    normalizeTmKey,
-    tokenizeFoldedWords,
-    tokenizeNormalizedWords
+    tokenizeAlreadyFoldedLower,
+    tokenizeAlreadyNormalizedLower
 } from './normalizer';
 import type {
     CorpusIndex,
@@ -126,7 +126,13 @@ function addCandidateToMap(
         return;
     }
 
-    const existingIdx = bucket.findIndex((c) => c.targetKey === candidate.targetKey);
+    let existingIdx = -1;
+    for (let i = 0; i < bucket.length; i += 1) {
+        if (bucket[i].targetKey === candidate.targetKey) {
+            existingIdx = i;
+            break;
+        }
+    }
     if (existingIdx >= 0) {
         const existing = bucket[existingIdx];
         if (existing === candidate) return;
@@ -175,7 +181,12 @@ function addCandidateToMap(
     bucket.push(candidate);
 }
 
-function appendUniqueGlosses(sensesMap: Map<string, string[]>, key: string, glosses: string[]): void {
+function appendUniqueGlosses(
+    sensesMap: Map<string, string[]>,
+    sensesSeenMap: Map<string, Set<string>>,
+    key: string,
+    glosses: string[]
+): void {
     if (!key || glosses.length === 0) return;
     let bucket = sensesMap.get(key);
     if (!bucket) {
@@ -183,18 +194,22 @@ function appendUniqueGlosses(sensesMap: Map<string, string[]>, key: string, glos
         return;
     }
 
+    let seen = sensesSeenMap.get(key);
+    if (!seen) {
+        seen = new Set<string>();
+        for (let j = 0; j < bucket.length; j += 1) {
+            const gk = cleanNormalizedPhraseKey(bucket[j]);
+            if (gk) seen.add(gk);
+        }
+        sensesSeenMap.set(key, seen);
+    }
+
     for (let i = 0; i < glosses.length; i += 1) {
         const gloss = glosses[i];
-        const glossKey = cleanPhraseKey(gloss);
-        if (!glossKey) continue;
-        let dup = false;
-        for (let j = 0; j < bucket.length; j += 1) {
-            if (cleanPhraseKey(bucket[j]) === glossKey) {
-                dup = true;
-                break;
-            }
-        }
-        if (!dup) bucket.push(gloss);
+        const glossKey = cleanNormalizedPhraseKey(gloss);
+        if (!glossKey || seen.has(glossKey)) continue;
+        seen.add(glossKey);
+        bucket.push(gloss);
     }
 }
 
@@ -256,25 +271,36 @@ function buildTmIndex(records: TmRecord[]): DirectionalTmIndex {
 
 function resolveCrossReferenceEntry(
     entry: DictionaryEntry,
+    normViet: string,
     ethnicExactConcrete: Map<string, DictionaryEntry>,
     ethnicExactAny: Map<string, DictionaryEntry>,
     ethnicHeadwords: Set<string>,
     vietHeadwords: Set<string>
 ): DictionaryEntry | null {
-    const visited = new Set<DictionaryEntry>();
-    let current: DictionaryEntry = entry;
-    const MAX_HOPS = 12;
+    const firstRef = extractCrossRefTargetNormalized(normViet, ethnicHeadwords, vietHeadwords);
+    if (!firstRef) return entry;
 
-    for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
+    const visited = new Set<DictionaryEntry>();
+    visited.add(entry);
+    let current: DictionaryEntry | undefined =
+        ethnicExactConcrete.get(cleanNormalizedPhraseKey(firstRef)) ||
+        ethnicExactAny.get(cleanNormalizedPhraseKey(firstRef));
+    if (!current || current === entry) return null;
+
+    const MAX_HOPS = 12;
+    for (let hop = 1; hop <= MAX_HOPS; hop += 1) {
         if (visited.has(current)) return null;
         visited.add(current);
 
-        const refTarget = extractCrossRefTarget(current.viet, ethnicHeadwords, vietHeadwords);
+        const refTarget = extractCrossRefTargetNormalized(
+            normalizeOrthography(current.viet).trim(),
+            ethnicHeadwords,
+            vietHeadwords
+        );
         if (!refTarget) return current;
         if (hop === MAX_HOPS) return null;
 
-        const refKey = cleanPhraseKey(refTarget);
-        // Prefer a concrete (non-cross-ref) entry for the target headword to avoid false cycles
+        const refKey = cleanNormalizedPhraseKey(refTarget);
         const next = ethnicExactConcrete.get(refKey) || ethnicExactAny.get(refKey);
         if (!next || next === current) return null;
         current = next;
@@ -290,45 +316,11 @@ function scoreSensePrior(
     alignment: CorpusIndex['alignment'],
     targetLm: CorpusIndex['vietLm']
 ): number {
-    const srcTokens = sourceKey.indexOf(' ') >= 0 ? sourceKey.split(' ') : [sourceKey];
     const tgtTokens = candidate.targetTokens;
-
-    let alignSignal = 0;
-    if (srcTokens.length > 0 && tgtTokens.length > 0) {
-        if (srcTokens.length === 1 && tgtTokens.length === 1) {
-            const sc = alignment.getScore(direction, srcTokens[0], tgtTokens[0]);
-            if (sc) {
-                alignSignal =
-                    4.6 * sc.bidirectional +
-                    2.6 * sc.forwardProb +
-                    1.4 * sc.dice +
-                    0.55 * Math.log1p(sc.coocCount);
-            }
-        } else {
-            let sumBest = 0;
-            let matchedPairs = 0;
-            for (let i = 0; i < srcTokens.length; i += 1) {
-                let bestForSrc = 0;
-                for (let j = 0; j < tgtTokens.length; j += 1) {
-                    const sc = alignment.getScore(direction, srcTokens[i], tgtTokens[j]);
-                    if (!sc) continue;
-                    const val =
-                        4.0 * sc.bidirectional +
-                        2.0 * sc.forwardProb +
-                        1.0 * sc.dice +
-                        0.45 * Math.log1p(sc.coocCount);
-                    if (val > bestForSrc) bestForSrc = val;
-                }
-                if (bestForSrc > 0) {
-                    sumBest += bestForSrc;
-                    matchedPairs += 1;
-                }
-            }
-            if (matchedPairs > 0) {
-                alignSignal = sumBest / srcTokens.length;
-            }
-        }
-    }
+    const alignSignal =
+        tgtTokens.length > 0
+            ? alignment.getPhrasePriorSignal(direction, sourceKey, tgtTokens)
+            : 0;
 
     // Small target frequency prior from corpus text (only secondary to alignment)
     let tgtFreqSum = 0;
@@ -411,7 +403,7 @@ function finalizeTables(
         const existing = tables.senses.get(key);
         if (existing) {
             for (let i = 0; i < existing.length; i += 1) {
-                const gk = cleanPhraseKey(existing[i]);
+                const gk = cleanNormalizedPhraseKey(existing[i]);
                 if (gk && !seen.has(gk)) {
                     seen.add(gk);
                     ordered.push(existing[i]);
@@ -479,7 +471,15 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
     }
     const fingerprint = computeCorpusFingerprint(corpus);
 
-    // Pass 1: Collect headword sets (needed for safe cross-reference resolution) and bilingual pairs
+    // Pass 1: Normalize headwords ONCE per entry and collect headword sets + cached cleaned keys
+    const nEntries = corpus.length;
+    const normViets: string[] = new Array(nEntries);
+    const normEthnics: string[] = new Array(nEntries);
+    const normVov4s: string[] = new Array(nEntries);
+    const vietPartKeys: Array<string[] | undefined> = new Array(nEntries);
+    const ethPartKeys: Array<string[] | undefined> = new Array(nEntries);
+    const vov4PartKeys: Array<string[] | undefined> = new Array(nEntries);
+
     const ethnicHeadwords = new Set<string>();
     const vietHeadwords = new Set<string>();
     const ethnicExactAny = new Map<string, DictionaryEntry>();
@@ -492,57 +492,92 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
     const vietTmRecords: TmRecord[] = [];
     const ethnicTmRecords: TmRecord[] = [];
 
-    for (let idx = 0; idx < corpus.length; idx += 1) {
+    const MULTI_PART_SEP = /[;,/]/;
+    const extractSourceKeysOnce = (normRaw: string): string[] => {
+        const fullKey = cleanNormalizedPhraseKey(normRaw);
+        const list: string[] = [];
+        if (fullKey) list.push(fullKey);
+        if (MULTI_PART_SEP.test(normRaw)) {
+            const parts = normRaw.split(MULTI_PART_SEP);
+            for (let p = 0; p < parts.length; p += 1) {
+                const pk = cleanNormalizedPhraseKey(parts[p]);
+                if (pk && list.indexOf(pk) < 0) list.push(pk);
+            }
+        }
+        return list;
+    };
+
+    for (let idx = 0; idx < nEntries; idx += 1) {
         const entry = corpus[idx];
         if (!entry || !entry.viet || !entry.ethnic) continue;
 
-        const vietFullKey = cleanPhraseKey(entry.viet);
-        if (vietFullKey) vietHeadwords.add(vietFullKey);
-        for (const part of normalizeOrthography(entry.viet).split(/[;,/]/)) {
-            const pk = cleanPhraseKey(part);
-            if (pk) vietHeadwords.add(pk);
+        const normViet = normalizeOrthography(entry.viet).trim();
+        const normEth = normalizeOrthography(entry.ethnic).trim();
+        if (!normViet || !normEth) continue;
+        normViets[idx] = normViet;
+        normEthnics[idx] = normEth;
+
+        const vKeys = extractSourceKeysOnce(normViet);
+        vietPartKeys[idx] = vKeys;
+        for (let i = 0; i < vKeys.length; i += 1) vietHeadwords.add(vKeys[i]);
+
+        const eKeys = extractSourceKeysOnce(normEth);
+        ethPartKeys[idx] = eKeys;
+        for (let i = 0; i < eKeys.length; i += 1) {
+            const k = eKeys[i];
+            ethnicHeadwords.add(k);
+            if (!ethnicExactAny.has(k)) ethnicExactAny.set(k, entry);
         }
 
-        const ethnicSources = entry.vov4Variant ? [entry.ethnic, entry.vov4Variant] : [entry.ethnic];
-        for (const rawEth of ethnicSources) {
-            const fullKey = cleanPhraseKey(rawEth);
-            if (fullKey) {
-                ethnicHeadwords.add(fullKey);
-                if (!ethnicExactAny.has(fullKey)) ethnicExactAny.set(fullKey, entry);
-            }
-            for (const part of normalizeOrthography(rawEth).split(/[;,/]/)) {
-                const pk = cleanPhraseKey(part);
-                if (pk) {
-                    ethnicHeadwords.add(pk);
-                    if (!ethnicExactAny.has(pk)) ethnicExactAny.set(pk, entry);
+        if (entry.vov4Variant) {
+            const normVov4 = normalizeOrthography(entry.vov4Variant).trim();
+            if (normVov4) {
+                normVov4s[idx] = normVov4;
+                const bKeys = extractSourceKeysOnce(normVov4);
+                vov4PartKeys[idx] = bKeys;
+                for (let i = 0; i < bKeys.length; i += 1) {
+                    const k = bKeys[i];
+                    ethnicHeadwords.add(k);
+                    if (!ethnicExactAny.has(k)) ethnicExactAny.set(k, entry);
                 }
             }
         }
     }
 
-    // Populate concrete (non-cross-ref) ethnic headword map for cycle-resistant alias resolution
-    for (let idx = 0; idx < corpus.length; idx += 1) {
+    // Populate concrete (non-cross-ref) ethnic headword map and cache cross-ref flag per entry
+    const isCrossRefEntry = new Uint8Array(nEntries);
+    for (let idx = 0; idx < nEntries; idx += 1) {
+        const normViet = normViets[idx];
+        if (!normViet) continue;
+        if (extractCrossRefTargetNormalized(normViet, ethnicHeadwords, vietHeadwords)) {
+            isCrossRefEntry[idx] = 1;
+            continue;
+        }
         const entry = corpus[idx];
-        if (!entry || !entry.viet || !entry.ethnic) continue;
-        if (extractCrossRefTarget(entry.viet, ethnicHeadwords, vietHeadwords)) continue;
-        const ethnicSources = entry.vov4Variant ? [entry.ethnic, entry.vov4Variant] : [entry.ethnic];
-        for (const rawEth of ethnicSources) {
-            const fullKey = cleanPhraseKey(rawEth);
-            if (fullKey && !ethnicExactConcrete.has(fullKey)) ethnicExactConcrete.set(fullKey, entry);
-            for (const part of normalizeOrthography(rawEth).split(/[;,/]/)) {
-                const pk = cleanPhraseKey(part);
-                if (pk && !ethnicExactConcrete.has(pk)) ethnicExactConcrete.set(pk, entry);
+        const eKeys = ethPartKeys[idx];
+        if (eKeys) {
+            for (let i = 0; i < eKeys.length; i += 1) {
+                const k = eKeys[i];
+                if (!ethnicExactConcrete.has(k)) ethnicExactConcrete.set(k, entry);
+            }
+        }
+        const bKeys = vov4PartKeys[idx];
+        if (bKeys) {
+            for (let i = 0; i < bKeys.length; i += 1) {
+                const k = bKeys[i];
+                if (!ethnicExactConcrete.has(k)) ethnicExactConcrete.set(k, entry);
             }
         }
     }
 
     // Pass 2: Extract clean bilingual examples for IBM1 alignment, Target LMs, and TM
-    const entryExVietTokens: string[][] = new Array(corpus.length);
-    const entryExEthnicTokens: string[][] = new Array(corpus.length);
+    // Single normalization + single diacritic-folding pass per example sentence (zero redundant NFC/NFD!)
+    const entryExVietTokens: string[][] = new Array(nEntries);
+    const entryExEthnicTokens: string[][] = new Array(nEntries);
 
-    for (let idx = 0; idx < corpus.length; idx += 1) {
+    for (let idx = 0; idx < nEntries; idx += 1) {
+        if (!normViets[idx]) continue;
         const entry = corpus[idx];
-        if (!entry || !entry.viet || !entry.ethnic) continue;
 
         const hasAudio = Boolean(entry.driveId && entry.driveId.trim());
         const exPairs = extractExamplePairs(entry);
@@ -553,14 +588,16 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
 
         for (let j = 0; j < exPairs.length; j += 1) {
             const pair = exPairs[j];
-            const vTmKey = normalizeTmKey(pair.viet);
-            const xTmKey = normalizeTmKey(pair.ethnic);
+            const vTmKey = normalizeAlreadyNormalizedTmKey(pair.viet);
+            const xTmKey = normalizeAlreadyNormalizedTmKey(pair.ethnic);
             if (!vTmKey || !xTmKey) continue;
 
-            const vNormToks = tokenizeNormalizedWords(pair.viet);
-            const xNormToks = tokenizeNormalizedWords(pair.ethnic);
-            const vFoldToks = tokenizeFoldedWords(pair.viet);
-            const xFoldToks = tokenizeFoldedWords(pair.ethnic);
+            const vFoldKey = foldAlreadyNormalizedTmKey(vTmKey);
+            const xFoldKey = foldAlreadyNormalizedTmKey(xTmKey);
+            const vNormToks = tokenizeAlreadyNormalizedLower(vTmKey);
+            const xNormToks = tokenizeAlreadyNormalizedLower(xTmKey);
+            const vFoldToks = tokenizeAlreadyFoldedLower(vFoldKey);
+            const xFoldToks = tokenizeAlreadyFoldedLower(xFoldKey);
 
             if (vNormToks.length > 0) {
                 vietSequences.push(vNormToks);
@@ -582,7 +619,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
                 source: pair.viet,
                 target: pair.ethnic,
                 sourceKey: vTmKey,
-                sourceFoldedKey: normalizeTmFoldedKey(vTmKey),
+                sourceFoldedKey: vFoldKey,
                 sourceTokens: vNormToks,
                 sourceTokenSet: new Set(vNormToks),
                 sourceFoldedTokens: vFoldToks,
@@ -597,7 +634,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
                 source: pair.ethnic,
                 target: pair.viet,
                 sourceKey: xTmKey,
-                sourceFoldedKey: normalizeTmFoldedKey(xTmKey),
+                sourceFoldedKey: xFoldKey,
                 sourceTokens: xNormToks,
                 sourceTokenSet: new Set(xNormToks),
                 sourceFoldedTokens: xFoldToks,
@@ -627,6 +664,7 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
         senses: new Map(),
         maxWords: 1
     };
+    const vietSensesSeen = new Map<string, Set<string>>();
 
     const ethnicTables: DirectionalPhraseTables = {
         exact: new Map(),
@@ -639,22 +677,34 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
         senses: new Map(),
         maxWords: 1
     };
+    const ethnicSensesSeen = new Map<string, Set<string>>();
+
+    const buildContextSig = (tokens: string[]): Map<string, number> => {
+        if (tokens.length === 0) return EMPTY_CONTEXT_SIG;
+        const sig = new Map<string, number>();
+        for (let i = 0; i < tokens.length; i += 1) {
+            const tok = tokens[i];
+            sig.set(tok, (sig.get(tok) || 0) + 1);
+        }
+        return sig;
+    };
 
     const registerEntryVariants = (
-        rawSource: string,
-        rawTarget: string,
+        normalizedSource: string,
+        normalizedTarget: string,
         entry: DictionaryEntry,
         tables: DirectionalPhraseTables,
+        sensesSeen: Map<string, Set<string>>,
         direction: SearchDirection,
         corpusOrder: number,
-        exampleSourceTokens: string[]
+        exampleSourceTokens: string[],
+        baseContextSig: Map<string, number>,
+        cachedSourceKeys?: string[]
     ) => {
-        const normalizedSource = normalizeOrthography(rawSource).trim();
-        const normalizedTarget = normalizeOrthography(rawTarget).trim();
         if (!normalizedSource || !normalizedTarget) return;
 
         const isE2V = direction === 'ethnic_to_viet';
-        const targetGlosses = extractCleanTargetGlosses(
+        const targetGlosses = extractCleanTargetGlossesNormalized(
             normalizedTarget,
             isE2V,
             ethnicHeadwords,
@@ -663,21 +713,25 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
         if (targetGlosses.length === 0) return;
 
         const primaryTarget = targetGlosses[0];
-        const primaryTargetKey = cleanPhraseKey(primaryTarget);
+        const primaryTargetKey = cleanNormalizedPhraseKey(primaryTarget);
         if (!primaryTargetKey) return;
 
-        const sourceKeys = new Set<string>();
-        const fullKey = cleanPhraseKey(normalizedSource);
-        if (fullKey) sourceKeys.add(fullKey);
-        for (const part of normalizedSource.split(/[;,/]/)) {
-            const pk = cleanPhraseKey(part);
-            if (pk) sourceKeys.add(pk);
+        let sourceKeysList: string[];
+        let fullKey: string;
+        if (cachedSourceKeys && cachedSourceKeys.length > 0) {
+            sourceKeysList = cachedSourceKeys;
+            fullKey = cachedSourceKeys[0];
+        } else {
+            sourceKeysList = extractSourceKeysOnce(normalizedSource);
+            fullKey = sourceKeysList[0] || '';
         }
+
         if (isE2V && fullKey && normalizedSource.includes('(') && exampleSourceTokens.length > 0) {
             const headword = fullKey.split(' ');
             const example = ` ${exampleSourceTokens.join(' ')} `;
+            let copied = false;
             for (const [, spelling] of normalizedSource.matchAll(/\(([^()]*)\)/g)) {
-                const alias = cleanPhraseKey(spelling);
+                const alias = cleanNormalizedPhraseKey(spelling);
                 if (!alias || !example.includes(` ${alias} `)) continue;
                 const words = alias.split(' ');
                 const sameShape = words.length === headword.length && words.every((word, i) => {
@@ -686,27 +740,25 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
                     return left === right ||
                         (/[ăĕĭŏŭ]$/u.test(word) && left === right.replace(/(?:ng|[mn])$/, ''));
                 });
-                if (sameShape) sourceKeys.add(alias);
+                if (sameShape && sourceKeysList.indexOf(alias) < 0) {
+                    if (!copied) {
+                        sourceKeysList = sourceKeysList.slice();
+                        copied = true;
+                    }
+                    sourceKeysList.push(alias);
+                }
             }
         }
 
         const hasAudio = Boolean(entry.driveId && entry.driveId.trim());
-        const sourceIsClean = isSingleCleanTerm(normalizedSource);
-        const targetIsClean = isSingleCleanTerm(normalizedTarget);
-        const targetTokens = tokenizeNormalizedWords(primaryTarget);
-        const targetWordCount = countCleanWords(primaryTarget);
+        const sourceIsClean = isAlreadyNormalizedSingleCleanTerm(normalizedSource);
+        const targetIsClean = isAlreadyNormalizedSingleCleanTerm(normalizedTarget);
+        const targetTokens = tokenizeAlreadyNormalizedLower(primaryTargetKey);
+        const targetWordCount = countCleanKeyWords(primaryTargetKey);
 
-        let baseContextSig = EMPTY_CONTEXT_SIG;
-        if (exampleSourceTokens.length > 0) {
-            baseContextSig = new Map<string, number>();
-            for (let i = 0; i < exampleSourceTokens.length; i += 1) {
-                const tok = exampleSourceTokens[i];
-                baseContextSig.set(tok, (baseContextSig.get(tok) || 0) + 1);
-            }
-        }
-
-        for (const key of sourceKeys) {
-            const wc = key.indexOf(' ') >= 0 ? key.split(' ').filter(Boolean).length : 1;
+        for (let sIdx = 0; sIdx < sourceKeysList.length; sIdx += 1) {
+            const key = sourceKeysList[sIdx];
+            const wc = countCleanKeyWords(key);
             if (wc > tables.maxWords) {
                 tables.maxWords = Math.min(wc, MAX_NGRAM_WORDS);
             }
@@ -729,27 +781,35 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
             };
 
             addCandidateToMap(tables.exact, key, candidate);
-            appendUniqueGlosses(tables.senses, key, targetGlosses);
+            appendUniqueGlosses(tables.senses, sensesSeen, key, targetGlosses);
 
-            const hyphenKey = foldInternalHyphens(key);
-            if (hyphenKey && hyphenKey !== key) {
-                addCandidateToMap(tables.hyphen, hyphenKey, candidate);
+            if (key.indexOf('-') >= 0) {
+                const hyphenKey = foldInternalHyphens(key);
+                if (hyphenKey && hyphenKey !== key) {
+                    addCandidateToMap(tables.hyphen, hyphenKey, candidate);
+                }
             }
 
             if (isE2V) {
-                const preglottalKey = normalizePreglottalKey(key);
-                if (preglottalKey && preglottalKey !== key && tables.preglottal) {
-                    addCandidateToMap(tables.preglottal, preglottalKey, candidate);
+                if (tables.preglottal && (key.indexOf('ƀ') >= 0 || key.indexOf("'") >= 0)) {
+                    const preglottalKey = normalizePreglottalKey(key);
+                    if (preglottalKey && preglottalKey !== key) {
+                        addCandidateToMap(tables.preglottal, preglottalKey, candidate);
+                    }
                 }
 
-                const dialectKey = normalizeDialectKey(key);
-                if (dialectKey && dialectKey !== key && tables.dialect) {
-                    addCandidateToMap(tables.dialect, dialectKey, candidate);
+                if (tables.dialect) {
+                    const dialectKey = normalizeDialectKey(key);
+                    if (dialectKey && dialectKey !== key) {
+                        addCandidateToMap(tables.dialect, dialectKey, candidate);
+                    }
                 }
 
-                const denasalKey = normalizeDenasalKey(key);
-                if (denasalKey && denasalKey !== key && tables.denasal) {
-                    addCandidateToMap(tables.denasal, denasalKey, candidate);
+                if (tables.denasal) {
+                    const denasalKey = normalizeDenasalKey(key);
+                    if (denasalKey && denasalKey !== key) {
+                        addCandidateToMap(tables.denasal, denasalKey, candidate);
+                    }
                 }
             }
 
@@ -761,57 +821,95 @@ export function getCorpusIndex(corpus: DictionaryEntry[]): CorpusIndex {
     };
 
     const EMPTY_TOKENS: string[] = [];
-    for (let idx = 0; idx < corpus.length; idx += 1) {
+    for (let idx = 0; idx < nEntries; idx += 1) {
+        const normViet = normViets[idx];
+        if (!normViet) continue;
         const entry = corpus[idx];
-        if (!entry || !entry.viet || !entry.ethnic) continue;
+        const normEth = normEthnics[idx];
+        const normVov4 = normVov4s[idx];
 
         const exVietTokens = entryExVietTokens[idx] || EMPTY_TOKENS;
         const exEthnicTokens = entryExEthnicTokens[idx] || EMPTY_TOKENS;
 
-        const resolvedForE2V = resolveCrossReferenceEntry(
-            entry,
-            ethnicExactConcrete,
-            ethnicExactAny,
-            ethnicHeadwords,
-            vietHeadwords
-        );
-
-        // Register viet -> ethnic only for non-cross-ref entries
-        if (!extractCrossRefTarget(entry.viet, ethnicHeadwords, vietHeadwords)) {
+        if (isCrossRefEntry[idx] === 0) {
+            // Fast path: non-cross-ref entry (99%+ of corpus) — skip resolveCrossReferenceEntry completely!
             registerEntryVariants(
-                entry.viet,
-                entry.ethnic,
+                normViet,
+                normEth,
                 entry,
                 vietTables,
+                vietSensesSeen,
                 'viet_to_ethnic',
                 idx,
-                exVietTokens
+                exVietTokens,
+                buildContextSig(exVietTokens),
+                vietPartKeys[idx]
             );
-        }
-
-        // Register ethnic -> viet (resolving structural cross-refs cleanly!)
-        if (resolvedForE2V) {
-            const targetViet = resolvedForE2V.viet;
-            const targetEntry = resolvedForE2V === entry ? entry : resolvedForE2V;
             registerEntryVariants(
-                entry.ethnic,
-                targetViet,
-                targetEntry,
+                normEth,
+                normViet,
+                entry,
                 ethnicTables,
+                ethnicSensesSeen,
                 'ethnic_to_viet',
                 idx,
-                exEthnicTokens
+                exEthnicTokens,
+                buildContextSig(exEthnicTokens),
+                ethPartKeys[idx]
             );
-            if (entry.vov4Variant) {
+            if (normVov4) {
                 registerEntryVariants(
-                    entry.vov4Variant,
+                    normVov4,
+                    normViet,
+                    entry,
+                    ethnicTables,
+                    ethnicSensesSeen,
+                    'ethnic_to_viet',
+                    idx,
+                    exEthnicTokens,
+                    buildContextSig(exEthnicTokens),
+                    vov4PartKeys[idx]
+                );
+            }
+        } else {
+            // Structural cross-ref entry: resolve alias target for ethnic -> viet only
+            const resolvedForE2V = resolveCrossReferenceEntry(
+                entry,
+                normViet,
+                ethnicExactConcrete,
+                ethnicExactAny,
+                ethnicHeadwords,
+                vietHeadwords
+            );
+            if (resolvedForE2V) {
+                const targetViet = normalizeOrthography(resolvedForE2V.viet).trim();
+                const targetEntry = resolvedForE2V === entry ? entry : resolvedForE2V;
+                registerEntryVariants(
+                    normEth,
                     targetViet,
                     targetEntry,
                     ethnicTables,
+                    ethnicSensesSeen,
                     'ethnic_to_viet',
                     idx,
-                    exEthnicTokens
+                    exEthnicTokens,
+                    buildContextSig(exEthnicTokens),
+                    ethPartKeys[idx]
                 );
+                if (normVov4) {
+                    registerEntryVariants(
+                        normVov4,
+                        targetViet,
+                        targetEntry,
+                        ethnicTables,
+                        ethnicSensesSeen,
+                        'ethnic_to_viet',
+                        idx,
+                        exEthnicTokens,
+                        buildContextSig(exEthnicTokens),
+                        vov4PartKeys[idx]
+                    );
+                }
             }
         }
     }
