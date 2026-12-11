@@ -244,3 +244,90 @@ Trước khi đi vào nút thắt còn tồn đọng, phép đo thực tế xác
 3. **Tác động tốt cho đợt thu âm 8.053 mục từ trên máy yếu:**
    - Giảm `PAGE_SIZE` bảng Dashboard trên mobile xuống `15–20` + dùng event delegation trên `<tbody>` + tối ưu `filterLocalMissingRows()` cho Phòng thu.
 4. **Đánh bóng bổ sung:** Cache fingerprint ở `faq.service.ts` + tăng debounce gợi ý Home lên `120–150 ms` và tránh `#suggestions` che nút `Dịch`.
+
+---
+
+## 7. Kiểm Chứng Đối Chiếu Trước (`828a6c9`) → Sau (`2125c13`) — Gói A (5 Tính Năng Dịch) & Gói B (Hiệu Năng Máy Siêu Yếu)
+
+- **Nền kiểm chứng:** `review/t7-final-audit-v2` đã `git merge main` tới `2125c13` (gộp sạch T3 + T4 + T1).
+- **Môi trường đo lại:** `npm run build` (`tsc && vite build`, 98 modules, `13.74s`) → `vite preview --host 127.0.0.1 --port 4180` (đã tắt sạch) → Playwright Chromium + CDP trên cùng 2 hồ sơ yếu (`4×` Laptop `1280×720` và `6×` Android `390×844` + Fast 3G & Home Slow 3G).
+- **Tình trạng lỗi toàn bộ phiên đo lại:** **`0 console.error`, `0 pageerror`, `0 HTTP 4xx–5xx`, `0 duplicate requests`** trên tất cả 7 khu vực × các hồ sơ & kịch bản Gói A.
+
+### 7.1. Kích thước gói build production (`828a6c9` → `2125c13`)
+
+| Chunk chính | Trước (`828a6c9`) | Sau (`2125c13`) | Thay đổi |
+|---|---:|---:|---|
+| `games-*.js` (Hub Trò chơi) | `127.33 kB` (`31.32 kB` gz) | **`67.88 kB`** (`18.63 kB` gz) | **-46.7%** (tách lazy 4 mini-game: `8.4 / 22.1 / 22.3 / 12.5 kB`) |
+| `offline-indicator-*.js` | `91.59 kB` (`31.53 kB` gz) | **`61.78 kB`** (`22.10 kB` gz) | **-32.5%** (tách `supabase-admin.service.ts`) |
+| `search.worker-*.js` | *(không có CorpusIndex)* | `71.37 kB` (chạy nền Worker) | Chuyển toàn bộ dựng `CorpusIndex` khỏi Main Thread |
+| `main-*.js` | `173.36 kB` (`52.64 kB` gz) | `188.52 kB` (`56.74 kB` gz) | `+15.16 kB` (thêm Gói A: TTS + phiên âm + rate + đa nghĩa) |
+| `dashboard-*.js` | `207.57 kB` (`59.07 kB` gz) | `232.62 kB` (`65.92 kB` gz) | `+25.05 kB` (gồm `supabase-admin` tách từ main bundle) |
+
+---
+
+### 7.2. Bảng Đối Chiếu Hiệu Năng **Trước (`828a6c9`) → Sau (`2125c13`)** Trên `6×` Android (`390×844` + Fast 3G) & Home Slow 3G
+
+| Khu vực | Chỉ số then chốt | Trước (`828a6c9`) | Sau (`2125c13`) | Biến động |
+|---|---|---:|---:|---|
+| **1. Home (`/#home`, `6×` Fast 3G)** | FCP / LCP (ms) | `1,464 / 2,436` | **`1,100`** `/ 2,684` | FCP **-24.9%** |
+| | **TBT tải / MaxLT tải (ms)** | `3,485 / 2,586` | **`1,393 / 1,346`** | **-60.0% TBT / -48.0% MaxLT** |
+| | **Tổng TBT cả phiên (ms)** | `3,709` | **`1,512`** | **-59.2%** |
+| | Transfer / Decoded (KB) | `408.3 / 779.6` | **`346.2 / 682.9`** | **-62.1 KB tx (-15.2%)**, `audio-pack.index.json` đã defer (`false`) |
+| | **JS Heap Main Thread (MB)** | `12.60` | **`3.44`** *(lúc tải `2.40`)* | **-72.7% RAM** (CorpusIndex chạy trong Worker) |
+| | Dịch ấm / Đổi chiều / Dark Mode (ms) | `121.7 / 204.5 / 118.7` | **`89.4 / 23.8 / 43.9`** | Nhanh hơn **26–88%** |
+| | `#suggestions` che nút `Dịch` | Có (chặn click) | **Không (`overlaps: false`, click trực tiếp PASS)** | Đã sửa sạch (`btnBottom 447 < sugTop 463`) |
+| **1b. Home (`6×` Slow 3G)** | FCP / LCP / DCL / Load (ms) | `2,500 / 5,652 / 4,775 / 6,821` | `3,392 / 5,812 / `**`3,656`**` / 8,182` | DCL **-23.4%**, Transfer **`408.3 → 346.5 KB` (-15.1%)**, Heap **`11.28 → 2.40 MB` (-78.7%)**, TBT `2,869 → 2,539 ms` (`MaxLT 2,334 ms` đầu trang do parse `main.js` + 3 font weights) |
+| **2. Quiz (`/#quiz`, `6×` Fast 3G)** | **TBT tải / MaxLT tải (ms)** | `4,057 / 3,167` | **`566 / 473`** | **-86.0% TBT / -85.1% MaxLT** (đã cắt `initHome()`!) |
+| | **Transfer / Decoded lúc mở (KB)** | `421.9 / 1,479.0` | **`268.9 / 543.1`** | **-36.3% tx / -63.3% dec**; chỉ tải `topics.json` **`8.9 KB`** (`2.7 KB` tx) |
+| | Mở 1 chủ đề (`gia-dinh`) | `425.8 ms` *(cả `quiz.json` 646.8 KB)* | **`28.2 ms`** *(chỉ `gia-dinh.json` **`20.4 KB`** ≤ 27 KB)* | **Nhanh gấp 15 lần!** |
+| | **JS Heap (MB)** | `14.16` | **`2.91`** | **-79.4% RAM** |
+| | Trả lời 10 câu (avg / max ms) | `88.0 / 263.8` | **`57.9`** `/ 401.7` | Câu 1–9 chỉ `7.7–39.2 ms`; riêng câu 10 nộp bài còn gai `401.7 ms` |
+| **3. Flashcard (`6×` Fast 3G)** | FPS / Jank / Flip avg (ms) | `35.2 FPS` / `3` jank / `48.8 ms` | `28.8 FPS` / `7` jank / `59.7 ms` *(MaxLT `104 ms`)* | Ghi nhận trung thực: bỏ `offsetWidth` chưa nâng FPS khi lật dồn 10 thẻ ở `6×` software rasterizer; tuy nhiên **Heap giảm `13.94 → 2.70 MB` (-80.6%)** |
+| **4. Games (`/games.html`, `6×` Fast 3G)** | Hub Transfer / Decoded (KB) | `325.2 / 624.3` | **`309.1 / 550.1`** | `games-*.js` giảm **`124.3 → 66.3 KB` dec**; 4 mini-game tải lazy từng chunk riêng |
+| | FPS 4 mini-game / Jank / Open (ms) | `59.1–60.0 FPS` / 0 jank / `137–505 ms` | **`60.0 FPS` (4/4 game)** / **0 jank** / **`69–105 ms`** | Cả 4 game đạt trọn **60 FPS**, mở game nhanh hơn **2–7 lần**, 0 leak (`2.51 MB` sau GC) |
+| **5. Chatbot (`202 FAQ`, `6×` Fast 3G)** | MaxLT 5 câu hỏi (ms) | `0 / 130 / 364 / 318 / 86` | `448* / `**`71 / 54 / 95 / 0`** | `(*)` Câu 1 dựng cold `FaqCorpusIndex` (`448 ms`); **4 câu sau giảm 45–100%** (từ `364/318 ms` xuống **`54/95 ms`**)! |
+| | RAM & Leak / Cap 80 DOM | `9.70 MB`, 0 leak | **`3.78 MB` (-61%)**, 0 leak (`1,606→1,606` nodes) | Gửi dồn 45 tin (95+ tin): `#chatMessages.children.length = 81` (`80` tin theo `MAX_CHAT_DOM_NODES = 80` + 1 khối nút gợi ý cuối) |
+| **6. Contribute (`/#contribute`, `6×` Fast 3G)** | **TBT tải / MaxLT tải (ms)** | `1,168 / 751` | **`65 / 93`** | **-94.4% TBT / -87.6% MaxLT** (0 KB JSON thừa!) |
+| | Transfer / Decoded (KB) / Heap (MB) | `424.1 / 836.9 KB` / `13.72 MB` | **`267.1 / 533.9 KB`** / **`2.86 MB`** | **-79.2% RAM**, **INP `256 → 168 ms`** (về chuẩn Good!) |
+| **7. Dashboard (`/#dashboard`, `6×` Fast 3G)** | Tab P0 (tài nguyên tải) | `p0-qa.json` (`824.6 KB` dec) | **`p0-only.json` (`4.9 KB` dec)** | **Giảm 99.4% payload** cho tab Kiểm duyệt chính tả! |
+| | Lọc `Thiếu giọng đọc` / Phòng thu | `683.2 ms (535 LT)` / `644.7 ms (426 LT)` | **`455.1 ms (398 LT)`** / **`342.7 ms (203 LT)`** | Giảm xuống `20 mục/trang` trên mobile; mở Phòng thu nhanh hơn **46.8%** (`MaxLT -52.3%`) |
+| | Tab Nội dung (Quiz / Chat MaxLT) | `402.9 ms (210 LT)` / `705.3 ms (630 LT)` | **`89.1 ms (75 LT)`** / `759.6 ms (`**`0 LT`**`)` | Quiz paint **-77.9%**, Chat **0 Long Task** |
+| | **Stress 20 lần chuyển tab (gồm KWIC, sau 2× GC)** | Nodes `3,305 → 6,530` (**`+3,225`**)<br>Listeners `210 → 520` (**`+310`**) | **Nodes `2,678 → 2,678` (`delta = 0`)**<br>**Listeners `148 → 148` (`delta = 0`)** | **XÓA SẠCH 100% RÒ RỈ KWIC** trên cả `4×` lẫn `6×`! |
+
+### 7.3. Tóm Tắt Đối Chiếu Trên `4×` Laptop (`1280×720`)
+
+| Khu vực (`4×` CPU) | TBT tải (`828a6c9` → `2125c13`) | MaxLT tải (`828a6c9` → `2125c13`) | Heap (`828a6c9` → `2125c13`) | Ghi chú nổi bật |
+|---|---:|---:|---:|---|
+| **Home** | `2,544 → 1,755 ms` (-31%) | `1,559 → 1,023 ms` (-34%) | **`12.88 → 3.46 MB`** (-73%) | `audioPackLoadedAtInit: false`, `#suggestions` không che nút `Dịch` |
+| **Quiz** | **`2,066 → 496 ms`** (-76%) | **`1,733 → 386 ms`** (-78%) | **`16.03 → 2.90 MB`** (-82%) | Mở chủ đề `255.2 → 38.7 ms`, chỉ tải `topics.json` (8.9 KB) + `gia-dinh.json` (20.4 KB) |
+| **Contribute** | **`1,914 → 439 ms`** (-77%) | **`1,674 → 386 ms`** (-77%) | **`13.58 → 2.96 MB`** (-78%) | `INP 184 → 112 ms`, 0 JSON thừa |
+| **Chatbot** | — | Câu 3–4: `127/234 → 0/53 ms` | **`9.72 → 4.02 MB`** (-59%) | Cap DOM 81 (`80` tin + 1 gợi ý), 0 leak |
+| **Games** | `186 → 240 ms` | `161 → 227 ms` | `2.46 → 2.51 MB` | 3/4 game 60 FPS, `game4` 56.5 FPS, 0 jank, 4 chunk lazy |
+| **Dashboard** | `1,078 → 1,603 ms` | `630 → 1,098 ms` | `2.10 → 2.09 MB` | **Stress 20 tab: `deltaNodes = 0`, `deltaListeners = 0`**; P0 chỉ tải `p0-only.json` (`4.9 KB`) |
+
+---
+
+### 7.4. Kiểm Chứng Trực Tiếp 5 Tính Năng Gói A Trên Trình Duyệt Thật (`390×844` Mobile)
+
+| Mục | Nội dung kiểm chứng | Bằng chứng thực tế trên Chromium (`2125c13`) | Kết quả |
+|---|---|---|---|
+| **Mục 1** | TTS Tiếng Việt chiều **Xơ Đăng → Việt** & nút nghe nguồn `#btnPlaySource` | - Chiều `Xơ Đăng → Việt`, dịch `Hngêi` → `Nhà` và `kôh` → `Chào`: `#btnPlayTranslation` bật sáng (`disabled: false`, `title: "Nghe đọc bản dịch Tiếng Việt"`), bấm gọi đúng `speechSynthesis.speak({ text: "Nhà", lang: "vi-VN", rate: 1 })` và `{ text: "Chào", lang: "vi-VN", rate: 1 }`.<br>- `#btnPlaySource`: ở chiều `Việt → Xơ Đăng` (`"nhà"`) bật sáng và gọi `speechSynthesis.speak({ text: "nhà", lang: "vi-VN", rate: 1 })`; ở chiều `Xơ Đăng → Việt` bật sáng cho `Hngêi` (`"Nghe phát âm nguồn Tiếng Xơ Đăng"`) và ẩn đúng cho `kôh` (chưa có audio nguồn). | **PASS** |
+| **Mục 2** | Hiển thị phiên âm trực tiếp trên Mobile `390×844` (không cần hover) | - Từ `"nhà"` → `Hngêi`: `#translationPronunciation` hiển thị trực tiếp (`hidden: false`, `height > 0`): `Phiên âm: /H-ngêi/`.<br>- Câu `"tôi đi ăn cơm ở nhà"` → `tôi lám ka hme ở hngêi`: hiển thị cả `#translationPronunciation` (`Phiên âm: /Ka h-me H-ngêi/`) lẫn 2 `.translator-seg-pron` (`/Ka h-me/`, `/H-ngêi/`) trực tiếp trên `390×844`. | **PASS** |
+| **Mục 3** | Nút tốc độ phát `#btnPlaybackRate` (`1×` ↔ `0.75×`) lưu qua reload | - Ban đầu: `1×` (`aria-pressed="false"`, `is-slow: false`).<br>- Sau bấm: `0.75×` (`aria-pressed="true"`, `is-slow: true`).<br>- Sau `page.reload()`: **vẫn giữ `0.75×` (`aria-pressed="true"`, `is-slow: true`)**.<br>- Bấm lại: về `1×` (`aria-pressed="false"`). | **PASS** |
+| **Mục 5** | Chặn mic `vi-VN` & cảnh báo ở chiều **Xơ Đăng → Việt** | - Sau khi bấm `#btnSwapLang` sang `ethnic_to_viet`: `#speechButton` có class `.is-lang-unsupported`.<br>- Khi bấm `#speechButton`: `SpeechRecognition.start` gọi **`0` lần**, hiện toast hướng dẫn: `"Nhập giọng nói hiện chỉ hỗ trợ Tiếng Việt — bấm đổi chiều sang Việt → Xơ Đăng để dùng mic"`. | **PASS** |
+| **Mục 7** | Chọn nghĩa đồng âm khác qua `.translator-alt-pill` | - Dịch từ đa nghĩa `"đi"` → hiển thị `4` pill (`lám`, `lã`, `o`, `koi`).<br>- Bấm pill thứ 2 (`lã`): `#translationOutput` đổi ngay từ `"lám"` → `"lã"`, pill 2 có `aria-pressed="true"` + `.is-selected`, pill 1 chuyển về `aria-pressed="false"`. | **PASS** |
+| **Lỗi runtime** | Kiểm tra `console.error`, `pageerror`, HTTP 4xx–5xx | `0 console_errors`, `0 page_errors`, `0 failed_requests`. | **PASS** |
+
+---
+
+### 7.5. Xếp Hạng Cập Nhật Trên Máy Siêu Yếu Sau Tối Ưu (`2125c13`)
+
+| # | Trang / Khu vực | Trước (`828a6c9`) | Sau (`2125c13`) |
+|---|---|---|---|
+| 1 | **Trò chơi (`/games.html`)** | `MƯỢT` | **`MƯỢT`** *(4/4 game 60 FPS, 0 jank, lazy chunks)* |
+| 2 | **Đóng góp (`/#contribute`)** | `GIẬT CỤC BỘ` | **`MƯỢT`** *(TBT `65 ms`, MaxLT `93 ms`, INP `168 ms`, Heap `2.86 MB`)* |
+| 3 | **Ôn tập Trắc nghiệm (`/#quiz`)** | `GIẬT CỤC BỘ` | **`CHẤP NHẬN ĐƯỢC`** *(TBT giảm 86%, mở chủ đề 28 ms / 20 KB, Heap `2.91 MB`; còn gai cuối bài 401 ms)* |
+| 4 | **Thẻ ghi nhớ (Flashcard)** | `CHẤP NHẬN ĐƯỢC` | **`CHẤP NHẬN ĐƯỢC`** *(Heap giảm 80.6% còn `2.70 MB`; FPS lật dồn 10 thẻ ở 6× còn `28.8 FPS`)* |
+| 5 | **Chatbot (widget nổi)** | `CHẤP NHẬN ĐƯỢC` | **`CHẤP NHẬN ĐƯỢC`** *(4/5 câu `0–95 ms`, Heap `-61%`, cap 80 tin + 1 gợi ý, 0 leak; còn cold index câu 1 `448 ms`)* |
+| 6 | **Trang Chủ (`/#home`)** | `GIẬT CỤC BỘ` | **`CHẤP NHẬN ĐƯỢC`** *(TBT `-60%`, Heap `-73%`, hết che nút `Dịch`, INP `176 ms`; còn 1 LT bootstrap `1,346 ms` ở 6× Fast 3G / `2,334 ms` Slow 3G)* |
+| 7 | **Dashboard Quản trị (`/#dashboard`)** | `GIẬT CỤC BỘ` *(rò rỉ KWIC)* | **`CHẤP NHẬN ĐƯỢC`** *(**0 leak** sau 20 lần chuyển tab, P0 chỉ `4.9 KB`, Phòng thu nhanh hơn 47%, 20 dòng/trang mobile)* |
