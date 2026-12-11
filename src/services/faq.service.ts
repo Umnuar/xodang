@@ -359,15 +359,20 @@ function diceSimilarity(a: Set<string>, b: Set<string>): number {
 }
 
 // Bounded Damerau-Levenshtein distance (returns maxDist + 1 early if exceeded)
+const ED_SCRATCH_CAP = 64;
+const edPrev2 = new Int32Array(ED_SCRATCH_CAP);
+const edPrev1 = new Int32Array(ED_SCRATCH_CAP);
+const edCurr = new Int32Array(ED_SCRATCH_CAP);
+
 function boundedEditDistance(a: string, b: string, maxDist: number): number {
     const lenA = a.length;
     const lenB = b.length;
     if (Math.abs(lenA - lenB) > maxDist) return maxDist + 1;
     if (a === b) return 0;
 
-    const prev2 = new Int32Array(lenB + 1);
-    const prev1 = new Int32Array(lenB + 1);
-    const curr = new Int32Array(lenB + 1);
+    const prev2 = lenB + 1 <= ED_SCRATCH_CAP ? edPrev2 : new Int32Array(lenB + 1);
+    const prev1 = lenB + 1 <= ED_SCRATCH_CAP ? edPrev1 : new Int32Array(lenB + 1);
+    const curr = lenB + 1 <= ED_SCRATCH_CAP ? edCurr : new Int32Array(lenB + 1);
 
     for (let j = 0; j <= lenB; j += 1) prev1[j] = j;
 
@@ -401,43 +406,83 @@ function boundedEditDistance(a: string, b: string, maxDist: number): number {
         }
 
         if (rowMin > maxDist) return maxDist + 1;
-        prev2.set(prev1);
-        prev1.set(curr);
+        for (let j = 0; j <= lenB; j += 1) {
+            prev2[j] = prev1[j];
+            prev1[j] = curr[j];
+        }
     }
 
     return prev1[lenB];
 }
 
-function isFuzzyTokenMatch(qTok: string, dTok: string): boolean {
-    const minLen = Math.min(qTok.length, dTok.length);
-    const maxLen = Math.max(qTok.length, dTok.length);
+function collapseRepeatedChars(str: string): string {
+    let hasRepeat = false;
+    for (let i = 1; i < str.length; i += 1) {
+        if (str.charCodeAt(i) === str.charCodeAt(i - 1)) {
+            hasRepeat = true;
+            break;
+        }
+    }
+    if (!hasRepeat) return str;
+    let out = str[0];
+    for (let i = 1; i < str.length; i += 1) {
+        if (str.charCodeAt(i) !== str.charCodeAt(i - 1)) {
+            out += str[i];
+        }
+    }
+    return out;
+}
+
+function isFuzzyTokenMatch(qTok: string, dTok: string, qCollapsed?: string): boolean {
+    const lenQ = qTok.length;
+    const lenD = dTok.length;
+    const minLen = lenQ < lenD ? lenQ : lenD;
+    const maxLen = lenQ > lenD ? lenQ : lenD;
     if (maxLen < 4 || minLen < 3) return false;
     // Short 3-4 letter Vietnamese words easily collide across unrelated meanings
     // (e.g. "gia"/"gian", "vang"/"vung"). Allow only repeated-keystroke collapse
     // (e.g. "tumm" -> "tum") or exact adjacent transposition on short words.
     if (minLen <= 4) {
-        const collapsedQ = qTok.replace(/(.)\1+/g, '$1');
-        const collapsedD = dTok.replace(/(.)\1+/g, '$1');
+        const cQ0 = qTok.charCodeAt(0);
+        const cD0 = dTok.charCodeAt(0);
+        if (cQ0 !== cD0) {
+            return (
+                lenQ === 4 &&
+                lenD === 4 &&
+                cQ0 === dTok.charCodeAt(1) &&
+                qTok.charCodeAt(1) === cD0 &&
+                qTok.charCodeAt(2) === dTok.charCodeAt(2) &&
+                qTok.charCodeAt(3) === dTok.charCodeAt(3)
+            );
+        }
+        const collapsedQ = qCollapsed !== undefined ? qCollapsed : collapseRepeatedChars(qTok);
+        const collapsedD = collapseRepeatedChars(dTok);
         if (collapsedQ === collapsedD && collapsedQ.length >= 3) {
             return true;
         }
-        if (qTok.length === dTok.length && qTok.length === 4) {
-            let diffs: number[] = [];
-            for (let i = 0; i < 4; i += 1) {
-                if (qTok[i] !== dTok[i]) diffs.push(i);
+        if (lenQ === 4 && lenD === 4) {
+            let d0 = -1;
+            let d1 = -1;
+            let count = 0;
+            for (let i = 1; i < 4; i += 1) {
+                if (qTok.charCodeAt(i) !== dTok.charCodeAt(i)) {
+                    if (count === 0) d0 = i;
+                    else if (count === 1) d1 = i;
+                    count += 1;
+                    if (count > 2) return false;
+                }
             }
-            if (
-                diffs.length === 2 &&
-                diffs[1] === diffs[0] + 1 &&
-                qTok[diffs[0]] === dTok[diffs[1]] &&
-                qTok[diffs[1]] === dTok[diffs[0]]
-            ) {
-                return true;
-            }
+            return (
+                count === 2 &&
+                d1 === d0 + 1 &&
+                qTok.charCodeAt(d0) === dTok.charCodeAt(d1) &&
+                qTok.charCodeAt(d1) === dTok.charCodeAt(d0)
+            );
         }
         return false;
     }
     const maxDist = minLen >= 7 ? 2 : 1;
+    if (maxLen - minLen > maxDist) return false;
     return boundedEditDistance(qTok, dTok, maxDist) <= maxDist;
 }
 
@@ -447,12 +492,14 @@ interface IndexedFaqDoc {
     foldedQ: string;
     expandedQ: string;
     qTokens: string[];
+    qUniqueTokens: string[];
     qTokenSet: Set<string>;
     qBigrams: Set<string>;
     qContentStr: string;
     qCharTrigrams: Set<string>;
     qConcepts: Set<string>;
     aTokens: string[];
+    aUniqueTokens: string[];
     aTokenSet: Set<string>;
     aBigrams: Set<string>;
     aConcepts: Set<string>;
@@ -469,21 +516,27 @@ interface FaqCorpusIndex {
 
 const faqIndexCache = new WeakMap<FaqItem[], FaqCorpusIndex>();
 
-// Full FNV-1a content hash across all FAQ questions & answers so in-place array edits never serve stale results
+// Exact full-content FNV-1a hash across all FAQ questions and answers so any in-place edit
+// at any index or offset invalidates the cached index immediately (~0.08ms for 200 FAQs).
 function computeFaqFingerprint(faqs: FaqItem[]): number {
+    const len = faqs.length;
     let hash = 2166136261;
-    const mixString = (str: string) => {
-        for (let i = 0; i < str.length; i += 1) {
-            hash ^= str.charCodeAt(i);
+    for (let i = 0; i < len; i += 1) {
+        const item = faqs[i];
+        const q = item.question;
+        for (let j = 0; j < q.length; j += 1) {
+            hash ^= q.charCodeAt(j);
             hash = Math.imul(hash, 16777619);
         }
         hash ^= 0x1f;
         hash = Math.imul(hash, 16777619);
-    };
-    for (let i = 0; i < faqs.length; i += 1) {
-        const item = faqs[i];
-        mixString(item.question);
-        mixString(item.answer);
+        const a = item.answer;
+        for (let j = 0; j < a.length; j += 1) {
+            hash ^= a.charCodeAt(j);
+            hash = Math.imul(hash, 16777619);
+        }
+        hash ^= 0x1e;
+        hash = Math.imul(hash, 16777619);
     }
     return hash >>> 0;
 }
@@ -527,12 +580,14 @@ function getFaqIndex(faqs: FaqItem[]): FaqCorpusIndex {
             foldedQ,
             expandedQ,
             qTokens,
+            qUniqueTokens: Array.from(qTokenSet),
             qTokenSet,
             qBigrams,
             qContentStr,
             qCharTrigrams,
             qConcepts,
             aTokens,
+            aUniqueTokens: Array.from(aTokenSet),
             aTokenSet,
             aBigrams,
             aConcepts,
@@ -624,10 +679,12 @@ export function searchFaqMatches(
 
     let totalQueryIdf = 0;
     const qTokenWeights = new Float64Array(qUniqueTokens.length);
+    const qCollapsedTokens: string[] = new Array(qUniqueTokens.length);
     for (let i = 0; i < qUniqueTokens.length; i += 1) {
         const w = index.idf.get(qUniqueTokens[i]) ?? index.defaultIdf;
         qTokenWeights[i] = w;
         totalQueryIdf += w;
+        qCollapsedTokens[i] = collapseRepeatedChars(qUniqueTokens[i]);
     }
 
     // Tier 2 & 3: BM25/IDF token + concept + bigram + bounded fuzzy + char 3-gram scoring
@@ -655,8 +712,10 @@ export function searchFaqMatches(
 
             let foundFuzzyQ = false;
             if (qt.length >= 3) {
-                for (let di = 0; di < doc.qTokens.length; di += 1) {
-                    if (isFuzzyTokenMatch(qt, doc.qTokens[di])) {
+                const qUniq = doc.qUniqueTokens;
+                const qc = qCollapsedTokens[qi];
+                for (let di = 0; di < qUniq.length; di += 1) {
+                    if (isFuzzyTokenMatch(qt, qUniq[di], qc)) {
                         foundFuzzyQ = true;
                         break;
                     }
@@ -677,8 +736,10 @@ export function searchFaqMatches(
 
             if (qt.length >= 3) {
                 let foundFuzzyA = false;
-                for (let di = 0; di < doc.aTokens.length; di += 1) {
-                    if (isFuzzyTokenMatch(qt, doc.aTokens[di])) {
+                const aUniq = doc.aUniqueTokens;
+                const qc = qCollapsedTokens[qi];
+                for (let di = 0; di < aUniq.length; di += 1) {
+                    if (isFuzzyTokenMatch(qt, aUniq[di], qc)) {
                         foundFuzzyA = true;
                         break;
                     }

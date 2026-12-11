@@ -8,14 +8,16 @@ import { initDashboard } from '@/features/dashboard/dashboard';
 import {
     clearMemoryLocalAudioClipsForTests,
     getLocalAudioCacheStatsForTests,
+    getLocalAudioQueueStats,
     isLocalAudioRef,
     listPendingLocalAudioClips,
     MAX_LOCAL_AUDIO_MEMORY_CACHE,
+    MAX_LOCAL_AUDIO_QUEUE_BYTES_LOW_MEM,
     resolveLocalAudioUrl,
     saveLocalEntryAudio,
     setActivePlayingLocalAudioRef
 } from '@/features/dashboard/dashboard-audio-store';
-import { clearDashboardDataCache } from '@/features/dashboard/dashboard-data.service';
+import { clearDashboardDataCache, loadP0OnlyData } from '@/features/dashboard/dashboard-data.service';
 import { setLocalPreviewUnlocked } from '@/features/dashboard/dashboard-store';
 import { renderAudioStudioPanel } from '@/features/dashboard/tabs/audio-studio-section';
 import {
@@ -27,7 +29,7 @@ import {
     updateSupabaseDictionaryAudio,
     uploadDictionaryEntryAudio,
     validateAudioFileOrBlob
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { eventBus } from '@/utils/event-bus';
 
 function installMemoryStorage(): void {
@@ -1762,5 +1764,233 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
         expect(patchBodies[0].review_notes).toBe('');
         expect(String(patchBodies[0].audio_path || '')).toMatch(/^uploads\/\d{4}-\d{2}-\d{2}\/.*\.webm$/);
         expect(deletedUrls.some((u) => u.endsWith('uploads/2026-12-01/old_clip.webm'))).toBe(true);
+    });
+
+    it('P1-1: KWIC tab registers view cleanup and leaks zero keydown listeners across repeated tab switches', async () => {
+        const addedKeyListeners = new Set<EventListenerOrEventListenerObject>();
+        const origAdd = document.addEventListener.bind(document);
+        const origRemove = document.removeEventListener.bind(document);
+
+        vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+            if (type === 'keydown' && listener) {
+                addedKeyListeners.add(listener);
+            }
+            return origAdd(type, listener, options);
+        });
+        vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+            if (type === 'keydown' && listener) {
+                addedKeyListeners.delete(listener);
+            }
+            return origRemove(type, listener, options);
+        });
+
+        const fixtures = makeDashboardFixtures();
+        const kwicMock = [
+            {
+                stt: 1,
+                word: 'kơdra',
+                origin: 'VOV4_MOI_HOAN_TOAN',
+                priority: 'P1_RAT_PHO_BIEN',
+                freq: 12,
+                articles: 3,
+                morph: '',
+                posGuess: 'Danh từ',
+                collocations: ['kơdra bơng'],
+                refs: [],
+                autoVi: 'trời',
+                autoNote: '',
+                c1: 'kơdra bơng lĕm',
+                c2: '',
+                c3: '',
+                url: '',
+                teacherInit: ''
+            }
+        ];
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.includes('/dashboard/overview.json')) {
+                    return { ok: true, json: async () => fixtures.overview } as Response;
+                }
+                if (url.includes('/dashboard/tudien.json')) {
+                    return { ok: true, json: async () => fixtures.tudien } as Response;
+                }
+                if (url.includes('/dashboard/kwic.json')) {
+                    return { ok: true, json: async () => kwicMock } as Response;
+                }
+                return { ok: false, status: 404, json: async () => ({}) } as Response;
+            })
+        );
+
+        await initDashboard();
+        const dashboardEl = document.getElementById('dashboard')!;
+        const baselineCount = addedKeyListeners.size;
+
+        // Repeatedly enter Dictionary -> KWIC and switch away (subtabs + main tabs) 10 cycles (= 20 transitions)
+        for (let cycle = 0; cycle < 10; cycle += 1) {
+            dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+            await vi.waitFor(() => {
+                expect(dashboardEl.querySelector('#dashDictTab-kwic')).not.toBeNull();
+            });
+            dashboardEl.querySelector<HTMLButtonElement>('#dashDictTab-kwic')!.click();
+            await vi.waitFor(() => {
+                expect(dashboardEl.querySelector('.dash-kwic-desk')).not.toBeNull();
+            });
+            // Switch subtab back to entries on even cycles, or main tab to overview on odd cycles
+            if (cycle % 2 === 0) {
+                dashboardEl.querySelector<HTMLButtonElement>('#dashDictTab-entries')!.click();
+            } else {
+                dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[0].click();
+            }
+            await vi.waitFor(() => {
+                expect(addedKeyListeners.size).toBe(baselineCount);
+            });
+        }
+
+        expect(addedKeyListeners.size).toBe(baselineCount);
+    });
+
+    it('P1-2: loadP0OnlyData prefers lightweight p0-only.json and falls back seamlessly to p0-qa.json', async () => {
+        clearDashboardDataCache();
+        const requestedUrls: string[] = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                requestedUrls.push(url);
+                if (url.includes('/dashboard/p0-only.json')) {
+                    return {
+                        ok: true,
+                        json: async () => [{ id: 1, sheet: 'Tu_Dien', origRow: '10', vi: 'Nước', xd: 'Đak', audioId: '', flag: 'CARON', note: '' }]
+                    } as Response;
+                }
+                return { ok: false, status: 404, json: async () => ({}) } as Response;
+            })
+        );
+
+        const lightItems = await loadP0OnlyData();
+        expect(lightItems).toHaveLength(1);
+        expect(requestedUrls.some((u) => u.includes('p0-only.json'))).toBe(true);
+        expect(requestedUrls.some((u) => u.includes('p0-qa.json'))).toBe(false);
+
+        // Now verify automatic fallback when p0-only.json returns 404
+        clearDashboardDataCache();
+        requestedUrls.length = 0;
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                requestedUrls.push(url);
+                if (url.includes('/dashboard/p0-only.json')) {
+                    return { ok: false, status: 404, json: async () => ({}) } as Response;
+                }
+                if (url.includes('/dashboard/p0-qa.json')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            p0: [{ id: 2, sheet: 'Tu_Dien', origRow: '20', vi: 'Lửa', xd: 'Ùnh', audioId: '', flag: 'CARON', note: '' }],
+                            quiz: [],
+                            game: [],
+                            chat: []
+                        })
+                    } as Response;
+                }
+                return { ok: false, status: 404, json: async () => ({}) } as Response;
+            })
+        );
+
+        const fallbackItems = await loadP0OnlyData();
+        expect(fallbackItems).toHaveLength(1);
+        expect(fallbackItems[0].id).toBe(2);
+        expect(requestedUrls.some((u) => u.includes('p0-only.json'))).toBe(true);
+        expect(requestedUrls.some((u) => u.includes('p0-qa.json'))).toBe(true);
+    });
+
+    it('P1-2: local audio store enforces low-memory queue byte cap and mobile dashboard renders 20 rows per page', async () => {
+        document.body.classList.add('lite-mode');
+        try {
+            const hugeFakeBlob = new Blob([new Uint8Array(1024)], { type: 'audio/webm' });
+            Object.defineProperty(hugeFakeBlob, 'size', {
+                value: MAX_LOCAL_AUDIO_QUEUE_BYTES_LOW_MEM + 1024,
+                configurable: true
+            });
+            await expect(saveLocalEntryAudio('oversized_1', hugeFakeBlob)).rejects.toThrow(/giới hạn 20MB/i);
+
+            const smallBlob = new Blob([new Uint8Array(2048)], { type: 'audio/webm' });
+            await saveLocalEntryAudio('ok_1', smallBlob);
+            const stats = await getLocalAudioQueueStats();
+            expect(stats.count).toBeGreaterThanOrEqual(1);
+            expect(stats.maxBytes).toBe(MAX_LOCAL_AUDIO_QUEUE_BYTES_LOW_MEM);
+        } finally {
+            document.body.classList.remove('lite-mode');
+        }
+
+        // Verify mobile viewport uses PAGE_SIZE = 20
+        const origInnerWidth = window.innerWidth;
+        Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+        try {
+            const manyRows = Array.from({ length: 35 }, (_, idx) => ({
+                i: idx + 1,
+                v: `Từ ${idx + 1}`,
+                x: `Xd ${idx + 1}`,
+                kind: 'word' as const,
+                p: '',
+                a: '',
+                ev: '',
+                ex: '',
+                t: 'Cơ bản',
+                d: '',
+                b: '',
+                s: ['TUDIEN_APP'],
+                f: 0,
+                st: 'DA_XAC_THUC_DA_NGUON'
+            }));
+            const fixtures = makeDashboardFixtures();
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (input: RequestInfo | URL) => {
+                    const url = String(input);
+                    if (url.includes('/dashboard/overview.json')) {
+                        return { ok: true, json: async () => fixtures.overview } as Response;
+                    }
+                    if (url.includes('/dashboard/tudien.json')) {
+                        return { ok: true, json: async () => manyRows } as Response;
+                    }
+                    return { ok: false, status: 404, json: async () => ({}) } as Response;
+                })
+            );
+
+            await initDashboard();
+            const dashboardEl = document.getElementById('dashboard')!;
+            dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item')[2].click();
+            await vi.waitFor(() => {
+                expect(dashboardEl.querySelectorAll('.dash-table-dict tbody tr')).toHaveLength(20);
+            });
+        } finally {
+            Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+        }
+    });
+
+    it('P0-1 & P0-4: CSS removes heavy GPU blur/scroll-shadows and defines body.lite-mode + content-visibility', () => {
+        const readCss = (rel: string) =>
+            (nodeFs as unknown as { readFileSync: (p: string, enc: string) => string }).readFileSync(
+                nodePath.resolve(__dirname, '..', rel),
+                'utf8'
+            );
+
+        const baseCss = readCss('src/styles/base.css');
+        const layoutCss = readCss('src/styles/layout.css');
+        const dashCss = readCss('src/styles/features/dashboard.css');
+        const chatCss = readCss('src/styles/features/chat.css');
+
+        expect(baseCss).not.toContain('text-rendering: optimizeLegibility');
+        expect(baseCss).toContain('body.lite-mode');
+        expect(baseCss).toContain('content-visibility: auto');
+        expect(layoutCss).not.toMatch(/backdrop-filter\s*:\s*blur/i);
+        expect(dashCss).not.toContain('background-attachment: local');
+        expect(dashCss).not.toMatch(/\.dash-topbar[\s\S]{0,400}backdrop-filter\s*:\s*blur/i);
+        expect(chatCss).toMatch(/\.chat-backdrop\s*\{[\s\S]*?display:\s*none;/i);
     });
 });

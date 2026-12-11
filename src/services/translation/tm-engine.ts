@@ -7,6 +7,8 @@ import {
     normalizeTmFoldedKey,
     normalizeTmKey,
     preserveInitialCase,
+    tokenizeAlreadyFoldedLower,
+    tokenizeAlreadyNormalizedLower,
     tokenizeFoldedWords,
     tokenizeNormalizedWords
 } from './normalizer';
@@ -112,34 +114,40 @@ export function searchSimilarTm(
 
     if (candidateCounts.size === 0) return [];
 
+    let totalQueryIdf = 0;
+    for (const tok of querySet) {
+        totalQueryIdf += tm.tokenIdf.get(tok) || 1;
+    }
+
     const scored: Array<SimilarMemoryMatch & { overlap: number }> = [];
     for (const [recId, intersection] of candidateCounts) {
         const rec = tm.records[recId];
-        if (!rec || rec.sourceFoldedTokenSet.size === 0) continue;
+        if (!rec || rec.sourceFoldedUniqueTokens.length === 0) continue;
 
-        const union = querySet.size + rec.sourceFoldedTokenSet.size - intersection;
+        const union = querySet.size + rec.sourceFoldedUniqueTokens.length - intersection;
         const jaccard = union > 0 ? intersection / union : 0;
         if (jaccard < minScore * 0.72) continue;
 
-        // IDF-weighted overlap ratio
+        // IDF-weighted overlap ratio without retaining per-record Set<string> objects
         let idfInter = 0;
-        let idfUnion = 0;
-        for (const tok of querySet) {
+        let idfUnion = totalQueryIdf;
+        const recUnique = rec.sourceFoldedUniqueTokens;
+        for (let u = 0; u < recUnique.length; u += 1) {
+            const tok = recUnique[u];
             const w = tm.tokenIdf.get(tok) || 1;
-            idfUnion += w;
-            if (rec.sourceFoldedTokenSet.has(tok)) idfInter += w;
-        }
-        for (const tok of rec.sourceFoldedTokenSet) {
-            if (!querySet.has(tok)) {
-                idfUnion += tm.tokenIdf.get(tok) || 1;
+            if (querySet.has(tok)) {
+                idfInter += w;
+            } else {
+                idfUnion += w;
             }
         }
         const idfJaccard = idfUnion > 0 ? idfInter / idfUnion : jaccard;
 
-        // Normalized token Levenshtein similarity
-        const maxLen = Math.max(queryTokens.length, rec.sourceFoldedTokens.length);
+        // Normalized token Levenshtein similarity (computed lazily only for high-Jaccard candidates)
+        const recFoldedTokens = tokenizeAlreadyFoldedLower(rec.sourceFoldedKey);
+        const maxLen = Math.max(queryTokens.length, recFoldedTokens.length);
         const editSim =
-            maxLen > 0 ? 1 - tokenLevenshtein(queryTokens, rec.sourceFoldedTokens) / maxLen : 0;
+            maxLen > 0 ? 1 - tokenLevenshtein(queryTokens, recFoldedTokens) / maxLen : 0;
 
         // Exact token-set match keeps score = 1.0 (preserving contract with existing tests)
         const combined =
@@ -442,10 +450,12 @@ export function tryTemplateSlotSubstitution(
     for (let mIdx = 0; mIdx < topMemories.length; mIdx += 1) {
         const mem = topMemories[mIdx];
         const rec = mem.record;
-        if (rec.sourceTokens.length < 3 || rec.targetTokens.length < 2) continue;
+        const recSourceTokens = tokenizeAlreadyNormalizedLower(rec.sourceKey);
+        const recTargetTokens = tokenizeNormalizedWords(rec.target);
+        if (recSourceTokens.length < 3 || recTargetTokens.length < 2) continue;
         if (extractInternalPunct(rec.source) !== queryInternalPunct) continue;
 
-        const slots = extractContiguousSlotDiffs(rec.sourceTokens, queryNormToks);
+        const slots = extractContiguousSlotDiffs(recSourceTokens, queryNormToks);
         if (!slots) continue;
 
         // Resolve unique target span & replacement translation for each slot
@@ -461,8 +471,8 @@ export function tryTemplateSlotSubstitution(
         for (let sIdx = 0; sIdx < slots.length; sIdx += 1) {
             const slot = slots[sIdx];
             const alignedSpan = findUniqueAlignedTargetSpan(
-                rec.sourceTokens,
-                rec.targetTokens,
+                recSourceTokens,
+                recTargetTokens,
                 slot,
                 direction,
                 index
@@ -505,7 +515,7 @@ export function tryTemplateSlotSubstitution(
         const targetWordsRaw = rec.target.match(
             /(['‘’ʼ]?[\p{L}\p{N}\p{M}]+(?:[-'’‘ʼ][\p{L}\p{N}\p{M}]+)*)/gu
         );
-        if (!targetWordsRaw || targetWordsRaw.length !== rec.targetTokens.length) continue;
+        if (!targetWordsRaw || targetWordsRaw.length !== recTargetTokens.length) continue;
 
         // Splice replacements in reverse order over original string offsets to preserve punctuation
         const wordSpans: Array<{ start: number; end: number; raw: string }> = [];
@@ -514,7 +524,7 @@ export function tryTemplateSlotSubstitution(
         while ((match = wordRegex.exec(rec.target)) !== null) {
             wordSpans.push({ start: match.index, end: match.index + match[0].length, raw: match[0] });
         }
-        if (wordSpans.length !== rec.targetTokens.length) continue;
+        if (wordSpans.length !== recTargetTokens.length) continue;
 
         // Guard against erasing internal clause punctuation inside a multi-word target span
         let spanCrossesPunct = false;

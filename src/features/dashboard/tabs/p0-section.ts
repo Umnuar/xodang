@@ -1,6 +1,6 @@
-import { isAdminAuthenticated, isSupabaseConfigured, upsertSupabaseP0Review } from '@/services/supabase.service';
+import { isAdminAuthenticated, isSupabaseConfigured, upsertSupabaseP0Review } from '@/services/supabase-admin.service';
 import { normalizeOrthography } from '../dashboard-data.service';
-import { createEmptyBox, el, formatNumber, iconNode } from '../dashboard-dom';
+import { createEmptyBox, debounce, el, formatNumber, iconNode } from '../dashboard-dom';
 import { FLAG_LABELS, SHEET_LABELS, formatFriendlyFlag } from '../dashboard-labels';
 import { XODANG_DIACRITIC_KEYS, getOrthoWarnings } from '../dashboard-shared';
 import type { DashboardContext, P0Item } from '../dashboard-types';
@@ -77,21 +77,23 @@ export function renderP0Section(
         input.value = currentVal;
 
         const warnHost = el('div', { className: 'dash-p0-warn-host' });
+        let lastWarnText = '';
         const syncWarn = (): void => {
             const val = input.value.trim();
-            if (!val) {
-                warnHost.replaceChildren();
+            const nextWarnText = val ? (getOrthoWarnings(val)[0] || '') : '';
+            if (nextWarnText === lastWarnText) {
                 return;
             }
-            const warnings = getOrthoWarnings(val);
-            if (warnings.length === 0) {
+            lastWarnText = nextWarnText;
+            if (!nextWarnText) {
                 warnHost.replaceChildren();
                 return;
             }
             warnHost.replaceChildren(
-                el('span', { className: 'dash-pill dash-pill-secondary', textContent: warnings[0] })
+                el('span', { className: 'dash-pill dash-pill-secondary', textContent: nextWarnText })
             );
         };
+        const debouncedSyncWarn = debounce(syncWarn, 140);
         syncWarn();
 
         if (index === 0) {
@@ -103,7 +105,7 @@ export function renderP0Section(
             activeInput = input;
             activeSyncWarn = syncWarn;
         });
-        input.addEventListener('input', syncWarn);
+        input.addEventListener('input', debouncedSyncWarn);
 
         const fixBtn = el('button', {
             className: 'dash-icon-btn dash-icon-btn-sm',

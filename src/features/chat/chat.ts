@@ -20,6 +20,7 @@ import { getLucideIcon } from '@/utils/icons';
 import { hasOpenedChat, setHasOpenedChat } from '@/services/storage.service';
 import { eventBus } from '@/utils/event-bus';
 
+const MAX_CHAT_DOM_NODES = 80;
 let activeChatCleanup: (() => void) | null = null;
 
 export function createSuggestionButton(questionText: string, onClick: (q: string) => void): HTMLButtonElement {
@@ -446,6 +447,13 @@ export function initChat(autoOpen: boolean = false): void {
         return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     }
 
+    function pruneChatDomNodes(): void {
+        if (!chatMessages) return;
+        while (chatMessages.children.length > MAX_CHAT_DOM_NODES) {
+            chatMessages.firstElementChild?.remove();
+        }
+    }
+
     function displayMessage(text: string, sender: 'user' | 'bot'): void {
         if (!isUiAlive() || !chatMessages) return;
 
@@ -463,6 +471,7 @@ export function initChat(autoOpen: boolean = false): void {
         msgDiv.appendChild(timeDiv);
 
         chatMessages.appendChild(msgDiv);
+        pruneChatDomNodes();
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
 
@@ -484,6 +493,7 @@ export function initChat(autoOpen: boolean = false): void {
 
         followUpBox.appendChild(list);
         chatMessages.appendChild(followUpBox);
+        pruneChatDomNodes();
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
 

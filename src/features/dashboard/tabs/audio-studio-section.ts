@@ -1,7 +1,7 @@
 import {
     isAdminAuthenticated,
     isSupabaseConfigured
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import { createEmptyBox, createLoadingBox, el, formatNumber, iconNode } from '../dashboard-dom';
 import { formatFriendlyEntryKind } from '../dashboard-labels';
 import { openDashboardConfirmModal } from '../dashboard-shared';

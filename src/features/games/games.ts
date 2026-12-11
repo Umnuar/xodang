@@ -8,10 +8,6 @@ import { getLucideIcon, createLucideIconElement } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 import { getQuestionsForLevel, type GameQuestion, type GameWordPair } from './game-data';
 import { soundEffects } from './sound-effects';
-import { Game1Memory } from './game1-memory';
-import { Game2Catcher } from './game2-catcher';
-import { Game3Shooter } from './game3-shooter';
-import { Game4Farm } from './game4-farm';
 import { showCertificateModal, closeCertificateModal } from './certificate';
 import {
     recordGameScore,
@@ -58,8 +54,16 @@ const GAME_TITLES: Record<GameId, string> = {
     game4: 'Nông Trại Số'
 };
 
+type SharedGameCallbacks = GameCallbacks & {
+    onLivesChange: (lives: number) => void;
+    onGameOver: (score: number) => void;
+};
+type GameConstructor = new (stage: HTMLElement, callbacks: SharedGameCallbacks) => DestroyableGame;
+
+const loadedGameConstructors = new Map<GameId, GameConstructor>();
 let activeGame: DestroyableGame | null = null;
 let currentGameId: GameId | null = null;
+let launchSeq = 0;
 let currentLevel = 1;
 let currentScore = 0;
 let levelBaseScore = 0;
@@ -179,7 +183,7 @@ export function initGames(): void {
         const card = target.closest('[data-game]') as HTMLElement | null;
         if (card && card.dataset.game) {
             const gameId = card.dataset.game as GameId;
-            launchGame(gameId, 1, 0);
+            void launchGame(gameId, 1, 0);
             return;
         }
 
@@ -192,7 +196,7 @@ export function initGames(): void {
             closeGameOverModal();
             if (currentGameId) {
                 currentLevel++;
-                launchGame(currentGameId, currentLevel, currentScore);
+                void launchGame(currentGameId, currentLevel, currentScore);
             }
             return;
         }
@@ -218,7 +222,7 @@ export function initGames(): void {
             closeGameOverModal();
             if (currentGameId) {
                 const replayCarry = currentLevel <= 1 ? 0 : levelBaseScore;
-                launchGame(currentGameId, currentLevel, replayCarry);
+                void launchGame(currentGameId, currentLevel, replayCarry);
             }
         }
     });
@@ -240,6 +244,16 @@ export function initGames(): void {
         });
         window.addEventListener('online', syncGameOfflineHud);
         window.addEventListener('offline', syncGameOfflineHud);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden || !activeGame || isPaused) return;
+            if (typeof activeGame.pause !== 'function') return;
+            activeGame.pause();
+            isPaused = true;
+            const pauseBtn = document.getElementById('btnPauseGame') as HTMLButtonElement | null;
+            if (pauseBtn && !pauseBtn.hidden) {
+                updatePauseButtonUI(pauseBtn, true);
+            }
+        });
         document.addEventListener('keydown', (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return;
             if (!document.body.classList.contains('game-focus-mode') || !activeGame) return;
@@ -329,7 +343,8 @@ function stopWordAudio(): void {
     if (activeWordAudio) {
         try {
             activeWordAudio.pause();
-            activeWordAudio.currentTime = 0;
+            activeWordAudio.removeAttribute?.('src');
+            activeWordAudio.load?.();
         } catch {
         }
         activeWordAudio = null;
@@ -603,7 +618,38 @@ function closeGameOverModal(): void {
     }
 }
 
-export function launchGame(gameId: GameId, level: number = 1, carryScore: number = 0): void {
+async function loadGameConstructor(gameId: GameId): Promise<GameConstructor> {
+    const cached = loadedGameConstructors.get(gameId);
+    if (cached) return cached;
+
+    let ctor: GameConstructor;
+    switch (gameId) {
+        case 'game1': {
+            const mod = await import('./game1-memory');
+            ctor = mod.Game1Memory as unknown as GameConstructor;
+            break;
+        }
+        case 'game2': {
+            const mod = await import('./game2-catcher');
+            ctor = mod.Game2Catcher as unknown as GameConstructor;
+            break;
+        }
+        case 'game3': {
+            const mod = await import('./game3-shooter');
+            ctor = mod.Game3Shooter as unknown as GameConstructor;
+            break;
+        }
+        case 'game4': {
+            const mod = await import('./game4-farm');
+            ctor = mod.Game4Farm as unknown as GameConstructor;
+            break;
+        }
+    }
+    loadedGameConstructors.set(gameId, ctor);
+    return ctor;
+}
+
+export async function launchGame(gameId: GameId, level: number = 1, carryScore: number = 0): Promise<void> {
     const hubView = document.getElementById('gameHubView');
     const activeView = document.getElementById('gameActiveView');
     const stage = document.getElementById('gameStage');
@@ -616,6 +662,8 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
     const fullscreenBtn = document.getElementById('btnFullscreenGame') as HTMLButtonElement | null;
 
     if (!hubView || !activeView || !stage) return;
+
+    const seq = ++launchSeq;
 
     if (activeGame) {
         activeGame.destroy();
@@ -651,10 +699,7 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
         livesWrap.style.display = (gameId === 'game2' || gameId === 'game3') ? 'flex' : 'none';
     }
 
-    const sharedCallbacks: GameCallbacks & {
-        onLivesChange: (lives: number) => void;
-        onGameOver: (score: number) => void;
-    } = {
+    const sharedCallbacks: SharedGameCallbacks = {
         onScoreChange: (levelScore) => updateScore(levelBaseScore + levelScore),
         onLivesChange: (lives) => {
             if (livesEl) livesEl.textContent = String(lives);
@@ -667,34 +712,41 @@ export function launchGame(gameId: GameId, level: number = 1, carryScore: number
         onTargetChange: (target) => updateTargetAudioHud(target)
     };
 
-    switch (gameId) {
-        case 'game1':
-            activeGame = new Game1Memory(stage, sharedCallbacks);
-            break;
-        case 'game2':
-            activeGame = new Game2Catcher(stage, sharedCallbacks);
-            break;
-        case 'game3':
-            activeGame = new Game3Shooter(stage, sharedCallbacks);
-            break;
-        case 'game4':
-            activeGame = new Game4Farm(stage, sharedCallbacks);
-            break;
+    const mountWithCtor = (GameCtor: GameConstructor): void => {
+        activeGame = new GameCtor(stage, sharedCallbacks);
+        activeGame.start(level);
+
+        if (pauseBtn) {
+            const supportsPause = typeof activeGame.pause === 'function' && typeof activeGame.resume === 'function';
+            pauseBtn.hidden = !supportsPause;
+            updatePauseButtonUI(pauseBtn, false);
+        }
+
+        syncFullscreenButtonUI(fullscreenBtn);
+        syncGameOfflineHud();
+
+        if (gameId === 'game2' || gameId === 'game3') {
+            populateVocabPreview(level, activeGame.getQuestions?.());
+        }
+    };
+
+    const cachedCtor = loadedGameConstructors.get(gameId);
+    if (cachedCtor) {
+        mountWithCtor(cachedCtor);
+        return;
     }
 
-    activeGame?.start(level);
-
-    if (pauseBtn) {
-        const supportsPause = typeof activeGame?.pause === 'function' && typeof activeGame?.resume === 'function';
-        pauseBtn.hidden = !supportsPause;
-        updatePauseButtonUI(pauseBtn, false);
-    }
-
-    syncFullscreenButtonUI(fullscreenBtn);
-    syncGameOfflineHud();
-
-    if (gameId === 'game2' || gameId === 'game3') {
-        populateVocabPreview(level, activeGame?.getQuestions?.());
+    stage.innerHTML = '<div class="game-empty-state">Đang tải trò chơi...</div>';
+    try {
+        const GameCtor = await loadGameConstructor(gameId);
+        if (seq !== launchSeq || currentGameId !== gameId || !stage.isConnected) {
+            return;
+        }
+        mountWithCtor(GameCtor);
+    } catch {
+        if (seq !== launchSeq) return;
+        showToast('Không thể tải trò chơi lúc này. Vui lòng thử lại.', 'error');
+        exitToMenu();
     }
 }
 
@@ -784,6 +836,7 @@ function handleGameOver(levelScore: number): void {
 }
 
 export function exitToMenu(): void {
+    launchSeq += 1;
     if (activeGame) {
         activeGame.destroy();
         activeGame = null;

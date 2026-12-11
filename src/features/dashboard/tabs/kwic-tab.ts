@@ -5,7 +5,7 @@ import {
     isAdminAuthenticated,
     isSupabaseConfigured,
     upsertSupabaseKwicDecision
-} from '@/services/supabase.service';
+} from '@/services/supabase-admin.service';
 import type { DashboardContext, KwicRow } from '../dashboard-types';
 import {
     KWIC_DECISION_LABELS,
@@ -77,7 +77,11 @@ function createErrorPanel(onRetry: () => void): HTMLElement {
     ]);
 }
 
-export async function renderKwicSection(container: HTMLElement, ctx: DashboardContext): Promise<void> {
+export async function renderKwicSection(
+    container: HTMLElement,
+    ctx: DashboardContext,
+    onCleanupRegister?: (fn: () => void) => void
+): Promise<void> {
     container.replaceChildren(createLoadingBox('Đang tải danh sách từ mới trên báo VOV4...'));
 
     let rows: KwicRow[];
@@ -681,6 +685,24 @@ export async function renderKwicSection(container: HTMLElement, ctx: DashboardCo
     };
     activeKeyListeners.set(container, onKeyDown);
     document.addEventListener('keydown', onKeyDown);
+
+    let keyListenerCleaned = false;
+    let unregisterViewCleanup: (() => void) | null = null;
+    const cleanupKeyDown = (): void => {
+        if (keyListenerCleaned) return;
+        keyListenerCleaned = true;
+        document.removeEventListener('keydown', onKeyDown);
+        if (activeKeyListeners.get(container) === onKeyDown) {
+            activeKeyListeners.delete(container);
+        }
+        if (unregisterViewCleanup) {
+            const unreg = unregisterViewCleanup;
+            unregisterViewCleanup = null;
+            unreg();
+        }
+    };
+    unregisterViewCleanup = ctx.registerViewCleanup(cleanupKeyDown);
+    onCleanupRegister?.(cleanupKeyDown);
 
     const onFilterChange = (): void => {
         ctx.state.kwicPage = 1;

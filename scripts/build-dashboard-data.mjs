@@ -527,6 +527,7 @@ function main() {
     const files = [
         writeJson('overview.json', overview),
         writeJson('p0-qa.json', { p0, game, quiz, chat }),
+        writeJson('p0-only.json', p0),
         writeJson('kwic.json', kwic),
         writeJson('tudien.json', tuDien),
         writeJson('scholar.json', { ipa, dialect, phrases }),
@@ -553,4 +554,26 @@ function main() {
     }, null, 2));
 }
 
-main();
+function writeP0OnlyFromWorkbook() {
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    const wb = readXlsxWorkbook(WORKBOOK_PATH);
+    const rows = (wb.sheets.get('Loi_P0_Can_Sua') || []).slice(1);
+    const p0 = rows.map((r) => ({
+        id: Number(cleanText(r[0])) || 0,
+        sheet: cleanText(r[1]),
+        origRow: cleanText(r[2]),
+        vi: cleanText(r[3]),
+        xd: cleanText(r[4]),
+        audioId: cleanText(r[5]),
+        flag: cleanText(r[6]),
+        note: cleanText(r[7])
+    }));
+    const written = writeJson('p0-only.json', p0);
+    console.log(JSON.stringify({ p0Count: p0.length, file: written }, null, 2));
+}
+
+if (process.argv.includes('--p0-only')) {
+    writeP0OnlyFromWorkbook();
+} else {
+    main();
+}

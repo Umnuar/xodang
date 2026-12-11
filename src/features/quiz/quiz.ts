@@ -4,10 +4,13 @@ import { fetchQuizData } from '@/services/sheets.service';
 import {
     parseQuizRows,
     groupQuestionsByTopic,
-    filterTopicsByQuery,
+    filterTopicSummariesByQuery,
+    fetchQuizTopicsIndex,
+    fetchQuizTopicQuestions,
     selectQuizQuestions,
     evaluateQuiz,
-    type QuizQuestion
+    type QuizQuestion,
+    type QuizTopicSummary
 } from '@/services/quiz.service';
 import { FlashcardManager } from './flashcard';
 import { showToast } from '@/components/toast';
@@ -17,20 +20,28 @@ import { getLucideIcon } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 
 const INITIAL_VISIBLE_TOPICS = 12;
+const SEARCH_DEBOUNCE_MS = 180;
+const RANDOM_ALL_TOPIC_NAME = 'Ngẫu nhiên tất cả chủ đề';
 
 let allQuestions: QuizQuestion[] = [];
+let topicCatalog: QuizTopicSummary[] = [];
+let totalCatalogQuestions = 0;
 let topicsMap = new Map<string, QuizQuestion[]>();
 let currentTopic = '';
 let currentQuizQuestions: QuizQuestion[] = [];
 let currentQuestionIndex = 0;
 let userAnswers: Array<number | null> = [];
 let quizTimerId: ReturnType<typeof setInterval> | null = null;
+let searchDebounceTimerId: ReturnType<typeof setTimeout> | null = null;
 let timeElapsedSeconds = 0;
 let isQuizActive = false;
 let isLoadingQuiz = false;
+let isFullBankLoaded = false;
+let topicSelectionEpoch = 0;
 let topicFilterQuery = '';
 let showAllTopics = false;
 let selectedSessionSize = 10;
+let activeQuizCleanup: (() => void) | null = null;
 
 function formatTime(totalSeconds: number): string {
     const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -39,7 +50,14 @@ function formatTime(totalSeconds: number): string {
 }
 
 export async function initQuiz(): Promise<void> {
+    if (activeQuizCleanup) {
+        activeQuizCleanup();
+        activeQuizCleanup = null;
+    }
+
     allQuestions = [];
+    topicCatalog = [];
+    totalCatalogQuestions = 0;
     topicsMap = new Map<string, QuizQuestion[]>();
     currentTopic = '';
     currentQuizQuestions = [];
@@ -48,6 +66,8 @@ export async function initQuiz(): Promise<void> {
     timeElapsedSeconds = 0;
     isQuizActive = false;
     isLoadingQuiz = false;
+    isFullBankLoaded = false;
+    topicSelectionEpoch = 0;
     topicFilterQuery = '';
     showAllTopics = false;
     selectedSessionSize = 10;
@@ -56,6 +76,7 @@ export async function initQuiz(): Promise<void> {
     const topicsGrid = document.getElementById('studyQuizTopicsGrid');
     const topicSearchInput = document.getElementById('quizTopicSearchInput') as HTMLInputElement | null;
     const sessionSizeSelect = document.getElementById('quizSessionSizeSelect') as HTMLSelectElement | null;
+    const randomAllBtn = document.getElementById('quizRandomAllBtn') as HTMLButtonElement | null;
     const topicSummary = document.getElementById('quizTopicSummary');
     const topicsMoreWrap = document.getElementById('quizTopicsMoreWrap');
     const topicsShowMoreBtn = document.getElementById('quizTopicsShowMoreBtn');
@@ -87,6 +108,13 @@ export async function initQuiz(): Promise<void> {
 
     const flashcardManager = new FlashcardManager();
 
+    function clearSearchDebounce(): void {
+        if (searchDebounceTimerId !== null) {
+            clearTimeout(searchDebounceTimerId);
+            searchDebounceTimerId = null;
+        }
+    }
+
     if (sessionSizeSelect) {
         const parsed = Number.parseInt(sessionSizeSelect.value, 10);
         if (Number.isFinite(parsed) && parsed > 0) {
@@ -102,8 +130,19 @@ export async function initQuiz(): Promise<void> {
 
     if (topicSearchInput) {
         topicSearchInput.addEventListener('input', () => {
-            topicFilterQuery = topicSearchInput.value.trim();
-            renderTopicGrid();
+            const nextQuery = topicSearchInput.value.trim();
+            clearSearchDebounce();
+            searchDebounceTimerId = setTimeout(() => {
+                searchDebounceTimerId = null;
+                topicFilterQuery = nextQuery;
+                renderTopicGrid();
+            }, SEARCH_DEBOUNCE_MS);
+        });
+    }
+
+    if (randomAllBtn) {
+        randomAllBtn.addEventListener('click', () => {
+            void startRandomAllTopicsQuiz();
         });
     }
 
@@ -134,19 +173,30 @@ export async function initQuiz(): Promise<void> {
     }
 
     stopTimer();
+    clearSearchDebounce();
 
-    eventBus.on('tab:change', (sectionId: string) => {
+    const handleTabChange = (sectionId: string): void => {
         if (sectionId === 'quiz') {
-            if (allQuestions.length === 0) {
-                void loadQuizData();
+            if (topicCatalog.length === 0) {
+                void loadTopicCatalog();
             } else if (isQuizActive && quizInterface && quizInterface.style.display !== 'none') {
                 startTimer(false);
             }
         } else {
             stopTimer();
+            clearSearchDebounce();
+            flashcardManager.dispose();
             closeQuizExitConfirm();
         }
-    });
+    };
+    const unsubscribeTabChange = eventBus.on('tab:change', handleTabChange);
+
+    activeQuizCleanup = () => {
+        stopTimer();
+        clearSearchDebounce();
+        flashcardManager.dispose();
+        unsubscribeTabChange();
+    };
 
     function renderTopicErrorState(): void {
         if (!topicsGrid) return;
@@ -164,7 +214,7 @@ export async function initQuiz(): Promise<void> {
         retryBtn.className = 'quiz-retry-load-btn';
         retryBtn.innerHTML = `${getLucideIcon('rotate-ccw', 'lucide-icon', 16)} <span>Thử lại</span>`;
         retryBtn.addEventListener('click', () => {
-            void loadQuizData();
+            void loadTopicCatalog();
         });
 
         errorBox.appendChild(msg);
@@ -172,16 +222,52 @@ export async function initQuiz(): Promise<void> {
         topicsGrid.appendChild(errorBox);
     }
 
-    async function loadQuizData(): Promise<void> {
+    async function loadFullQuizBank(): Promise<boolean> {
+        if (isFullBankLoaded && allQuestions.length > 0) {
+            return true;
+        }
+        const rawRows = await fetchQuizData();
+        const parsed = parseQuizRows(rawRows);
+        if (parsed.length === 0) {
+            return false;
+        }
+        allQuestions = parsed;
+        topicsMap = groupQuestionsByTopic(allQuestions);
+        isFullBankLoaded = true;
+        if (topicCatalog.length === 0) {
+            topicCatalog = Array.from(topicsMap.entries()).map(([name, questions], idx) => ({
+                slug: '',
+                name,
+                sortOrder: idx + 1,
+                isActive: true,
+                questionCount: questions.length
+            }));
+        }
+        totalCatalogQuestions = allQuestions.length;
+        flashcardManager.setAllTopics(topicsMap);
+        return true;
+    }
+
+    async function loadTopicCatalog(): Promise<void> {
         if (isLoadingQuiz) return;
         isLoadingQuiz = true;
-        showLoading('Đang tải câu hỏi trắc nghiệm...');
+        showLoading('Đang tải danh sách chủ đề ôn tập...');
         try {
-            const rawRows = await fetchQuizData();
-            allQuestions = parseQuizRows(rawRows);
-            topicsMap = groupQuestionsByTopic(allQuestions);
-            flashcardManager.setAllTopics(topicsMap);
-            renderTopicGrid();
+            const topicsIndex = await fetchQuizTopicsIndex();
+            if (topicsIndex && topicsIndex.topics.length > 0) {
+                topicCatalog = topicsIndex.topics;
+                totalCatalogQuestions = topicsIndex.totalQuestions;
+                flashcardManager.setTopicCatalog(topicCatalog);
+                renderTopicGrid();
+                return;
+            }
+
+            const loadedFull = await loadFullQuizBank();
+            if (loadedFull) {
+                renderTopicGrid();
+            } else {
+                renderTopicErrorState();
+            }
         } catch (err: unknown) {
             console.error('Failed to load quiz data:', err);
             showToast('Không thể tải dữ liệu câu hỏi.', 'error');
@@ -196,22 +282,23 @@ export async function initQuiz(): Promise<void> {
         if (!topicsGrid) return;
         topicsGrid.replaceChildren();
 
-        if (topicsMap.size === 0) {
+        if (topicCatalog.length === 0) {
             renderTopicErrorState();
             return;
         }
 
-        const filteredEntries = filterTopicsByQuery(topicsMap, topicFilterQuery);
+        const filteredTopics = filterTopicSummariesByQuery(topicCatalog, topicFilterQuery);
 
         if (topicSummary) {
             if (topicFilterQuery) {
-                topicSummary.textContent = `Hiển thị ${filteredEntries.length}/${topicsMap.size} chủ đề`;
+                topicSummary.textContent = `Hiển thị ${filteredTopics.length}/${topicCatalog.length} chủ đề`;
             } else {
-                topicSummary.textContent = `${topicsMap.size} chủ đề · ${allQuestions.length.toLocaleString('vi-VN')} câu hỏi`;
+                const countDisplay = totalCatalogQuestions || topicCatalog.reduce((acc, t) => acc + t.questionCount, 0);
+                topicSummary.textContent = `${topicCatalog.length} chủ đề · ${countDisplay.toLocaleString('vi-VN')} câu hỏi`;
             }
         }
 
-        if (filteredEntries.length === 0) {
+        if (filteredTopics.length === 0) {
             if (topicsMoreWrap) topicsMoreWrap.style.display = 'none';
             const emptyBox = document.createElement('div');
             emptyBox.className = 'quiz-load-error';
@@ -224,6 +311,7 @@ export async function initQuiz(): Promise<void> {
             clearBtn.className = 'quiz-retry-load-btn';
             clearBtn.textContent = 'Xóa bộ lọc';
             clearBtn.addEventListener('click', () => {
+                clearSearchDebounce();
                 topicFilterQuery = '';
                 if (topicSearchInput) topicSearchInput.value = '';
                 renderTopicGrid();
@@ -235,31 +323,34 @@ export async function initQuiz(): Promise<void> {
             return;
         }
 
-        const shouldLimit = !topicFilterQuery && !showAllTopics && filteredEntries.length > INITIAL_VISIBLE_TOPICS;
-        const visibleEntries = shouldLimit ? filteredEntries.slice(0, INITIAL_VISIBLE_TOPICS) : filteredEntries;
+        const shouldLimit = !topicFilterQuery && !showAllTopics && filteredTopics.length > INITIAL_VISIBLE_TOPICS;
+        const visibleTopics = shouldLimit ? filteredTopics.slice(0, INITIAL_VISIBLE_TOPICS) : filteredTopics;
 
         const fragment = document.createDocumentFragment();
-        visibleEntries.forEach(([topicName, questions]) => {
+        visibleTopics.forEach((topic) => {
             const card = document.createElement('button');
             card.type = 'button';
             card.className = 'topic-card study-quiz-topic-card';
+            if (topic.slug) {
+                card.dataset.topicSlug = topic.slug;
+            }
 
             const iconDiv = document.createElement('div');
             iconDiv.className = 'topic-icon';
             iconDiv.innerHTML = getLucideIcon('book-open', 'lucide-icon', 22);
 
             const title = document.createElement('h3');
-            title.textContent = topicName;
+            title.textContent = topic.name;
 
             const count = document.createElement('p');
-            count.textContent = `${questions.length} câu hỏi / từ vựng`;
+            count.textContent = `${topic.questionCount} câu hỏi / từ vựng`;
 
             card.appendChild(iconDiv);
             card.appendChild(title);
             card.appendChild(count);
 
             card.addEventListener('click', () => {
-                selectTopic(topicName);
+                void selectTopic(topic);
             });
 
             fragment.appendChild(card);
@@ -268,13 +359,13 @@ export async function initQuiz(): Promise<void> {
         topicsGrid.appendChild(fragment);
 
         if (topicsMoreWrap && topicsShowMoreBtn) {
-            if (!topicFilterQuery && filteredEntries.length > INITIAL_VISIBLE_TOPICS) {
+            if (!topicFilterQuery && filteredTopics.length > INITIAL_VISIBLE_TOPICS) {
                 topicsMoreWrap.style.display = 'flex';
-                const remaining = filteredEntries.length - INITIAL_VISIBLE_TOPICS;
+                const remaining = filteredTopics.length - INITIAL_VISIBLE_TOPICS;
                 const span = topicsShowMoreBtn.querySelector('span');
                 const label = showAllTopics
                     ? 'Thu gọn danh sách chủ đề'
-                    : `Xem tất cả ${filteredEntries.length} chủ đề (+${remaining})`;
+                    : `Xem tất cả ${filteredTopics.length} chủ đề (+${remaining})`;
                 if (span) {
                     span.textContent = label;
                 } else {
@@ -287,9 +378,11 @@ export async function initQuiz(): Promise<void> {
     }
 
     function returnToTopicSelection(): void {
+        topicSelectionEpoch++;
         closeQuizExitConfirm();
         isQuizActive = false;
         stopTimer();
+        flashcardManager.dispose();
         if (studyInterface) studyInterface.style.display = 'none';
         if (quizInterface) quizInterface.style.display = 'none';
         if (quizResult) quizResult.style.display = 'none';
@@ -297,17 +390,13 @@ export async function initQuiz(): Promise<void> {
         flashcardManager.updateOverallProgress();
     }
 
-    function selectTopic(topicName: string): void {
-        isQuizActive = false;
-        stopTimer();
-        currentTopic = topicName;
-        const topicQuestions = topicsMap.get(topicName) || [];
-
+    function openStudyInterfaceForTopic(topicName: string, topicQuestions: QuizQuestion[]): void {
         if (topicQuestions.length === 0) {
             showToast('Chủ đề này chưa có câu hỏi.', 'warning');
             return;
         }
 
+        currentTopic = topicName;
         if (topicSelection) topicSelection.style.display = 'none';
         if (quizInterface) quizInterface.style.display = 'none';
         if (quizResult) quizResult.style.display = 'none';
@@ -321,14 +410,58 @@ export async function initQuiz(): Promise<void> {
         flashcardManager.setCards(topicName, topicQuestions);
     }
 
-    function startQuizForCurrentTopic(): void {
-        const topicQuestions = topicsMap.get(currentTopic) || [];
-        if (topicQuestions.length === 0) {
+    async function selectTopic(topic: QuizTopicSummary): Promise<void> {
+        isQuizActive = false;
+        stopTimer();
+        const topicName = topic.name;
+        const cached = topicsMap.get(topicName);
+        if (cached && cached.length > 0) {
+            openStudyInterfaceForTopic(topicName, cached);
+            return;
+        }
+
+        const requestEpoch = ++topicSelectionEpoch;
+        showLoading(`Đang tải chủ đề "${topicName}"...`);
+        try {
+            let loadedQuestions: QuizQuestion[] | null = null;
+            if (topic.slug) {
+                loadedQuestions = await fetchQuizTopicQuestions(topic.slug);
+            }
+            if (requestEpoch !== topicSelectionEpoch) return;
+
+            if (loadedQuestions && loadedQuestions.length > 0) {
+                topicsMap.set(topicName, loadedQuestions);
+                openStudyInterfaceForTopic(topicName, loadedQuestions);
+                return;
+            }
+
+            const loadedFull = await loadFullQuizBank();
+            if (requestEpoch !== topicSelectionEpoch) return;
+
+            const fallbackQuestions = loadedFull ? (topicsMap.get(topicName) || []) : [];
+            if (fallbackQuestions.length === 0) {
+                showToast('Không thể tải câu hỏi cho chủ đề này.', 'error');
+                return;
+            }
+            openStudyInterfaceForTopic(topicName, fallbackQuestions);
+        } catch (err: unknown) {
+            console.error(`Failed to load topic "${topicName}":`, err);
+            showToast('Không thể tải câu hỏi cho chủ đề này.', 'error');
+        } finally {
+            if (requestEpoch === topicSelectionEpoch) {
+                hideLoading();
+            }
+        }
+    }
+
+    function launchQuizWithPool(topicLabel: string, pool: QuizQuestion[]): void {
+        if (pool.length === 0) {
             showToast('Chủ đề này chưa có câu hỏi.', 'warning');
             return;
         }
 
-        currentQuizQuestions = selectQuizQuestions(topicQuestions, selectedSessionSize);
+        currentTopic = topicLabel;
+        currentQuizQuestions = selectQuizQuestions(pool, selectedSessionSize);
         currentQuestionIndex = 0;
         userAnswers = new Array(currentQuizQuestions.length).fill(null);
         isQuizActive = true;
@@ -339,10 +472,40 @@ export async function initQuiz(): Promise<void> {
         if (quizInterface) quizInterface.style.display = 'block';
 
         const quizTopicTitle = document.getElementById('currentQuizTopicTitle');
-        if (quizTopicTitle) quizTopicTitle.textContent = `Chủ đề: ${currentTopic}`;
+        if (quizTopicTitle) quizTopicTitle.textContent = `Chủ đề: ${topicLabel}`;
 
         startTimer(true);
         displayQuestion();
+    }
+
+    async function startRandomAllTopicsQuiz(): Promise<void> {
+        const requestEpoch = ++topicSelectionEpoch;
+        if (!isFullBankLoaded || allQuestions.length === 0) {
+            showLoading('Đang tải ngân hàng câu hỏi ngẫu nhiên...');
+        }
+        try {
+            const loaded = await loadFullQuizBank();
+            if (requestEpoch !== topicSelectionEpoch) return;
+            if (!loaded || allQuestions.length === 0) {
+                showToast('Không thể tải ngân hàng câu hỏi ngẫu nhiên.', 'error');
+                return;
+            }
+            launchQuizWithPool(RANDOM_ALL_TOPIC_NAME, allQuestions);
+        } catch (err: unknown) {
+            console.error('Failed to load random quiz bank:', err);
+            showToast('Không thể tải ngân hàng câu hỏi ngẫu nhiên.', 'error');
+        } finally {
+            if (requestEpoch === topicSelectionEpoch) {
+                hideLoading();
+            }
+        }
+    }
+
+    function startQuizForCurrentTopic(): void {
+        const pool = currentTopic === RANDOM_ALL_TOPIC_NAME
+            ? allQuestions
+            : (topicsMap.get(currentTopic) || []);
+        launchQuizWithPool(currentTopic, pool);
     }
 
     if (flashcardElem) {

@@ -315,10 +315,12 @@ body.dark-mode .contribute-tab:not(.active):hover {
     height: 100%;
     transform-origin: bottom;
     transform: scaleY(0);
-    will-change: transform;
     background: var(--color-primary, #1e7e48);
     border-radius: 2px 2px 0 0;
-    transition: transform 0.08s linear;
+}
+
+.audio-wave.is-animating .audio-wave-bar {
+    will-change: transform;
 }
 
 .single-playback-controls {

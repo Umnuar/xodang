@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig, loadEnv } from 'vite';
@@ -77,6 +78,53 @@ export default defineConfig(({ command, mode }) => {
                         return html.replace(/<head(\s[^>]*)?>/i, (match) => `${match}\n    ${cspMeta}`);
                     }
                     return html;
+                }
+            },
+            {
+                name: 'inject-sw-core-shell-precache',
+                enforce: 'post',
+                generateBundle(_options, bundle) {
+                    if (command !== 'build') return;
+                    const swChunk = bundle['service-worker.js'];
+                    const indexHtml = bundle['index.html'];
+                    if (!swChunk || swChunk.type !== 'chunk' || !indexHtml || indexHtml.type !== 'asset') {
+                        return;
+                    }
+                    const htmlSource = String(indexHtml.source || '');
+                    const coreAssets = new Set<string>();
+                    for (const match of htmlSource.matchAll(/(?:src|href)="(\.\/assets\/[^"]+\.(?:js|css))"/g)) {
+                        coreAssets.add(match[1]);
+                    }
+                    for (const fileName of Object.keys(bundle)) {
+                        if (/^assets\/search\.worker-[^/]+\.js$/.test(fileName)) {
+                            coreAssets.add(`./${fileName}`);
+                        }
+                    }
+                    if (coreAssets.size === 0) {
+                        this.error('No core shell assets found in index.html for service worker precache');
+                    }
+                    const sortedAssets = Array.from(coreAssets).sort();
+                    const buildHash = crypto
+                        .createHash('sha256')
+                        .update(sortedAssets.join('|'))
+                        .digest('hex')
+                        .slice(0, 8);
+                    const serialized = JSON.stringify(sortedAssets);
+                    let nextCode = swChunk.code.replace(
+                        /\[\s*['"]__VITE_CORE_SHELL_PRECACHE__['"]\s*\]/,
+                        serialized
+                    );
+                    if (nextCode === swChunk.code) {
+                        this.error('Failed to inject CORE_SHELL_ASSETS sentinel into service-worker.js');
+                    }
+                    const hashedCode = nextCode.replace(
+                        /(['"])(tudien-modular-v\d+\.\d+\.\d+)\1/,
+                        (_m, quote: string, baseName: string) => `${quote}${baseName}-${buildHash}${quote}`
+                    );
+                    if (hashedCode === nextCode) {
+                        this.error('Failed to inject SW build hash into service-worker.js CACHE_NAME');
+                    }
+                    swChunk.code = hashedCode;
                 }
             }
         ],

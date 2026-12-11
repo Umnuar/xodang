@@ -264,6 +264,22 @@ function registerServiceWorker(): void {
     }
 }
 
+function applyLiteModeClass(): void {
+    if (typeof document === 'undefined' || !document.body) return;
+    const nav = typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { deviceMemory?: number })
+        : undefined;
+    const lowMem = typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 2;
+    const lowCpu = typeof nav?.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2;
+    const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (lowMem || lowCpu || reducedMotion) {
+        document.body.classList.add('lite-mode');
+    }
+}
+
 export async function bootstrap(): Promise<void> {
     const epoch = ++bootstrapEpoch;
     loadedRoutes.clear();
@@ -277,6 +293,7 @@ export async function bootstrap(): Promise<void> {
     const initialRoute = getNormalizedInitialRoute();
     latestRequestedRoute = initialRoute;
 
+    applyLiteModeClass();
     registerServiceWorker();
     mountMarkup();
 
@@ -324,7 +341,7 @@ export async function bootstrap(): Promise<void> {
         void ensureChatLoaded(true).catch(() => {});
     });
 
-    if (initialRoute !== 'dashboard') {
+    if (initialRoute === 'home') {
         void ensureHomeInitialized(epoch).catch(() => {});
     }
     dismissAppLoading();

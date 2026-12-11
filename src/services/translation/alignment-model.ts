@@ -120,6 +120,39 @@ class PairEdgeTable {
         }
     }
 
+    public releaseBuildScratch(): Float32Array {
+        const trimmedCooc =
+            this.edgeCooc.length > Math.floor(this.size * 1.2)
+                ? this.edgeCooc.slice(0, this.size)
+                : this.edgeCooc;
+        // Shrink hash table if initial estimate was larger than needed for final edge count
+        const neededCap = nextPowerOf2(Math.max(256, Math.ceil((this.size * 10) / 7) + 1));
+        if (neededCap < this.keys.length) {
+            const nextMask = neededCap - 1;
+            const nextKeys = new Float64Array(neededCap).fill(-1);
+            const nextVals = new Int32Array(neededCap).fill(-1);
+            for (let i = 0; i < this.keys.length; i += 1) {
+                const k = this.keys[i];
+                if (k < 0) continue;
+                const id = this.values[i];
+                let slot = hashPair(this.edgeA[id], this.edgeB[id]) & nextMask;
+                while (nextKeys[slot] >= 0) {
+                    slot = (slot + 1) & nextMask;
+                }
+                nextKeys[slot] = k;
+                nextVals[slot] = id;
+            }
+            this.keys = nextKeys;
+            this.values = nextVals;
+            this.mask = nextMask;
+        }
+        this.edgeA = new Int32Array(0);
+        this.edgeB = new Int32Array(0);
+        this.edgeLastStamp = new Int32Array(0);
+        this.edgeCooc = trimmedCooc;
+        return trimmedCooc;
+    }
+
     public get(a: number, b: number): number {
         const key = a * KEY_STRIDE + b;
         let slot = hashPair(a, b) & this.mask;
@@ -149,27 +182,127 @@ function nextPowerOf2(n: number): number {
  */
 export function buildLanguageModel(sequences: string[][]): LanguageModel {
     const unigramCounts = new Map<string, number>();
-    const bigramCounts = new Map<string, number>();
+    const tokenIds = new Map<string, number>([['^', 0]]);
+    let nextId = 1;
     let totalTokens = 0;
+
+    const getId = (tok: string): number => {
+        let id = tokenIds.get(tok);
+        if (id === undefined) {
+            id = nextId++;
+            tokenIds.set(tok, id);
+        }
+        return id;
+    };
+
+    // Compact integer-packed open-addressed bigram table (zero concatenated string keys,
+    // and separate runtime factory so `sequences` is never captured by V8 closures).
+    let totalBigramsRaw = 0;
+    for (let i = 0; i < sequences.length; i += 1) {
+        totalBigramsRaw += sequences[i].length;
+    }
+    let cap = nextPowerOf2(Math.max(256, Math.min(32768, Math.ceil(totalBigramsRaw * 0.75))));
+    let mask = cap - 1;
+    let bgKeys = new Float64Array(cap).fill(-1);
+    let bgCounts = new Uint32Array(cap);
+    let bgSize = 0;
+
+    const growBigrams = () => {
+        const nextCap = cap * 2;
+        const nextMask = nextCap - 1;
+        const nextKeys = new Float64Array(nextCap).fill(-1);
+        const nextCounts = new Uint32Array(nextCap);
+        for (let i = 0; i < cap; i += 1) {
+            const k = bgKeys[i];
+            if (k < 0) continue;
+            const prevId = Math.floor(k / KEY_STRIDE);
+            const tokId = k - prevId * KEY_STRIDE;
+            let slot = hashPair(prevId, tokId) & nextMask;
+            while (nextKeys[slot] >= 0) {
+                slot = (slot + 1) & nextMask;
+            }
+            nextKeys[slot] = k;
+            nextCounts[slot] = bgCounts[i];
+        }
+        cap = nextCap;
+        mask = nextMask;
+        bgKeys = nextKeys;
+        bgCounts = nextCounts;
+    };
+
+    const incBigram = (prevId: number, tokId: number) => {
+        if (bgSize * 10 >= cap * 7) growBigrams();
+        const key = prevId * KEY_STRIDE + tokId;
+        let slot = hashPair(prevId, tokId) & mask;
+        while (true) {
+            const existing = bgKeys[slot];
+            if (existing === key) {
+                bgCounts[slot] += 1;
+                return;
+            }
+            if (existing < 0) {
+                bgKeys[slot] = key;
+                bgCounts[slot] = 1;
+                bgSize += 1;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    };
 
     for (let i = 0; i < sequences.length; i += 1) {
         const seq = sequences[i];
-        let prev = '^';
+        let prevId = 0; // '^'
         for (let j = 0; j < seq.length; j += 1) {
             const tok = seq[j];
             if (!tok) continue;
             totalTokens += 1;
+            const tokId = getId(tok);
             unigramCounts.set(tok, (unigramCounts.get(tok) || 0) + 1);
-            const bgKey = `${prev}\t${tok}`;
-            bigramCounts.set(bgKey, (bigramCounts.get(bgKey) || 0) + 1);
-            prev = tok;
+            incBigram(prevId, tokId);
+            prevId = tokId;
         }
     }
 
+    return createRuntimeLanguageModel(
+        unigramCounts,
+        tokenIds,
+        bgKeys,
+        bgCounts,
+        mask,
+        totalTokens,
+        Math.max(1, sequences.length)
+    );
+}
+
+function createRuntimeLanguageModel(
+    unigramCounts: Map<string, number>,
+    tokenIds: Map<string, number>,
+    bgKeys: Float64Array,
+    bgCounts: Uint32Array,
+    mask: number,
+    totalTokens: number,
+    seqCount: number
+): LanguageModel {
     const vocabSize = Math.max(1, unigramCounts.size);
     const alphaUni = 0.5;
     const alphaBi = 0.15;
     const denomUni = totalTokens + alphaUni * (vocabSize + 1);
+
+    const getBigramCount = (prevToken: string, token: string): number => {
+        const prevId = tokenIds.get(prevToken);
+        if (prevId === undefined) return 0;
+        const tokId = tokenIds.get(token);
+        if (tokId === undefined) return 0;
+        const key = prevId * KEY_STRIDE + tokId;
+        let slot = hashPair(prevId, tokId) & mask;
+        while (true) {
+            const existing = bgKeys[slot];
+            if (existing === key) return bgCounts[slot];
+            if (existing < 0) return 0;
+            slot = (slot + 1) & mask;
+        }
+    };
 
     const logUnigram = (token: string): number => {
         const count = unigramCounts.get(token) || 0;
@@ -178,12 +311,12 @@ export function buildLanguageModel(sequences: string[][]): LanguageModel {
 
     const logBigram = (prevToken: string | null, token: string): number => {
         const prev = prevToken || '^';
-        const prevCount = prev === '^' ? Math.max(1, sequences.length) : unigramCounts.get(prev) || 0;
+        const prevCount = prev === '^' ? seqCount : unigramCounts.get(prev) || 0;
         const uniProb = ((unigramCounts.get(token) || 0) + alphaUni) / denomUni;
         if (prevCount === 0) {
             return Math.log(uniProb);
         }
-        const biCount = bigramCounts.get(`${prev}\t${token}`) || 0;
+        const biCount = getBigramCount(prev, token);
         // Backoff-interpolated bigram probability
         const lambda = prevCount / (prevCount + 4);
         const biProb = (biCount + alphaBi * uniProb * 10) / (prevCount + alphaBi * 10);
@@ -192,9 +325,9 @@ export function buildLanguageModel(sequences: string[][]): LanguageModel {
 
     return {
         unigramCounts,
-        bigramCounts,
         totalTokens,
         vocabSize,
+        getBigramCount,
         logUnigram,
         logBigram
     };
@@ -1363,7 +1496,8 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
 
     const phraseInductionMs = Math.round((performance.now() - phraseStartMs) * 100) / 100;
 
-    // Build adjacency lists for top-K lookup and induced lexicon per token
+    // Build adjacency lists for top-K lookup and induced lexicon per token.
+    // Store interleaved [eid, tgtId] pairs so edgeX/edgeV build buffers can be freed immediately.
     const xToVTop = new Map<number, number[]>();
     const vToXTop = new Map<number, number[]>();
 
@@ -1380,25 +1514,190 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
             xList = [];
             xToVTop.set(xid, xList);
         }
-        xList.push(e);
+        xList.push(e, vid);
 
         let vList = vToXTop.get(vid);
         if (!vList) {
             vList = [];
             vToXTop.set(vid, vList);
         }
-        vList.push(e);
+        vList.push(e, xid);
     }
 
-    const computeEdgeScore = (eid: number, direction: SearchDirection): AlignmentScore => {
-        const xid = edgeX[eid];
-        const vid = edgeV[eid];
+    // Precompute compact NULL probabilities and release all 6 temporary NULL-stat buffers from closures
+    const vNullProb = new Float32Array(vSize);
+    for (let vid = 1; vid < vSize; vid += 1) {
+        vNullProb[vid] = computeTokenNullProb(vid, vUnalignedCount, vNullPostSum, vEligibleOcc);
+    }
+    const xNullProb = new Float32Array(xSize);
+    for (let xid = 1; xid < xSize; xid += 1) {
+        xNullProb[xid] = computeTokenNullProb(xid, xUnalignedCount, xNullPostSum, xEligibleOcc);
+    }
+
+    // Build flat CSR sentence & posting buffers so runtime closures do not retain 11,600+ Int32Array
+    // wrappers or 7,000+ JS number[] posting arrays.
+    let totalSentV = 0;
+    let totalSentX = 0;
+    const xPostCounts = new Int32Array(xSize);
+    const vPostCounts = new Int32Array(vSize);
+    for (let p = 0; p < numPairs; p += 1) {
+        const vArr = encodedV[p];
+        const xArr = encodedX[p];
+        totalSentV += vArr.length;
+        totalSentX += xArr.length;
+        if (pairWeights[p] < 0.8 || vArr.length < 2 || xArr.length < 2) continue;
+        const stamp = p + 1 + numPairs;
+        for (let xi = 0; xi < xArr.length; xi += 1) {
+            const xid = xArr[xi];
+            if (seenX[xid] === stamp) continue;
+            seenX[xid] = stamp;
+            if (xPostCounts[xid] < 160) xPostCounts[xid] += 1;
+        }
+        for (let vi = 0; vi < vArr.length; vi += 1) {
+            const vid = vArr[vi];
+            if (seenV[vid] === stamp) continue;
+            seenV[vid] = stamp;
+            if (vPostCounts[vid] < 160) vPostCounts[vid] += 1;
+        }
+    }
+
+    const flatSentV = new Int32Array(totalSentV);
+    const sentVOff = new Int32Array(numPairs + 1);
+    const flatSentX = new Int32Array(totalSentX);
+    const sentXOff = new Int32Array(numPairs + 1);
+    let svPos = 0;
+    let sxPos = 0;
+    for (let p = 0; p < numPairs; p += 1) {
+        sentVOff[p] = svPos;
+        const vArr = encodedV[p];
+        flatSentV.set(vArr, svPos);
+        svPos += vArr.length;
+
+        sentXOff[p] = sxPos;
+        const xArr = encodedX[p];
+        flatSentX.set(xArr, sxPos);
+        sxPos += xArr.length;
+    }
+    sentVOff[numPairs] = svPos;
+    sentXOff[numPairs] = sxPos;
+
+    const xPostOff = new Int32Array(xSize + 1);
+    for (let xid = 0; xid < xSize; xid += 1) xPostOff[xid + 1] = xPostOff[xid] + xPostCounts[xid];
+    const xPostData = new Int32Array(xPostOff[xSize]);
+    const xPostCur = new Int32Array(xSize);
+    xPostCur.set(xPostOff.subarray(0, xSize));
+
+    const vPostOff = new Int32Array(vSize + 1);
+    for (let vid = 0; vid < vSize; vid += 1) vPostOff[vid + 1] = vPostOff[vid] + vPostCounts[vid];
+    const vPostData = new Int32Array(vPostOff[vSize]);
+    const vPostCur = new Int32Array(vSize);
+    vPostCur.set(vPostOff.subarray(0, vSize));
+
+    const stampBase2 = numPairs * 2 + 1;
+    for (let p = 0; p < numPairs; p += 1) {
+        const vLen = sentVOff[p + 1] - sentVOff[p];
+        const xLen = sentXOff[p + 1] - sentXOff[p];
+        if (pairWeights[p] < 0.8 || vLen < 2 || xLen < 2) continue;
+        const stamp = p + stampBase2;
+        const xStart = sentXOff[p];
+        const xEnd = sentXOff[p + 1];
+        for (let xi = xStart; xi < xEnd; xi += 1) {
+            const xid = flatSentX[xi];
+            if (seenX[xid] === stamp) continue;
+            seenX[xid] = stamp;
+            if (xPostCur[xid] < xPostOff[xid + 1]) {
+                xPostData[xPostCur[xid]++] = p;
+            }
+        }
+        const vStart = sentVOff[p];
+        const vEnd = sentVOff[p + 1];
+        for (let vi = vStart; vi < vEnd; vi += 1) {
+            const vid = flatSentV[vi];
+            if (seenV[vid] === stamp) continue;
+            seenV[vid] = stamp;
+            if (vPostCur[vid] < vPostOff[vid + 1]) {
+                vPostData[vPostCur[vid]++] = p;
+            }
+        }
+    }
+
+    // Release build-only PairEdgeTable scratch arrays (edgeA, edgeB, edgeLastStamp) immediately
+    const finalEdgeCooc = sharedEdges.releaseBuildScratch();
+
+    // Construct runtime AlignmentModel in a separate top-level factory so V8 closures cannot retain
+    // build-time buffers (flatX2V, flatV2X, encodedV, encodedX, NULL-stat arrays, phrase accumulators).
+    return createRuntimeAlignmentModel(
+        numPairs,
+        phraseInductionMs,
+        totalWeight,
+        sharedEdges,
+        probX2V,
+        probV2X,
+        finalEdgeCooc,
+        xDocFreq,
+        vDocFreq,
+        xVocab,
+        vVocab,
+        xWords,
+        vWords,
+        xToVTop,
+        vToXTop,
+        flatSentV,
+        sentVOff,
+        flatSentX,
+        sentXOff,
+        xPostData,
+        xPostOff,
+        vPostData,
+        vPostOff,
+        vNullProb,
+        xNullProb,
+        inducedPhrasesV2X,
+        inducedPhrasesX2V
+    );
+}
+
+function createRuntimeAlignmentModel(
+    numPairs: number,
+    phraseInductionMs: number,
+    totalWeight: number,
+    sharedEdges: PairEdgeTable,
+    probX2V: Float32Array,
+    probV2X: Float32Array,
+    finalEdgeCooc: Float32Array,
+    xDocFreq: Float32Array,
+    vDocFreq: Float32Array,
+    xVocab: Map<string, number>,
+    vVocab: Map<string, number>,
+    xWords: string[],
+    vWords: string[],
+    xToVTop: Map<number, number[]>,
+    vToXTop: Map<number, number[]>,
+    flatSentV: Int32Array,
+    sentVOff: Int32Array,
+    flatSentX: Int32Array,
+    sentXOff: Int32Array,
+    xPostData: Int32Array,
+    xPostOff: Int32Array,
+    vPostData: Int32Array,
+    vPostOff: Int32Array,
+    vNullProb: Float32Array,
+    xNullProb: Float32Array,
+    inducedPhrasesV2X: InducedPhraseEntry[],
+    inducedPhrasesX2V: InducedPhraseEntry[]
+): AlignmentModel {
+    const computeEdgeScore = (
+        eid: number,
+        xid: number,
+        vid: number,
+        direction: SearchDirection
+    ): AlignmentScore => {
         const pX2V = probX2V[eid];
         const pV2X = probV2X[eid];
         const forwardProb = direction === 'ethnic_to_viet' ? pX2V : pV2X;
         const reverseProb = direction === 'ethnic_to_viet' ? pV2X : pX2V;
         const bidirectional = Math.sqrt(Math.max(0, forwardProb * reverseProb));
-        const cooc = edgeCooc[eid];
+        const cooc = finalEdgeCooc[eid];
         const denom = xDocFreq[xid] + vDocFreq[vid];
         const dice = denom > 0 ? Math.min(1, (2 * cooc) / denom) : 0;
         const pmiRaw =
@@ -1417,41 +1716,6 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         };
     };
 
-    // Build compact context index: for each (direction, srcId, tgtId) pair that co-occurs in
-    // bilingual sentences, record the neighboring source tokens that appear in those sentences.
-    // To keep memory tiny and build time <5ms, only index multi-word bilingual sentences (weight >= 0.9)
-    // and query lazily via inverted sentence posting lists!
-    const xSentPostings = new Map<number, number[]>();
-    const vSentPostings = new Map<number, number[]>();
-    for (let p = 0; p < numPairs; p += 1) {
-        if (pairWeights[p] < 0.8 || encodedV[p].length < 2 || encodedX[p].length < 2) continue;
-        const stamp = p + 1 + numPairs;
-        const xArr = encodedX[p];
-        for (let xi = 0; xi < xArr.length; xi += 1) {
-            const xid = xArr[xi];
-            if (seenX[xid] === stamp) continue;
-            seenX[xid] = stamp;
-            let list = xSentPostings.get(xid);
-            if (!list) {
-                list = [];
-                xSentPostings.set(xid, list);
-            }
-            if (list.length < 160) list.push(p);
-        }
-        const vArr = encodedV[p];
-        for (let vi = 0; vi < vArr.length; vi += 1) {
-            const vid = vArr[vi];
-            if (seenV[vid] === stamp) continue;
-            seenV[vid] = stamp;
-            let list = vSentPostings.get(vid);
-            if (!list) {
-                list = [];
-                vSentPostings.set(vid, list);
-            }
-            if (list.length < 160) list.push(p);
-        }
-    }
-
     const getScore = (
         direction: SearchDirection,
         sourceToken: string,
@@ -1462,7 +1726,7 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         if (xid === undefined || vid === undefined) return null;
         const eid = sharedEdges.get(xid, vid);
         if (eid < 0) return null;
-        return computeEdgeScore(eid, direction);
+        return computeEdgeScore(eid, xid, vid, direction);
     };
 
     const getTopTargets = (
@@ -1470,20 +1734,24 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         sourceToken: string,
         limit = 5
     ): InducedLexiconEntry[] => {
-        const srcId = direction === 'ethnic_to_viet' ? xVocab.get(sourceToken) : vVocab.get(sourceToken);
+        const isE2V = direction === 'ethnic_to_viet';
+        const srcId = isE2V ? xVocab.get(sourceToken) : vVocab.get(sourceToken);
         if (srcId === undefined) return [];
-        const edgeIds = direction === 'ethnic_to_viet' ? xToVTop.get(srcId) : vToXTop.get(srcId);
-        if (!edgeIds || edgeIds.length === 0) return [];
+        const edgePairs = isE2V ? xToVTop.get(srcId) : vToXTop.get(srcId);
+        if (!edgePairs || edgePairs.length === 0) return [];
 
         const scored: InducedLexiconEntry[] = [];
-        for (let i = 0; i < edgeIds.length; i += 1) {
-            const eid = edgeIds[i];
-            const tgtToken = direction === 'ethnic_to_viet' ? vWords[edgeV[eid]] : xWords[edgeX[eid]];
+        for (let i = 0; i < edgePairs.length; i += 2) {
+            const eid = edgePairs[i];
+            const tgtId = edgePairs[i + 1];
+            const tgtToken = isE2V ? vWords[tgtId] : xWords[tgtId];
             if (!tgtToken || tgtToken === '__NULL__') continue;
+            const xid = isE2V ? srcId : tgtId;
+            const vid = isE2V ? tgtId : srcId;
             scored.push({
                 sourceToken,
                 targetToken: tgtToken,
-                score: computeEdgeScore(eid, direction)
+                score: computeEdgeScore(eid, xid, vid, direction)
             });
         }
 
@@ -1530,32 +1798,41 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         contextSourceTokens: string[]
     ): number => {
         if (contextSourceTokens.length === 0) return 0;
-        const srcId = direction === 'ethnic_to_viet' ? xVocab.get(sourceToken) : vVocab.get(sourceToken);
-        const tgtId = direction === 'ethnic_to_viet' ? vVocab.get(targetToken) : xVocab.get(targetToken);
+        const isE2V = direction === 'ethnic_to_viet';
+        const srcId = isE2V ? xVocab.get(sourceToken) : vVocab.get(sourceToken);
+        const tgtId = isE2V ? vVocab.get(targetToken) : xVocab.get(targetToken);
         if (srcId === undefined || tgtId === undefined) return 0;
 
-        const srcPosts = direction === 'ethnic_to_viet' ? xSentPostings.get(srcId) : vSentPostings.get(srcId);
-        if (!srcPosts || srcPosts.length === 0) return 0;
+        const postStart = isE2V ? xPostOff[srcId] : vPostOff[srcId];
+        const postEnd = isE2V ? xPostOff[srcId + 1] : vPostOff[srcId + 1];
+        if (postStart >= postEnd) return 0;
+        const postData = isE2V ? xPostData : vPostData;
 
         // Collect integer IDs of neighboring source tokens in the query clause
         const ctxIds = new Set<number>();
         for (let i = 0; i < contextSourceTokens.length; i += 1) {
             const tok = contextSourceTokens[i];
             if (tok === sourceToken) continue;
-            const cid = direction === 'ethnic_to_viet' ? xVocab.get(tok) : vVocab.get(tok);
+            const cid = isE2V ? xVocab.get(tok) : vVocab.get(tok);
             if (cid !== undefined) ctxIds.add(cid);
         }
         if (ctxIds.size === 0) return 0;
 
         let senseSentences = 0;
         let matchedContextWeight = 0;
+        const tgtFlat = isE2V ? flatSentV : flatSentX;
+        const tgtOff = isE2V ? sentVOff : sentXOff;
+        const srcFlat = isE2V ? flatSentX : flatSentV;
+        const srcOff = isE2V ? sentXOff : sentVOff;
+        const srcDocFreqArr = isE2V ? xDocFreq : vDocFreq;
 
-        for (let i = 0; i < srcPosts.length; i += 1) {
-            const p = srcPosts[i];
-            const tgtArr = direction === 'ethnic_to_viet' ? encodedV[p] : encodedX[p];
+        for (let i = postStart; i < postEnd; i += 1) {
+            const p = postData[i];
+            const tStart = tgtOff[p];
+            const tEnd = tgtOff[p + 1];
             let hasTgt = false;
-            for (let j = 0; j < tgtArr.length; j += 1) {
-                if (tgtArr[j] === tgtId) {
+            for (let j = tStart; j < tEnd; j += 1) {
+                if (tgtFlat[j] === tgtId) {
                     hasTgt = true;
                     break;
                 }
@@ -1563,13 +1840,12 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
             if (!hasTgt) continue;
             senseSentences += 1;
 
-            const srcArr = direction === 'ethnic_to_viet' ? encodedX[p] : encodedV[p];
-            const srcDocFreqArr = direction === 'ethnic_to_viet' ? xDocFreq : vDocFreq;
+            const sStart = srcOff[p];
+            const sEnd = srcOff[p + 1];
             let sentOverlap = 0;
-            for (let j = 0; j < srcArr.length; j += 1) {
-                const sid = srcArr[j];
+            for (let j = sStart; j < sEnd; j += 1) {
+                const sid = srcFlat[j];
                 if (ctxIds.has(sid)) {
-                    // Weight rarer context words higher via IDF
                     const df = Math.max(1, srcDocFreqArr[sid]);
                     sentOverlap += Math.log(1 + totalWeight / df);
                 }
@@ -1580,19 +1856,16 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         }
 
         if (senseSentences === 0 || matchedContextWeight <= 0) return 0;
-        // Smoothed average context affinity per sense sentence
         return matchedContextWeight / (senseSentences + 2);
     };
 
     const getNullProb = (direction: SearchDirection, sourceToken: string): number => {
         if (direction === 'viet_to_ethnic') {
             const vid = vVocab.get(sourceToken);
-            if (vid === undefined) return 0;
-            return computeTokenNullProb(vid, vUnalignedCount, vNullPostSum, vEligibleOcc);
+            return vid === undefined ? 0 : vNullProb[vid];
         }
         const xid = xVocab.get(sourceToken);
-        if (xid === undefined) return 0;
-        return computeTokenNullProb(xid, xUnalignedCount, xNullPostSum, xEligibleOcc);
+        return xid === undefined ? 0 : xNullProb[xid];
     };
 
     // Zero-allocation fast path for corpus-index sense prior scoring (avoids AlignmentScore object + PMI log2)
@@ -1614,7 +1887,7 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
         const forwardProb = direction === 'ethnic_to_viet' ? pX2V : pV2X;
         const prod = pX2V * pV2X;
         const bidirectional = prod > 0 ? Math.sqrt(prod) : 0;
-        const cooc = edgeCooc[eid];
+        const cooc = finalEdgeCooc[eid];
         const denom = xDocFreq[xid] + vDocFreq[vid];
         const dice = denom > 0 ? Math.min(1, (2 * cooc) / denom) : 0;
 
@@ -1674,7 +1947,7 @@ export function buildAlignmentModel(pairs: BilingualSentenceTokens[]): Alignment
                 const forwardProb = isE2V ? pX2V : pV2X;
                 const prod = pX2V * pV2X;
                 const bidirectional = prod > 0 ? Math.sqrt(prod) : 0;
-                const cooc = edgeCooc[eid];
+                const cooc = finalEdgeCooc[eid];
                 const denom = xDocFreq[xid] + vDocFreq[vid];
                 const dice = denom > 0 ? Math.min(1, (2 * cooc) / denom) : 0;
                 const val =

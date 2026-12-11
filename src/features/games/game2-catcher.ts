@@ -152,7 +152,12 @@ export class Game2Catcher {
     private handlePointerUp: (() => void) | null = null;
     private handleKeyDown: ((e: KeyboardEvent) => void) | null = null;
     private handleWindowResize: (() => void) | null = null;
+    private handleWindowScroll: (() => void) | null = null;
+    private handleVisibilityChange: (() => void) | null = null;
     private resizeObserver: ResizeObserver | null = null;
+    private themeObserver: MutationObserver | null = null;
+    private cachedTheme: CanvasTheme | null = null;
+    private canvasRect: DOMRect | null = null;
 
     constructor(container: HTMLElement, callbacks: Game2Callbacks) {
         this.container = container;
@@ -427,7 +432,10 @@ export class Game2Catcher {
             availableH = viewportH - usedH;
         }
         const nextH = measuredW > 0 ? Math.max(1, Math.min(680, Math.floor(availableH))) : 420;
-        const nextDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+        const isLiteMode = typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('lite-mode'));
+        const nextDpr = isLiteMode
+            ? 1
+            : (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
 
         this.logicalWidth = nextW;
         this.logicalHeight = nextH;
@@ -442,6 +450,7 @@ export class Game2Catcher {
         }
         this.canvas.style.width = `${nextW}px`;
         this.canvas.style.height = `${nextH}px`;
+        this.canvasRect = this.canvas.getBoundingClientRect();
 
         if (this.ctx) {
             this.ctx.setTransform(nextDpr, 0, 0, nextDpr, 0, 0);
@@ -521,7 +530,9 @@ export class Game2Catcher {
 
     private updateBasketFromPointer(e: PointerEvent): void {
         if (!this.canvas || this.isDestroyed || this.isPaused) return;
-        const rect = this.canvas.getBoundingClientRect();
+        const rect = this.canvasRect && this.canvasRect.width > 0 && this.canvasRect.height > 0
+            ? this.canvasRect
+            : this.canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         const pointerX = ((e.clientX - rect.left) / rect.width) * this.logicalWidth;
         this.basketX = Math.max(0, Math.min(this.logicalWidth - this.basketWidth, pointerX - this.basketWidth / 2));
@@ -561,8 +572,21 @@ export class Game2Catcher {
         if (!this.canvas) return;
 
         this.ctx = this.canvas.getContext('2d');
+        this.cachedTheme = resolveCanvasTheme();
         this.syncCanvasSize();
         this.basketX = (this.logicalWidth - this.basketWidth) / 2;
+
+        if (typeof MutationObserver !== 'undefined') {
+            this.themeObserver = new MutationObserver(() => {
+                if (this.isDestroyed) return;
+                this.cachedTheme = resolveCanvasTheme();
+                this.draw();
+            });
+            this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+            if (document.body) {
+                this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            }
+        }
 
         if (typeof ResizeObserver !== 'undefined') {
             const wrap = this.container.querySelector<HTMLElement>('.catcher-canvas-wrap') || this.container;
@@ -582,6 +606,20 @@ export class Game2Catcher {
             }
         };
         window.addEventListener('resize', this.handleWindowResize);
+
+        this.handleWindowScroll = () => {
+            if (!this.isDestroyed && this.canvas) {
+                this.canvasRect = this.canvas.getBoundingClientRect();
+            }
+        };
+        window.addEventListener('scroll', this.handleWindowScroll, { passive: true });
+
+        this.handleVisibilityChange = () => {
+            if (typeof document !== 'undefined' && document.hidden && !this.isDestroyed && !this.isPaused) {
+                this.pause();
+            }
+        };
+        document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
         this.handlePointerDown = (e: PointerEvent) => {
             if (!this.canvas || this.isDestroyed || this.isPaused) return;
@@ -861,7 +899,7 @@ export class Game2Catcher {
         const ctx = this.ctx;
         const w = this.logicalWidth;
         const h = this.logicalHeight;
-        const theme = resolveCanvasTheme();
+        const theme = this.cachedTheme ?? (this.cachedTheme = resolveCanvasTheme());
 
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -913,6 +951,12 @@ export class Game2Catcher {
     }
 
     private cleanupListeners(): void {
+        if (this.themeObserver) {
+            this.themeObserver.disconnect();
+            this.themeObserver = null;
+        }
+        this.cachedTheme = null;
+        this.canvasRect = null;
         if (this.resizeObserver) {
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
@@ -920,6 +964,14 @@ export class Game2Catcher {
         if (this.handleWindowResize) {
             window.removeEventListener('resize', this.handleWindowResize);
             this.handleWindowResize = null;
+        }
+        if (this.handleWindowScroll) {
+            window.removeEventListener('scroll', this.handleWindowScroll);
+            this.handleWindowScroll = null;
+        }
+        if (this.handleVisibilityChange) {
+            document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+            this.handleVisibilityChange = null;
         }
         if (this.canvas) {
             if (this.handlePointerDown) {

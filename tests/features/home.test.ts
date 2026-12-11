@@ -47,7 +47,7 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
         vi.unstubAllGlobals();
     });
 
-    it('UX-06 & UX-07: auto-switches direction to viet_to_ethnic on STT start and cancels speech on tab:change', async () => {
+    it('Mục 5 & UX-07: blocks Vietnamese-only STT in ethnic_to_viet with clear indicator/toast and cancels STT on tab:change in viet_to_ethnic', async () => {
         await initHome();
 
         const directionSelect = document.getElementById('direction') as HTMLSelectElement;
@@ -57,9 +57,11 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
 
         const firstChipText = document.querySelector('#quickChipsList .suggest-chip')?.textContent;
         expect(firstChipText).toBe('Bri');
+        expect(speechButton.classList.contains('is-lang-unsupported')).toBe(true);
+        expect(speechButton.getAttribute('aria-label')).toContain('chỉ hỗ trợ Tiếng Việt');
 
         const cancelSpy = vi.fn();
-        vi.spyOn(speechService, 'startSmartVietnameseSpeech').mockImplementation(async (cbs) => {
+        const sttSpy = vi.spyOn(speechService, 'startSmartVietnameseSpeech').mockImplementation(async (cbs) => {
             cbs.onTierSelected?.('cloud');
             cbs.onStart?.('cloud');
             return {
@@ -70,10 +72,20 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             };
         });
 
+        // Clicking mic in ethnic_to_viet does NOT launch vi-VN STT; stays in ethnic_to_viet and shows toast
+        speechButton.click();
+        expect(sttSpy).not.toHaveBeenCalled();
+        expect(directionSelect.value).toBe('ethnic_to_viet');
+        expect(document.getElementById('toastContainer')?.textContent).toContain('chỉ hỗ trợ Tiếng Việt');
+
+        // Switching to viet_to_ethnic clears unsupported indicator and enables STT normally
+        directionSelect.value = 'viet_to_ethnic';
+        directionSelect.dispatchEvent(new Event('change'));
+        expect(speechButton.classList.contains('is-lang-unsupported')).toBe(false);
+
         speechButton.click();
 
         await vi.waitFor(() => {
-            expect(directionSelect.value).toBe('viet_to_ethnic');
             expect(speechButton.classList.contains('recording')).toBe(true);
             expect(speechButton.getAttribute('aria-pressed')).toBe('true');
         });
@@ -147,13 +159,19 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
 
         resolveDict([{ viet: 'Rừng', ethnic: 'Bri', driveId: 'drv-bri' }]);
         await initPromise;
+        // audio-pack.index.json is deferred off initial Home boot until user opens offline popover
+        expect(packIndexSpy).not.toHaveBeenCalled();
+        expect(statusSpy).not.toHaveBeenCalled();
+        expect(loadingEl.style.display).toBe('none');
+        expect(document.getElementById('result')!.textContent).toContain('Bri');
+        expect(downloadSpy).not.toHaveBeenCalled();
+
+        // Opening offline popover triggers lazy audio-pack status check
+        (document.getElementById('btn-offline-popover-toggle') as HTMLButtonElement).click();
         await vi.waitFor(() => {
             expect(packIndexSpy).toHaveBeenCalledTimes(1);
             expect(statusSpy).toHaveBeenCalledTimes(1);
         });
-        expect(loadingEl.style.display).toBe('none');
-        expect(document.getElementById('result')!.textContent).toContain('Bri');
-        expect(downloadSpy).not.toHaveBeenCalled();
 
         eventBus.emit('dictionary:updated', [
             { viet: 'Rừng', ethnic: 'Bri Mới', driveId: 'drv-bri' },
@@ -516,6 +534,149 @@ describe('Home Search, Audio & STT Regression Tests (UX-04, UX-06, UX-07, UX-20,
             (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = originalSupabaseUrl;
             delete (window as unknown as Record<string, unknown>).requestIdleCallback;
             delete (window as unknown as Record<string, unknown>).cancelIdleCallback;
+        }
+    });
+
+    it('Gói A (Mục 1,2,3,7): supports Vietnamese TTS, visible pronunciation line, 0.75x/1x speed toggle, and interactive alternative sense pills', async () => {
+        const spokenList: Array<{ text: string; rate: number; lang: string }> = [];
+        const origSynth = window.speechSynthesis;
+        const origUtt = (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
+        const origAudio = globalThis.Audio;
+        const playedRates: number[] = [];
+        const playedUrls: string[] = [];
+
+        class RateTrackAudio {
+            src: string;
+            playbackRate = 1;
+            pause = vi.fn();
+            load = vi.fn();
+            removeAttribute = vi.fn();
+            addEventListener = vi.fn();
+            play = vi.fn(() => {
+                playedRates.push(this.playbackRate);
+                playedUrls.push(this.src);
+                return Promise.resolve();
+            });
+            constructor(url: string) {
+                this.src = url;
+            }
+        }
+        class MockUtterance {
+            text: string;
+            lang = '';
+            rate = 1;
+            voice: unknown = null;
+            onstart: (() => void) | null = null;
+            onend: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            constructor(text: string) {
+                this.text = text;
+            }
+        }
+
+        Object.defineProperty(window, 'speechSynthesis', {
+            value: {
+                cancel: vi.fn(),
+                getVoices: () => [{ name: 'VN', lang: 'vi-VN', localService: true, default: true }],
+                speak: vi.fn((u: MockUtterance) => {
+                    spokenList.push({ text: u.text, rate: u.rate, lang: u.lang });
+                })
+            },
+            configurable: true,
+            writable: true
+        });
+        (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
+        vi.stubGlobal('Audio', RateTrackAudio as unknown as typeof Audio);
+        window.localStorage?.removeItem?.('tudien_playback_rate');
+
+        vi.spyOn(sheetsService, 'fetchDictionaryData').mockResolvedValue([
+            { viet: 'Chào', ethnic: 'Kôh', pronunciation: 'kô-hờ', driveId: 'aud-koh-1' },
+            { viet: 'Thờ cúng', ethnic: 'Kôh', pronunciation: 'kô-hờ' },
+            { viet: 'Bố', ethnic: 'Pa', pronunciation: 'pa-1', driveId: 'aud-pa-1' },
+            { viet: 'Bố', ethnic: 'Bă', pronunciation: 'bă-2', driveId: 'aud-ba-2' }
+        ]);
+
+        try {
+            await initHome();
+
+            const directionSelect = document.getElementById('direction') as HTMLSelectElement;
+            const wordInput = document.getElementById('word') as HTMLTextAreaElement;
+            const searchForm = document.getElementById('searchForm') as HTMLFormElement;
+            const translationOutput = document.getElementById('translationOutput') as HTMLElement;
+            const translationPron = document.getElementById('translationPronunciation') as HTMLElement;
+            const btnPlay = document.getElementById('btnPlayTranslation') as HTMLButtonElement;
+            const btnPlaySource = document.getElementById('btnPlaySource') as HTMLButtonElement;
+            const btnRate = document.getElementById('btnPlaybackRate') as HTMLButtonElement;
+
+            // Toggle speed 1x -> 0.75x
+            expect(btnRate.textContent?.trim()).toBe('1×');
+            btnRate.click();
+            expect(btnRate.textContent?.trim()).toBe('0.75×');
+            expect(btnRate.getAttribute('aria-pressed')).toBe('true');
+
+            // Switch to Xơ Đăng -> Việt and translate homonym "Kôh"
+            directionSelect.value = 'ethnic_to_viet';
+            directionSelect.dispatchEvent(new Event('change'));
+            wordInput.value = 'Kôh';
+            searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+            // Mục 2: visible pronunciation line rendered directly below translation output
+            expect(translationPron.hidden).toBe(false);
+            expect(translationPron.textContent).toContain('kô-hờ');
+
+            // Mục 7: interactive alternative pills (primary + homonym alternative)
+            const altPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.translator-alt-pill'));
+            expect(altPills.length).toBeGreaterThanOrEqual(2);
+            expect(altPills[0].classList.contains('is-selected')).toBe(true);
+            const secondMeaning = altPills[1].textContent || '';
+            altPills[1].click();
+            expect(translationOutput.textContent).toBe(secondMeaning);
+            expect(altPills[1].classList.contains('is-selected')).toBe(true);
+            expect(altPills[1].getAttribute('aria-pressed')).toBe('true');
+            expect(altPills[0].getAttribute('aria-pressed')).toBe('false');
+
+            // Mục 1 + 3: target Play button speaks the selected Vietnamese meaning via vi-VN TTS at 0.75x
+            expect(btnPlay.disabled).toBe(false);
+            btnPlay.click();
+            expect(spokenList.length).toBe(1);
+            expect(spokenList[0]).toEqual({ text: secondMeaning, rate: 0.75, lang: 'vi-VN' });
+
+            // Mục 1 + 3: source Play button plays native Xơ Đăng source audio at 0.75x
+            expect(btnPlaySource.hidden).toBe(false);
+            expect(btnPlaySource.disabled).toBe(false);
+            btnPlaySource.click();
+            expect(playedRates).toContain(0.75);
+
+            // Mục 7 (viet_to_ethnic): clicking an alternative Xơ Đăng pill updates BOTH pronunciation AND played audio driveId
+            directionSelect.value = 'viet_to_ethnic';
+            directionSelect.dispatchEvent(new Event('change'));
+            wordInput.value = 'Bố';
+            searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+            const v2ePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.translator-alt-pill'));
+            expect(v2ePills.length).toBeGreaterThanOrEqual(2);
+            const firstPron = translationPron.textContent;
+            v2ePills[1].click();
+            expect(translationOutput.textContent).toBe(v2ePills[1].textContent);
+            expect(translationPron.textContent).not.toBe(firstPron);
+            const beforeLen = playedUrls.length;
+            btnPlay.click();
+            expect(playedUrls.length).toBe(beforeLen + 1);
+            const expectedDrive = v2ePills[1].textContent === 'Bă' ? 'aud-ba-2' : 'aud-pa-1';
+            expect(playedUrls[playedUrls.length - 1]).toContain(expectedDrive);
+        } finally {
+            Object.defineProperty(window, 'speechSynthesis', {
+                value: origSynth,
+                configurable: true,
+                writable: true
+            });
+            if (origUtt === undefined) {
+                delete (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
+            } else {
+                (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = origUtt;
+            }
+            vi.stubGlobal('Audio', origAudio);
+            window.localStorage?.removeItem?.('tudien_playback_rate');
         }
     });
 });

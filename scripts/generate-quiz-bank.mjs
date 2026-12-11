@@ -12,6 +12,7 @@ const P0_QA_PATH = path.join(ROOT_DIR, 'public/data/dashboard/p0-qa.json');
 const WORDS_PATH = path.join(ROOT_DIR, 'public/data/words.json');
 const PHRASES_PATH = path.join(ROOT_DIR, 'public/data/phrases.json');
 const QUIZ_OUT_PATH = path.join(ROOT_DIR, 'public/data/quiz.json');
+const QUIZ_TOPICS_OUT_DIR = path.join(ROOT_DIR, 'public/data/quiz-topics');
 const TOPICS_OUT_PATH = path.join(ROOT_DIR, 'public/data/topics.json');
 const PRACTICE_CARDS_OUT_PATH = path.join(ROOT_DIR, 'public/data/practice-cards.json');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'public/data/dict-manifest.json');
@@ -1418,6 +1419,8 @@ function main() {
     const topicsJson = `${JSON.stringify(topicsPayload, null, 2).normalize('NFC')}\n`;
     fs.writeFileSync(TOPICS_OUT_PATH, topicsJson, 'utf-8');
 
+    const topicChunkStats = writeQuizTopicChunks(quizRows, topicsPayload.topics);
+
     const practiceCards = (p0QaData.game || []).map((item) => {
         const mappedCat = LEGACY_QUIZ_CATEGORY_MAP[cleanText(item.cat)] || cleanText(item.cat) || 'Sinh hoạt hằng ngày';
         const topicMeta = TOPIC_BY_NAME.get(mappedCat);
@@ -1468,6 +1471,7 @@ function main() {
         typeCounts,
         answerCounts,
         quizBytes: quizBytes.byteLength,
+        topicChunks: topicChunkStats,
         practiceCards: practiceCards.length,
         topicsBreakdown: topicsPayload.topics.map((t) => ({
             slug: t.slug,
@@ -1478,7 +1482,81 @@ function main() {
     }, null, 2));
 }
 
+export function writeQuizTopicChunks(quizRows, topicsList) {
+    fs.mkdirSync(QUIZ_TOPICS_OUT_DIR, { recursive: true });
+
+    const byTopicName = new Map();
+    for (const row of quizRows) {
+        const topicName = String(row[7] ?? '').normalize('NFC').trim();
+        if (!byTopicName.has(topicName)) {
+            byTopicName.set(topicName, []);
+        }
+        byTopicName.get(topicName).push(row);
+    }
+
+    const expectedFiles = new Set();
+    let totalRows = 0;
+    let minBytes = Number.POSITIVE_INFINITY;
+    let maxBytes = 0;
+    let minSlug = '';
+    let maxSlug = '';
+
+    for (const topic of topicsList) {
+        const rows = byTopicName.get(topic.name) || [];
+        if (rows.length !== topic.questionCount) {
+            throw new Error(
+                `Topic count mismatch for "${topic.name}" (${topic.slug}): expected ${topic.questionCount}, got ${rows.length}`
+            );
+        }
+        const fileName = `${topic.slug}.json`;
+        expectedFiles.add(fileName);
+        const json = JSON.stringify(rows).normalize('NFC');
+        const outPath = path.join(QUIZ_TOPICS_OUT_DIR, fileName);
+        fs.writeFileSync(outPath, json, 'utf-8');
+        const bytes = Buffer.byteLength(json, 'utf-8');
+        totalRows += rows.length;
+        if (bytes < minBytes) {
+            minBytes = bytes;
+            minSlug = topic.slug;
+        }
+        if (bytes > maxBytes) {
+            maxBytes = bytes;
+            maxSlug = topic.slug;
+        }
+    }
+
+    if (totalRows !== quizRows.length) {
+        throw new Error(`Split topic chunk total (${totalRows}) does not match quizRows (${quizRows.length})`);
+    }
+
+    for (const existing of fs.readdirSync(QUIZ_TOPICS_OUT_DIR)) {
+        if (existing.endsWith('.json') && !expectedFiles.has(existing)) {
+            fs.unlinkSync(path.join(QUIZ_TOPICS_OUT_DIR, existing));
+        }
+    }
+
+    return {
+        fileCount: expectedFiles.size,
+        totalRows,
+        minSlug,
+        minBytes,
+        maxSlug,
+        maxBytes
+    };
+}
+
+function splitExistingQuizBank() {
+    const quizRows = JSON.parse(fs.readFileSync(QUIZ_OUT_PATH, 'utf-8'));
+    const topicsPayload = JSON.parse(fs.readFileSync(TOPICS_OUT_PATH, 'utf-8'));
+    const stats = writeQuizTopicChunks(quizRows, topicsPayload.topics);
+    console.log(JSON.stringify(stats, null, 2));
+}
+
 const isDirect = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isDirect) {
-    main();
+    if (process.argv.includes('--split-only')) {
+        splitExistingQuizBank();
+    } else {
+        main();
+    }
 }

@@ -1,23 +1,26 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { APP_CONFIG } from '@/shared/constants/config';
 import {
+    isSupabaseConfigured,
+    submitSupabaseContribution,
+    uploadContributionAudio
+} from '@/services/supabase.service';
+import {
     approveSupabaseContribution,
     deleteSupabaseContribution,
     fetchSupabaseDictionaryPage,
     getCurrentAdminEmail,
     isAdminAuthenticated,
-    isSupabaseConfigured,
     listSupabaseContributions,
     refreshAdminSessionIfNeeded,
     rejectSupabaseContribution,
     resetSupabaseSchemaCachesForTests,
     signInAdmin,
     signOutAdmin,
-    submitSupabaseContribution,
     updateSupabaseDictionaryAudio,
     updateSupabaseDictionaryEntry,
-    uploadContributionAudio
-} from '@/services/supabase.service';
+    uploadAdminContributionAudio
+} from '@/services/supabase-admin.service';
 import { getAudioUrl } from '@/services/offline-sync.service';
 
 const SESSION_KEY = 'xd_sb_admin_session_v1';
@@ -311,7 +314,7 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         }));
 
         const badBlob = new Blob(['<script>alert(1)</script>'], { type: 'text/html' });
-        await expect(uploadContributionAudio(badBlob, 'evil.html', false)).rejects.toThrow('không được hỗ trợ');
+        await expect(uploadContributionAudio(badBlob, 'evil.html')).rejects.toThrow('không được hỗ trợ');
 
         const blob = new Blob(['audio-data'], { type: 'audio/webm;codecs=opus' });
         const submitted = await submitSupabaseContribution({
@@ -495,7 +498,7 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         );
 
         // P1-4: immutable 1-year cache-control header on upload
-        const uploaded = await uploadContributionAudio(new Blob(['opus-bytes'], { type: 'audio/webm' }), 'tu-moi.webm', true);
+        const uploaded = await uploadAdminContributionAudio(new Blob(['opus-bytes'], { type: 'audio/webm' }), 'tu-moi.webm');
         const uploadCall = recordedCalls.find((c) => c.method === 'POST' && c.url.includes('/storage/v1/object/'));
         expect(uploadCall?.headers?.['cache-control']).toBe('max-age=31536000');
 
@@ -624,5 +627,26 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         expect(res3.review_notes).toBe('');
         expect(patchBodies).toHaveLength(5);
         expect(patchBodies[4]).toMatchObject({ audio_url: '', audio_path: '', review_notes: '' });
+    });
+
+    it('P0-3: keeps admin CRUD/moderation isolated in supabase-admin.service.ts out of lean public supabase.service.ts', async () => {
+        const publicMod = await import('@/services/supabase.service');
+        const adminMod = await import('@/services/supabase-admin.service');
+
+        // Public module retains read-only & public contribution helpers
+        expect(typeof publicMod.isSupabaseConfigured).toBe('function');
+        expect(typeof publicMod.fetchSupabaseDictionaryEntries).toBe('function');
+        expect(typeof publicMod.submitSupabaseContribution).toBe('function');
+
+        // Heavy admin CRUD/moderation/metrics live in supabase-admin.service.ts, not public supabase.service.ts
+        expect('fetchSupabaseLiveOverviewMetrics' in publicMod).toBe(false);
+        expect('createSupabaseDictionaryEntry' in publicMod).toBe(false);
+        expect('approveSupabaseContribution' in publicMod).toBe(false);
+        expect('bulkUpdateSupabaseDictionaryEntries' in publicMod).toBe(false);
+
+        expect(typeof adminMod.fetchSupabaseLiveOverviewMetrics).toBe('function');
+        expect(typeof adminMod.createSupabaseDictionaryEntry).toBe('function');
+        expect(typeof adminMod.approveSupabaseContribution).toBe('function');
+        expect(typeof adminMod.bulkUpdateSupabaseDictionaryEntries).toBe('function');
     });
 });
