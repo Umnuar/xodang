@@ -129,6 +129,84 @@ sw.addEventListener('activate', (event: ExtendableEvent) => {
     );
 });
 
+const AUDIO_EXT_REGEX = /\.(?:webm|m4a|mp3|wav|ogg|flac)$/i;
+
+function isAudioAssetRequest(request: Request, url: URL): boolean {
+    return (
+        request.destination === 'audio' ||
+        url.pathname.includes('/audio/') ||
+        url.pathname.includes('/storage/v1/object/public/contributions-audio/') ||
+        AUDIO_EXT_REGEX.test(url.pathname)
+    );
+}
+
+function matchesIfRange(cached: Response, ifRangeHeader: string): boolean {
+    const validator = ifRangeHeader.trim();
+    if (!validator) return true;
+    const etag = cached.headers?.get?.('etag')?.trim() || '';
+    if (validator.startsWith('"') || validator.startsWith('W/"')) {
+        return Boolean(etag) && etag === validator;
+    }
+    const lastModified = cached.headers?.get?.('last-modified')?.trim() || '';
+    return Boolean(lastModified) && lastModified === validator;
+}
+
+async function buildRangeResponse(fullResponse: Response, rangeHeader: string): Promise<Response> {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (!match || (!match[1] && !match[2])) {
+        return fullResponse;
+    }
+
+    const buffer = await fullResponse.clone().arrayBuffer();
+    const total = buffer.byteLength;
+    if (total === 0) {
+        return new Response(null, {
+            status: 416,
+            statusText: 'Range Not Satisfiable',
+            headers: { 'Content-Range': 'bytes */0' }
+        });
+    }
+
+    let start: number;
+    let end: number;
+    if (!match[1]) {
+        const suffixLen = Number.parseInt(match[2], 10);
+        if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+            return new Response(null, {
+                status: 416,
+                statusText: 'Range Not Satisfiable',
+                headers: { 'Content-Range': `bytes */${total}` }
+            });
+        }
+        start = Math.max(0, total - suffixLen);
+        end = total - 1;
+    } else {
+        start = Number.parseInt(match[1], 10);
+        end = match[2] ? Math.min(total - 1, Number.parseInt(match[2], 10)) : total - 1;
+    }
+
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+        return new Response(null, {
+            status: 416,
+            statusText: 'Range Not Satisfiable',
+            headers: { 'Content-Range': `bytes */${total}` }
+        });
+    }
+
+    const slice = buffer.slice(start, end + 1);
+    const headers = new Headers();
+    const contentType = fullResponse.headers?.get?.('content-type') || 'audio/webm';
+    headers.set('Content-Type', contentType);
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Content-Range', `bytes ${start}-${end}/${total}`);
+    headers.set('Content-Length', String(slice.byteLength));
+    return new Response(slice, {
+        status: 206,
+        statusText: 'Partial Content',
+        headers
+    });
+}
+
 sw.addEventListener('fetch', (event: FetchEvent) => {
     if (event.request.method !== 'GET') return;
 
@@ -189,16 +267,44 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
         return;
     }
 
-    if (event.request.destination === 'audio' || url.pathname.includes('/audio/') || url.pathname.endsWith('.webm')) {
+    if (isAudioAssetRequest(event.request, url)) {
+        const rangeHeader = event.request.headers?.get?.('range') || '';
+        const ifRangeHeader = event.request.headers?.get?.('if-range') || '';
         event.respondWith(
             caches.open(AUDIO_CACHE_NAME).then(async (audioCache) => {
-                const cached = await audioCache.match(event.request);
-                if (cached) return cached;
+                const cached = await audioCache.match(event.request.url);
+                if (cached) {
+                    if (rangeHeader && cached.type !== 'opaque') {
+                        if (!ifRangeHeader || matchesIfRange(cached, ifRangeHeader)) {
+                            return buildRangeResponse(cached, rangeHeader);
+                        }
+                        // If-Range validator mismatch: revalidate from network first, fallback to full cached 200 offline
+                        try {
+                            const fresh = await fetch(event.request);
+                            if (fresh.ok && fresh.status !== 206 && fresh.type !== 'opaque') {
+                                event.waitUntil(
+                                    audioCache.put(event.request.url, fresh.clone()).catch(() => undefined)
+                                );
+                            }
+                            return fresh;
+                        } catch {
+                            return cached;
+                        }
+                    }
+                    return cached;
+                }
 
                 try {
                     const response = await fetch(event.request);
-                    if (response.ok && response.status !== 206) {
-                        event.waitUntil(audioCache.put(event.request, response.clone()));
+                    if (
+                        !rangeHeader &&
+                        response.ok &&
+                        response.status !== 206 &&
+                        response.type !== 'opaque'
+                    ) {
+                        event.waitUntil(
+                            audioCache.put(event.request.url, response.clone()).catch(() => undefined)
+                        );
                     }
                     return response;
                 } catch {

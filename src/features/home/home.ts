@@ -31,6 +31,7 @@ import {
 } from '@/services/offline-sync.service';
 import {
     findSimilarMemoryMatches,
+    getCorpusIndex,
     translateText,
     type TranslationResult
 } from '@/services/translation.service';
@@ -313,14 +314,78 @@ async function mountHome(): Promise<void> {
             });
     };
 
-    const stopTranslationAudio = (): void => {
-        activeTranslationPlaybackSeq += 1;
-        if (activeTranslationAudio) {
+    let idleWarmupHandle: number | null = null;
+    let idleWarmupUsesIdleCallback = false;
+
+    const cancelIdleTranslatorWarmup = (): void => {
+        if (idleWarmupHandle === null) return;
+        const handle = idleWarmupHandle;
+        idleWarmupHandle = null;
+        if (
+            idleWarmupUsesIdleCallback &&
+            typeof window !== 'undefined' &&
+            typeof window.cancelIdleCallback === 'function'
+        ) {
+            window.cancelIdleCallback(handle);
+        } else {
+            clearTimeout(handle);
+        }
+        idleWarmupUsesIdleCallback = false;
+    };
+
+    const scheduleIdleTranslatorWarmup = (entries: DictionaryEntry[]): void => {
+        cancelIdleTranslatorWarmup();
+        if (disposed || entries.length === 0 || typeof window === 'undefined') return;
+
+        const runWarmup = (): void => {
+            idleWarmupHandle = null;
+            idleWarmupUsesIdleCallback = false;
+            if (disposed || entries !== dictionaryData) return;
             try {
-                activeTranslationAudio.pause();
+                getCorpusIndex(entries);
             } catch {
                 void 0;
             }
+        };
+
+        if (typeof window.requestIdleCallback === 'function') {
+            idleWarmupUsesIdleCallback = true;
+            idleWarmupHandle = window.requestIdleCallback(runWarmup, { timeout: 2500 });
+        } else {
+            idleWarmupUsesIdleCallback = false;
+            idleWarmupHandle = window.setTimeout(runWarmup, 1500);
+        }
+    };
+
+    const releaseAudioElement = (audio: HTMLAudioElement | null): void => {
+        if (!audio) return;
+        try {
+            audio.pause();
+            if (typeof audio.removeAttribute === 'function') {
+                audio.removeAttribute('src');
+            } else {
+                audio.src = '';
+            }
+            if (typeof audio.load === 'function') {
+                audio.load();
+            }
+        } catch {
+            void 0;
+        }
+    };
+
+    const pauseResultCardAudios = (): void => {
+        resultDiv?.querySelectorAll('audio').forEach((audio) => {
+            if (!audio.paused) {
+                audio.pause();
+            }
+        });
+    };
+
+    const stopTranslationAudio = (): void => {
+        activeTranslationPlaybackSeq += 1;
+        if (activeTranslationAudio) {
+            releaseAudioElement(activeTranslationAudio);
             activeTranslationAudio = null;
         }
         btnPlayTranslation?.classList.remove('is-playing');
@@ -332,13 +397,15 @@ async function mountHome(): Promise<void> {
             showToast('Chưa có file phát âm cho cụm từ này.', 'warning');
             return;
         }
+        pauseResultCardAudios();
         stopTranslationAudio();
         const mySeq = activeTranslationPlaybackSeq;
         btnPlayTranslation?.classList.add('is-playing');
 
         const playAt = (idx: number): void => {
-            if (mySeq !== activeTranslationPlaybackSeq || idx >= urls.length) {
+            if (disposed || mySeq !== activeTranslationPlaybackSeq || idx >= urls.length) {
                 if (mySeq === activeTranslationPlaybackSeq) {
+                    releaseAudioElement(activeTranslationAudio);
                     activeTranslationAudio = null;
                     btnPlayTranslation?.classList.remove('is-playing');
                 }
@@ -346,11 +413,22 @@ async function mountHome(): Promise<void> {
             }
             const audio = new Audio(urls[idx]);
             activeTranslationAudio = audio;
-            audio.addEventListener('ended', () => playAt(idx + 1));
-            audio.addEventListener('error', () => playAt(idx + 1));
+            let settled = false;
+            const advance = (): void => {
+                if (settled) return;
+                settled = true;
+                if (activeTranslationAudio === audio) {
+                    releaseAudioElement(audio);
+                    activeTranslationAudio = null;
+                }
+                if (disposed || mySeq !== activeTranslationPlaybackSeq) return;
+                playAt(idx + 1);
+            };
+            audio.addEventListener('ended', advance, { once: true });
+            audio.addEventListener('error', advance, { once: true });
             const p = audio.play();
             if (p && typeof p.catch === 'function') {
-                p.catch(() => playAt(idx + 1));
+                p.catch(() => advance());
             }
         };
 
@@ -822,7 +900,10 @@ async function mountHome(): Promise<void> {
         renderQuickChips(currentDir);
 
         if (shouldRefreshActiveSearch && wordInput && wordInput.value.trim().length > 0) {
+            cancelIdleTranslatorWarmup();
             executeSearch(wordInput.value, currentDir);
+        } else {
+            scheduleIdleTranslatorWarmup(entries);
         }
     }
 
@@ -970,6 +1051,7 @@ async function mountHome(): Promise<void> {
 
     function executeSearch(query: string, direction: SearchDirection): void {
         if (disposed || typeof document === 'undefined' || !resultDiv) return;
+        cancelIdleTranslatorWarmup();
         const trimmed = query.trim();
         const seq = ++latestSearchSeq;
         renderTranslationOutput(trimmed, direction);
@@ -1005,6 +1087,7 @@ async function mountHome(): Promise<void> {
         resultDiv.addEventListener('play', (e: Event) => {
             const target = e.target;
             if (!(target instanceof HTMLAudioElement)) return;
+            stopTranslationAudio();
             resultDiv.querySelectorAll('audio').forEach((audio) => {
                 if (audio !== target && !audio.paused) {
                     audio.pause();
@@ -1513,6 +1596,7 @@ async function mountHome(): Promise<void> {
         unsubscribeTab();
         unsubscribeDictionary();
         cancelActiveSpeech();
+        cancelIdleTranslatorWarmup();
         clearPendingSearchTimers();
         clearAutoAiTimer();
         stopTranslationAudio();

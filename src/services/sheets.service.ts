@@ -282,8 +282,16 @@ export async function syncStaticCorpusDelta(): Promise<boolean> {
         }
 
         if (isSupabaseConfigured()) {
+            const parsedCloudSig = parseDictionarySignature(storedCloud?.signature);
+            const isCloudAuthoritative = Boolean(
+                storedCloud &&
+                parsedCloudSig &&
+                parsedCloudSig.total >= Math.max(100, Math.floor(updatedEntries.length * 0.5))
+            );
             const refresh = () => generation === cacheGeneration
-                ? triggerBackgroundSupabaseRefresh(updatedEntries)
+                ? isCloudAuthoritative
+                    ? triggerBackgroundSupabaseRefresh(updatedEntries, storedCloud?.signature, storedCloud?.entries)
+                    : triggerBackgroundSupabaseRefresh(updatedEntries)
                 : false;
             if (inFlightSupabaseSyncPromise) {
                 void inFlightSupabaseSyncPromise.then(refresh).catch(() => {});
@@ -525,6 +533,59 @@ function parseDictionarySignature(raw?: string | null): ParsedDictionarySignatur
     return { total, topId, updatedAt };
 }
 
+// Must match fetchSupabaseDictionaryEntriesSince's pagination geometry (pageSize 500 * maxPages 10).
+// Single-page deltas (< 500) are atomic; multi-page deltas (500..4999) verify signature stability
+// after paging so concurrent edits cannot cause offset-skipped rows.
+const INCREMENTAL_DELTA_PAGE_SIZE = 500;
+const INCREMENTAL_DELTA_MAX_ROWS = 5000;
+
+function isGuaranteedNfcLatin(str: string): boolean {
+    for (let i = 0; i < str.length; i += 1) {
+        const c = str.charCodeAt(i);
+        if (c < 0x80) continue;
+        if ((c >= 0x00c0 && c <= 0x024f) || (c >= 0x1e00 && c <= 0x1eff)) continue;
+        return false;
+    }
+    return true;
+}
+
+function buildDictPairKey(viet?: string | null, ethnic?: string | null): string {
+    const rawV = viet || '';
+    const rawE = ethnic || '';
+    const v = isGuaranteedNfcLatin(rawV)
+        ? rawV.trim().toLowerCase()
+        : normalizeUnicodeNFC(rawV).trim().toLowerCase();
+    const e = isGuaranteedNfcLatin(rawE)
+        ? rawE.trim().toLowerCase()
+        : normalizeUnicodeNFC(rawE).trim().toLowerCase();
+    return `${v}||${e}`;
+}
+
+function hasAmbiguousDeltaKeys(
+    existingEntries: DictionaryEntry[],
+    deltaRows: SupabaseDictionaryRow[]
+): boolean {
+    const deltaKeyIds = new Map<string, number>();
+    for (const row of deltaRows) {
+        const key = buildDictPairKey(row.viet, row.ethnic);
+        const prevId = deltaKeyIds.get(key);
+        if (prevId !== undefined && prevId !== row.id) {
+            return true;
+        }
+        deltaKeyIds.set(key, row.id);
+    }
+
+    const existingHits = new Map<string, number>();
+    for (const entry of existingEntries) {
+        const key = buildDictPairKey(entry.viet, entry.ethnic);
+        if (!deltaKeyIds.has(key)) continue;
+        const count = (existingHits.get(key) || 0) + 1;
+        if (count > 1) return true;
+        existingHits.set(key, count);
+    }
+    return false;
+}
+
 export function applyIncrementalSupabaseDelta(
     existingEntries: DictionaryEntry[],
     deltaRows: SupabaseDictionaryRow[]
@@ -535,7 +596,7 @@ export function applyIncrementalSupabaseDelta(
 
     const deltaByKey = new Map<string, SupabaseDictionaryRow>();
     for (const row of deltaRows) {
-        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+        const key = buildDictPairKey(row.viet, row.ethnic);
         deltaByKey.set(key, row);
     }
 
@@ -543,7 +604,7 @@ export function applyIncrementalSupabaseDelta(
     const updated: DictionaryEntry[] = [];
 
     for (const entry of existingEntries) {
-        const key = `${normalizeUnicodeNFC(entry.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(entry.ethnic).trim().toLowerCase()}`;
+        const key = buildDictPairKey(entry.viet, entry.ethnic);
         const changed = deltaByKey.get(key);
         if (changed) {
             consumedKeys.add(key);
@@ -556,8 +617,7 @@ export function applyIncrementalSupabaseDelta(
     }
 
     const added: DictionaryEntry[] = [];
-    for (const row of deltaRows) {
-        const key = `${normalizeUnicodeNFC(row.viet).trim().toLowerCase()}||${normalizeUnicodeNFC(row.ethnic).trim().toLowerCase()}`;
+    for (const [key, row] of deltaByKey) {
         if (!consumedKeys.has(key) && !row.is_hidden) {
             added.push(mapSupabaseDictRow(row));
         }
@@ -602,21 +662,51 @@ function triggerBackgroundSupabaseRefresh(
                 nextSig &&
                 nextSig.total >= prevSig.total
             ) {
-                const deltaRows = await fetchSupabaseDictionaryEntriesSince(prevSig.updatedAt);
+                let deltaRows: SupabaseDictionaryRow[] | null = null;
+                try {
+                    deltaRows = await fetchSupabaseDictionaryEntriesSince(prevSig.updatedAt);
+                } catch {
+                    // Fall back cleanly to full sync when incremental delta query fails
+                    deltaRows = null;
+                }
                 if (generation !== cacheGeneration) {
                     return false;
                 }
-                if (deltaRows.length > 0 && deltaRows.length < 500) {
-                    const incrementallyMerged = applyIncrementalSupabaseDelta(storedCloudEntries, deltaRows);
-                    if (incrementallyMerged.length > 0) {
-                        dictionaryMemoryCache = incrementallyMerged;
-                        hasCloudOverlayInMemory = true;
-                        await writeStoredCloudDictionary(incrementallyMerged, remoteSignature ?? undefined);
-                        if (generation !== cacheGeneration) {
-                            return false;
+                if (
+                    Array.isArray(deltaRows) &&
+                    deltaRows.length > 0 &&
+                    deltaRows.length < INCREMENTAL_DELTA_MAX_ROWS &&
+                    !hasAmbiguousDeltaKeys(storedCloudEntries, deltaRows)
+                ) {
+                    // Multi-page deltas (>= 500 rows) use offset pagination on updated_at; verify the
+                    // remote signature stayed stable across pages so no concurrent edit shifted an offset.
+                    let snapshotStable = true;
+                    if (deltaRows.length >= INCREMENTAL_DELTA_PAGE_SIZE) {
+                        try {
+                            const postDeltaSignature = await fetchSupabaseDictionarySignature();
+                            if (generation !== cacheGeneration) {
+                                return false;
+                            }
+                            snapshotStable = Boolean(postDeltaSignature && postDeltaSignature === remoteSignature);
+                        } catch {
+                            snapshotStable = false;
                         }
-                        notifyDictionaryUpdated(incrementallyMerged);
-                        return true;
+                    }
+
+                    if (snapshotStable) {
+                        const incrementallyMerged = applyIncrementalSupabaseDelta(storedCloudEntries, deltaRows);
+                        const expectedNetDelta = nextSig.total - prevSig.total;
+                        const actualNetDelta = incrementallyMerged.length - storedCloudEntries.length;
+                        if (incrementallyMerged.length > 0 && actualNetDelta === expectedNetDelta) {
+                            dictionaryMemoryCache = incrementallyMerged;
+                            hasCloudOverlayInMemory = true;
+                            await writeStoredCloudDictionary(incrementallyMerged, remoteSignature ?? undefined);
+                            if (generation !== cacheGeneration) {
+                                return false;
+                            }
+                            notifyDictionaryUpdated(incrementallyMerged);
+                            return true;
+                        }
                     }
                 }
             }
