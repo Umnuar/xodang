@@ -386,7 +386,7 @@ describe('PWA Service Worker & Cache Preservation Tests (Rule 8 Compliance)', ()
             const firstAudio = await fullAudioResp!;
             expect(firstAudio.status).toBe(200);
             await Promise.all(audioWaitUntil);
-            expect(cacheStores.get('tudien-audio')!.has(supaAudioUrl)).toBe(true);
+            expect(cacheStores.get('tudien-audio-runtime')!.has(supaAudioUrl)).toBe(true);
 
             // Range request against cached Supabase audio with matching If-Range returns 206 Partial Content slice
             let rangeResp: Promise<Response> | Response | undefined;
@@ -468,7 +468,45 @@ describe('PWA Service Worker & Cache Preservation Tests (Rule 8 Compliance)', ()
             expect(streamed.type).toBe('opaque');
             expect(opaqueNetFetch).toHaveBeenCalledTimes(1);
             await Promise.all(streamWaitUntil);
-            expect(cacheStores.get('tudien-audio')!.has(uncachedSupaUrl)).toBe(false);
+            expect(cacheStores.get('tudien-audio-runtime')!.has(uncachedSupaUrl)).toBe(false);
+
+            // Runtime audio cache LRU cap evicts oldest runtime entries once count exceeds 400
+            // WITHOUT touching explicit offline pack downloads in `tudien-audio`.
+            const offlineAudioMap = cacheStores.get('tudien-audio')!;
+            offlineAudioMap.clear();
+            for (let i = 0; i < 450; i += 1) {
+                offlineAudioMap.set(`${origin}/audio/offline_pack_${i}.webm`, new Response('pack', { status: 200 }));
+            }
+            const runtimeAudioMap = cacheStores.get('tudien-audio-runtime')!;
+            runtimeAudioMap.clear();
+            for (let i = 0; i < 405; i += 1) {
+                runtimeAudioMap.set(`${origin}/audio/lru_${i}.webm`, new Response('x', { status: 200 }));
+            }
+            const lruUrl = `${origin}/audio/lru_new.webm`;
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('fresh', { status: 200 })));
+            const lruWaitUntil: Promise<unknown>[] = [];
+            let lruResp: Promise<Response> | Response | undefined;
+            fetchHandler({
+                request: {
+                    method: 'GET',
+                    url: lruUrl,
+                    destination: 'audio',
+                    cache: 'default',
+                    mode: 'cors',
+                    headers: new Headers()
+                },
+                waitUntil: (p: Promise<unknown>) => lruWaitUntil.push(p),
+                respondWith: (p: Promise<Response> | Response) => {
+                    lruResp = p;
+                }
+            });
+            await lruResp!;
+            await Promise.all(lruWaitUntil);
+            expect(runtimeAudioMap.size).toBeLessThanOrEqual(400);
+            expect(runtimeAudioMap.has(lruUrl)).toBe(true);
+            expect(runtimeAudioMap.has(`${origin}/audio/lru_0.webm`)).toBe(false);
+            // Explicit offline pack clips in tudien-audio remain 100% intact!
+            expect(offlineAudioMap.size).toBe(450);
         } finally {
             (globalThis as Record<string, unknown>).addEventListener = origAddEventListener;
             (globalThis as Record<string, unknown>).skipWaiting = origSkipWaiting;

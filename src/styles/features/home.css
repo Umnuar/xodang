@@ -1492,3 +1492,120 @@ body.dark-mode .translator-pane-target {
 .translator-ai-btn.is-loading .lucide-icon {
     animation: offlineSpin 1.1s linear infinite;
 }
+
+/* Source pane anchors #suggestions cleanly below the footer so it never covers the Dịch button */
+.translator-pane-source {
+    position: relative;
+}
+
+.translator-pane-source > .suggestions-listbox {
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+}
+
+/* Visible pronunciation reading line below translation output (mobile-friendly) */
+.translator-pronunciation {
+    margin-top: 0.35rem;
+    font-size: 0.88rem;
+    font-style: italic;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.translator-pronunciation[hidden] {
+    display: none;
+}
+
+.translator-seg-pron {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    opacity: 0.9;
+}
+
+/* Playback rate toggle (1x / 0.75x) */
+.translator-rate-btn {
+    min-width: 44px;
+    padding: 0 0.5rem;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.translator-rate-btn.is-slow {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+}
+
+/* Source audio button */
+.translator-source-audio-btn[hidden] {
+    display: none;
+}
+
+.translator-source-audio-btn.is-playing {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+}
+
+/* Clear visual indicator when mic is in Xơ Đăng -> Việt mode (Vietnamese-only STT) */
+.speech-button.is-lang-unsupported {
+    opacity: 0.58;
+    border-style: dashed;
+    color: var(--text-secondary);
+}
+
+.speech-button.is-lang-unsupported:hover {
+    opacity: 0.85;
+    border-color: var(--border-default);
+    color: var(--text-secondary);
+    background: var(--bg-surface-hover);
+}
+
+/* Interactive alternative sense pills */
+.translator-alternatives-group {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.45rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-hover);
+}
+
+.translator-alternatives-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-right: 0.15rem;
+}
+
+.translator-alt-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.55rem;
+    min-height: 28px;
+    border-radius: 999px;
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.78rem;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.translator-alt-pill:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+.translator-alt-pill.is-selected {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    color: #fff;
+    font-weight: 600;
+}

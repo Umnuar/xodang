@@ -7,7 +7,29 @@ import {
     type SearchDirection,
     type SearchPaginationOptions
 } from './dictionary.service';
-import type { SearchWorkerRequest, SearchWorkerResponse } from './search.worker';
+import {
+    findSimilarMemoryMatches,
+    translateText,
+    type TranslationResult
+} from './translation.service';
+import type {
+    CompactSimilarMemory,
+    SearchWorkerRequest,
+    SearchWorkerResponse
+} from './search.worker';
+
+export interface AsyncTranslationBundle {
+    result: TranslationResult;
+    similarMemories: CompactSimilarMemory[];
+}
+
+export function isLowEndDevice(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const lowMem = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2;
+    const lowCpu = typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2;
+    return lowMem || lowCpu;
+}
 
 interface PendingWorkerRequest {
     resolve: (response: SearchWorkerResponse) => void;
@@ -42,20 +64,35 @@ function encodeCorpusPayload(entries: DictionaryEntry[]): {
     viets: string[];
     ethnics: string[];
     kinds: Uint8Array;
+    vov4Variants: string[];
+    pronunciations: string[];
+    driveIds: string[];
+    exampleViets: string[];
+    exampleEthnics: string[];
 } {
     const count = entries.length;
     const viets = new Array<string>(count);
     const ethnics = new Array<string>(count);
     const kinds = new Uint8Array(count);
+    const vov4Variants = new Array<string>(count);
+    const pronunciations = new Array<string>(count);
+    const driveIds = new Array<string>(count);
+    const exampleViets = new Array<string>(count);
+    const exampleEthnics = new Array<string>(count);
 
     for (let i = 0; i < count; i++) {
         const entry = entries[i];
         viets[i] = entry.viet;
         ethnics[i] = entry.ethnic;
         kinds[i] = entry.kind === 'word' ? 1 : entry.kind === 'phrase' ? 2 : 0;
+        vov4Variants[i] = entry.vov4Variant || '';
+        pronunciations[i] = entry.pronunciation || '';
+        driveIds[i] = entry.driveId || '';
+        exampleViets[i] = entry.exampleViet || '';
+        exampleEthnics[i] = entry.exampleEthnic || '';
     }
 
-    return { viets, ethnics, kinds };
+    return { viets, ethnics, kinds, vov4Variants, pronunciations, driveIds, exampleViets, exampleEthnics };
 }
 
 function getOrCreateWorker(): Worker | null {
@@ -107,7 +144,9 @@ function postWorkerRequest(
     request:
         | Omit<Extract<SearchWorkerRequest, { type: 'set_corpus' }>, 'id'>
         | Omit<Extract<SearchWorkerRequest, { type: 'search' }>, 'id'>
-        | Omit<Extract<SearchWorkerRequest, { type: 'suggest' }>, 'id'>,
+        | Omit<Extract<SearchWorkerRequest, { type: 'suggest' }>, 'id'>
+        | Omit<Extract<SearchWorkerRequest, { type: 'translate' }>, 'id'>
+        | Omit<Extract<SearchWorkerRequest, { type: 'warm_translator' }>, 'id'>,
     transfer?: Transferable[]
 ): Promise<SearchWorkerResponse> {
     const worker = getOrCreateWorker();
@@ -152,11 +191,11 @@ export async function setSearchCorpus(entries: DictionaryEntry[]): Promise<void>
     lastPostedCorpusRef = expectedRef;
     lastPostedCorpusLength = expectedLen;
 
-    const { viets, ethnics, kinds } = encodeCorpusPayload(entries);
-    const transfer: Transferable[] = kinds.buffer instanceof ArrayBuffer ? [kinds.buffer] : [];
+    const payload = encodeCorpusPayload(entries);
+    const transfer: Transferable[] = payload.kinds.buffer instanceof ArrayBuffer ? [payload.kinds.buffer] : [];
 
     const requestPromise = postWorkerRequest(
-        { type: 'set_corpus', viets, ethnics, kinds },
+        { type: 'set_corpus', ...payload },
         transfer
     )
         .then(() => undefined)
@@ -273,7 +312,166 @@ export async function getSuggestionsAsync(
     return getSuggestions(query, direction, entries, maxResults);
 }
 
+export async function warmTranslatorAsync(entries: DictionaryEntry[]): Promise<void> {
+    if (entries.length === 0 || !isSearchWorkerActive() || isLowEndDevice()) {
+        return;
+    }
+    if (
+        workerInstance === null ||
+        lastPostedCorpusRef !== entries ||
+        lastPostedCorpusLength !== entries.length
+    ) {
+        void setSearchCorpus(entries);
+        if (!isSearchWorkerActive()) return;
+    }
+    try {
+        await Promise.all([
+            postWorkerRequest({ type: 'warm_translator' }),
+            pendingCorpusPromise
+        ]);
+    } catch {
+        // Silent best-effort warmup; translation will fall back cleanly on demand
+    }
+}
+
+interface QueuedTranslateTask {
+    text: string;
+    direction: SearchDirection;
+    entries: DictionaryEntry[];
+    includeSimilar: boolean;
+    resolve: (bundle: AsyncTranslationBundle) => void;
+}
+
+let translateInFlight = false;
+let queuedTranslateTask: QueuedTranslateTask | null = null;
+
+function makeSupersededEmptyBundle(text: string, direction: SearchDirection): AsyncTranslationBundle {
+    return {
+        result: {
+            sourceText: text,
+            translatedText: '',
+            direction,
+            mode: 'empty',
+            confidence: 0,
+            matchedCount: 0,
+            totalCount: 0,
+            segments: []
+        },
+        similarMemories: []
+    };
+}
+
+async function runSingleWorkerTranslate(
+    text: string,
+    direction: SearchDirection,
+    entries: DictionaryEntry[],
+    includeSimilar: boolean
+): Promise<AsyncTranslationBundle> {
+    const runSyncFallback = (): AsyncTranslationBundle => {
+        const result = translateText(text, direction, entries);
+        const similarMemories =
+            includeSimilar && (result.mode === 'partial' || result.mode === 'unmatched')
+                ? findSimilarMemoryMatches(text, direction, entries, 2).filter((m) => m.score >= 0.45)
+                : [];
+        return { result, similarMemories };
+    };
+
+    if (!isSearchWorkerActive()) {
+        return runSyncFallback();
+    }
+    if (
+        workerInstance === null ||
+        lastPostedCorpusRef !== entries ||
+        lastPostedCorpusLength !== entries.length
+    ) {
+        void setSearchCorpus(entries);
+        if (!isSearchWorkerActive()) {
+            return runSyncFallback();
+        }
+    }
+    try {
+        const [res] = await Promise.all([
+            postWorkerRequest({
+                type: 'translate',
+                text,
+                direction,
+                includeSimilar
+            }),
+            pendingCorpusPromise
+        ]);
+        if (isSearchWorkerActive() && res.type === 'translate_result') {
+            const compact = res.result;
+            const segments = compact.segments.map((seg) => {
+                const { entrySourceIndex, ...rest } = seg;
+                const entry = entrySourceIndex !== undefined ? entries[entrySourceIndex] : undefined;
+                return entry ? { ...rest, entry } : rest;
+            });
+            const primaryEntry =
+                compact.primaryEntrySourceIndex !== undefined
+                    ? entries[compact.primaryEntrySourceIndex]
+                    : undefined;
+            const { primaryEntrySourceIndex: _p, segments: _s, ...restResult } = compact;
+            return {
+                result: {
+                    ...restResult,
+                    segments,
+                    ...(primaryEntry ? { primaryEntry } : {})
+                },
+                similarMemories: res.similarMemories
+            };
+        }
+    } catch {
+        workerDisabled = true;
+        resetPostedCorpusState();
+    }
+    return runSyncFallback();
+}
+
+function drainQueuedTranslate(): void {
+    if (translateInFlight || !queuedTranslateTask) return;
+    const task = queuedTranslateTask;
+    queuedTranslateTask = null;
+    translateInFlight = true;
+    void runSingleWorkerTranslate(task.text, task.direction, task.entries, task.includeSimilar)
+        .then(
+            (bundle) => task.resolve(bundle),
+            () => task.resolve(makeSupersededEmptyBundle(task.text, task.direction))
+        )
+        .finally(() => {
+            translateInFlight = false;
+            if (queuedTranslateTask) {
+                drainQueuedTranslate();
+            }
+        });
+}
+
+export async function translateTextAsync(
+    text: string,
+    direction: SearchDirection,
+    entries: DictionaryEntry[],
+    includeSimilar: boolean = true
+): Promise<AsyncTranslationBundle> {
+    if (!isSearchWorkerActive()) {
+        return runSingleWorkerTranslate(text, direction, entries, includeSimilar);
+    }
+    return new Promise<AsyncTranslationBundle>((resolve) => {
+        if (queuedTranslateTask) {
+            const superseded = queuedTranslateTask;
+            queuedTranslateTask = null;
+            superseded.resolve(makeSupersededEmptyBundle(superseded.text, superseded.direction));
+        }
+        queuedTranslateTask = { text, direction, entries, includeSimilar, resolve };
+        drainQueuedTranslate();
+    });
+}
+
 export function disposeSearchWorker(): void {
+    if (queuedTranslateTask) {
+        const dropped = queuedTranslateTask;
+        queuedTranslateTask = null;
+        dropped.resolve(makeSupersededEmptyBundle(dropped.text, dropped.direction));
+    }
+    translateInFlight = false;
     rejectAllPending('Search worker disposed');
     if (workerInstance) {
         workerInstance.terminate();

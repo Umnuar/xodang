@@ -327,14 +327,44 @@ async function readResponseBytes(
         }
     }
 
+    if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength) {
+        onFraction(1);
+        return chunks[0].buffer as ArrayBuffer;
+    }
+
     const combined = new Uint8Array(received);
     let cursor = 0;
-    for (const chunk of chunks) {
+    for (let i = 0; i < chunks.length; i += 1) {
+        const chunk = chunks[i];
         combined.set(chunk, cursor);
         cursor += chunk.byteLength;
+        // Release each chunk immediately to avoid retaining 2 full copies during large pack assembly
+        chunks[i] = new Uint8Array(0);
     }
+    chunks.length = 0;
     onFraction(1);
     return combined.buffer;
+}
+
+async function hasSufficientStorageQuota(requiredBytes: number): Promise<boolean> {
+    if (
+        requiredBytes <= 0 ||
+        typeof navigator === 'undefined' ||
+        !navigator.storage ||
+        typeof navigator.storage.estimate !== 'function'
+    ) {
+        return true;
+    }
+    try {
+        const est = await navigator.storage.estimate();
+        if (typeof est.quota === 'number' && typeof est.usage === 'number' && est.quota > 0) {
+            const available = est.quota - est.usage;
+            return available >= requiredBytes * 1.15;
+        }
+    } catch {
+        return true;
+    }
+    return true;
 }
 
 async function pruneObsoleteAudioCache(
@@ -538,11 +568,25 @@ async function executeOfflineAudioDownload(
         : [];
     const packedIds = new Set<string>();
     let quotaExceeded = false;
-    if (packIndex && packableIds.length >= PACK_DOWNLOAD_THRESHOLD) {
+    let allowPackDownload = Boolean(packIndex && packableIds.length >= PACK_DOWNLOAD_THRESHOLD);
+    if (allowPackDownload && packIndex) {
+        let missingPackBytes = 0;
+        for (let i = 0; i < packableIds.length; i += 1) {
+            const entry = packIndex.files[packableIds[i]];
+            if (Array.isArray(entry) && Number.isFinite(entry[1]) && entry[1] > 0) {
+                missingPackBytes += entry[1];
+            }
+        }
+        // Only check storage needed for clips not yet cached; if preflight rejects pack,
+        // fall through to incremental individual clip downloads rather than aborting completely.
+        const requiredBytes = missingPackBytes > 0 ? missingPackBytes : packIndex.totalBytes;
+        allowPackDownload = await hasSufficientStorageQuota(requiredBytes);
+    }
+    if (allowPackDownload && packIndex && packableIds.length >= PACK_DOWNLOAD_THRESHOLD) {
         try {
             const packRes = await fetch(AUDIO_PACK_BIN_URL, { cache: 'no-store' });
             if (packRes.ok) {
-                const packBuffer = await readResponseBytes(packRes, packIndex.totalBytes, (fraction) => {
+                let packBuffer: ArrayBuffer | null = await readResponseBytes(packRes, packIndex.totalBytes, (fraction) => {
                     emitProgress(upToDateCount, total, fraction * 60);
                 });
 
@@ -550,7 +594,7 @@ async function executeOfflineAudioDownload(
                 let aborted = false;
 
                 const putWorker = async (): Promise<void> => {
-                    while (!aborted && packCursor < packableIds.length) {
+                    while (!aborted && packBuffer && packCursor < packableIds.length) {
                         const id = packableIds[packCursor++];
                         const entry = packIndex.files[id];
                         if (!Array.isArray(entry)) continue;
@@ -590,6 +634,8 @@ async function executeOfflineAudioDownload(
                     () => putWorker()
                 );
                 await Promise.allSettled(putWorkers);
+                // Release pack ArrayBuffer promptly before any fallback individual fetches
+                packBuffer = null;
             }
         } catch (err) {
             if (isQuotaExceededError(err)) {
