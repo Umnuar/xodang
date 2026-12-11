@@ -27,7 +27,8 @@ import {
 import {
     isLocalAudioRef,
     resolveLocalAudioUrl,
-    revokeAllLocalAudioUrls
+    revokeAllLocalAudioUrls,
+    setActivePlayingLocalAudioRef
 } from './dashboard-audio-store';
 import {
     invalidateCloudDictionaryCache,
@@ -559,14 +560,17 @@ export async function initDashboard(): Promise<void> {
         }
     };
 
+    let liveMetricsSeq = 0;
+
     const loadLiveOverviewMetrics = async (): Promise<void> => {
         if (!isSupabaseConfigured()) {
             state.liveMetrics = null;
             return;
         }
+        const seq = ++liveMetricsSeq;
         try {
             const metrics = await fetchSupabaseLiveOverviewMetrics();
-            if (!metrics) return;
+            if (!metrics || seq !== liveMetricsSeq) return;
             state.liveMetrics = {
                 dictTotal: metrics.dictTotal,
                 dictWithAudio: metrics.dictWithAudio,
@@ -683,8 +687,32 @@ export async function initDashboard(): Promise<void> {
 
     const refreshAppData = (
         scope: 'dictionary' | 'quiz' | 'chat' | 'all',
-        options?: { skipPendingCount?: boolean }
+        options?: {
+            skipPendingCount?: boolean;
+            lightweight?: boolean;
+            audioCountDelta?: number;
+            dictTotalDelta?: number;
+        }
     ): void => {
+        if (options?.lightweight) {
+            const audioDelta = typeof options.audioCountDelta === 'number' ? options.audioCountDelta : 0;
+            const totalDelta = typeof options.dictTotalDelta === 'number' ? options.dictTotalDelta : 0;
+            if ((audioDelta !== 0 || totalDelta !== 0) && state.liveMetrics) {
+                liveMetricsSeq += 1;
+                const nextTotal = Math.max(0, state.liveMetrics.dictTotal + totalDelta);
+                const nextWithAudio = Math.max(
+                    0,
+                    Math.min(nextTotal, state.liveMetrics.dictWithAudio + audioDelta)
+                );
+                state.liveMetrics = {
+                    ...state.liveMetrics,
+                    dictTotal: nextTotal,
+                    dictWithAudio: nextWithAudio
+                };
+            }
+            renderChrome();
+            return;
+        }
         clearSheetsCache(false);
         if (scope === 'dictionary' || scope === 'all') {
             invalidateCloudDictionaryCache();
@@ -995,6 +1023,7 @@ export async function initDashboard(): Promise<void> {
     const stopAndInvalidateAudio = (): void => {
         audioPlaySeq += 1;
         stopActiveAudio();
+        setActivePlayingLocalAudioRef(null);
         if (state.playingAudioId) {
             state.playingAudioId = null;
             syncAudioButtons(null);
@@ -1006,11 +1035,13 @@ export async function initDashboard(): Promise<void> {
         const audio = new Audio(url);
         activeAudio = audio;
         state.playingAudioId = audioId;
+        setActivePlayingLocalAudioRef(isLocalAudioRef(audioId) ? audioId : null);
 
         audio.addEventListener('ended', () => {
             if (activeAudio === audio) {
                 activeAudio = null;
                 state.playingAudioId = null;
+                setActivePlayingLocalAudioRef(null);
                 syncAudioButtons(null);
             }
         });
@@ -1018,6 +1049,7 @@ export async function initDashboard(): Promise<void> {
             if (activeAudio === audio) {
                 activeAudio = null;
                 state.playingAudioId = null;
+                setActivePlayingLocalAudioRef(null);
                 notify('Không phát được file ghi âm lúc này.', 'warning');
                 syncAudioButtons(null);
             }
@@ -1029,6 +1061,7 @@ export async function initDashboard(): Promise<void> {
                 if (activeAudio === audio) {
                     activeAudio = null;
                     state.playingAudioId = null;
+                    setActivePlayingLocalAudioRef(null);
                     notify('Trình duyệt không thể tự phát âm thanh.', 'warning');
                     syncAudioButtons(null);
                 }
@@ -1048,6 +1081,7 @@ export async function initDashboard(): Promise<void> {
             audioPlaySeq += 1;
             stopActiveAudio();
             state.playingAudioId = null;
+            setActivePlayingLocalAudioRef(null);
             syncAudioButtons(null);
             return;
         }
@@ -1055,9 +1089,16 @@ export async function initDashboard(): Promise<void> {
         const seq = ++audioPlaySeq;
 
         if (isLocalAudioRef(cleanId)) {
+            setActivePlayingLocalAudioRef(cleanId);
             void resolveLocalAudioUrl(cleanId).then((localUrl) => {
-                if (seq !== audioPlaySeq) return;
+                if (seq !== audioPlaySeq) {
+                    if (!state.playingAudioId || !isLocalAudioRef(state.playingAudioId)) {
+                        setActivePlayingLocalAudioRef(null);
+                    }
+                    return;
+                }
                 if (!localUrl) {
+                    setActivePlayingLocalAudioRef(null);
                     notify('Không tìm thấy bản ghi âm cục bộ cho mục này.', 'warning');
                     return;
                 }

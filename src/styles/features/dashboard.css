@@ -3186,6 +3186,85 @@ body.dark-mode .dash-ok-banner {
     padding-top: 0.35rem;
 }
 
+.dash-studio-mode-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-bottom: 0.85rem;
+}
+
+.dash-studio-mode-text {
+    flex: 1 1 240px;
+    line-height: 1.45;
+}
+
+.dash-studio-progress-summary {
+    margin-top: 0.2rem;
+    font-weight: 500;
+}
+
+.dash-studio-shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem 0.9rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 10px;
+    background: var(--bg-subtle, rgba(0, 0, 0, 0.03));
+    border: 1px solid var(--border-subtle);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.dash-studio-shortcut-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+}
+
+.dash-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    padding: 0.1rem 0.38rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.25;
+    box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+.dash-sync-local-btn {
+    border-color: rgba(217, 119, 6, 0.45);
+    color: #92400e;
+    background: rgba(245, 158, 11, 0.12);
+}
+
+.dash-sync-local-btn:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.2);
+}
+
+:root.dark-mode .dash-sync-local-btn,
+body.dark-mode .dash-sync-local-btn {
+    border-color: rgba(251, 191, 36, 0.45);
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.16);
+}
+
+:root.dark-mode .dash-studio-shortcuts,
+body.dark-mode .dash-studio-shortcuts {
+    background: rgba(255, 255, 255, 0.04);
+}
+
 /* Form Sections in Dictionary Modal */
 .dash-form-section {
     display: flex;

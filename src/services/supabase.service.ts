@@ -147,6 +147,24 @@ const LEGACY_TO_MODERN_TABLE_ALIASES: Record<string, string> = {
     chat_faqs: 'assistant_faqs'
 };
 const resolvedTableNames = new Map<string, string>();
+const DICTIONARY_AUDIO_PATH_NEGATIVE_TTL_MS = 5 * 60 * 1000;
+const dictionaryAudioPathSupport = new Map<string, { supported: boolean; checkedAt: number }>();
+
+export function resetSupabaseSchemaCachesForTests(): void {
+    resolvedTableNames.clear();
+    dictionaryAudioPathSupport.clear();
+}
+
+function isDictionaryAudioPathSupported(url: string): boolean {
+    if (!url) return true;
+    const entry = dictionaryAudioPathSupport.get(url);
+    if (!entry) return true;
+    if (!entry.supported && Date.now() - entry.checkedAt >= DICTIONARY_AUDIO_PATH_NEGATIVE_TTL_MS) {
+        dictionaryAudioPathSupport.delete(url);
+        return true;
+    }
+    return entry.supported;
+}
 
 function resolveTableInPath(
     url: string,
@@ -409,25 +427,114 @@ function humanizeSupabaseError(rawMessage: string, status: number, fallback: str
     return normalized;
 }
 
-async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
+class SupabaseRestError extends Error {
+    readonly status: number;
+    readonly code: string;
+    readonly rawBody: string;
+
+    constructor(message: string, status: number, code: string, rawBody: string) {
+        super(message);
+        this.name = 'SupabaseRestError';
+        this.status = status;
+        this.code = code;
+        this.rawBody = rawBody;
+    }
+}
+
+function isMissingColumnError(
+    status: number,
+    code: string,
+    rawBody: string,
+    columnName: string
+): boolean {
+    if (status !== 400 && status !== 404) return false;
+    const escapedCol = columnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const colIdentifierRegex = new RegExp(`(?:^|[^a-zA-Z0-9_])${escapedCol}(?:$|[^a-zA-Z0-9_])`, 'i');
+    const codeUpper = (code || '').trim().toUpperCase();
+
+    let primaryMessage = '';
+    if (rawBody) {
+        try {
+            const parsed = JSON.parse(rawBody) as { message?: string; msg?: string; error?: string };
+            primaryMessage = [parsed.message, parsed.msg, parsed.error].filter(Boolean).join(' ');
+        } catch {
+            primaryMessage = rawBody;
+        }
+    }
+
+    if (!primaryMessage || !colIdentifierRegex.test(primaryMessage)) return false;
+
+    const msgLower = primaryMessage.toLowerCase();
+    if (codeUpper === 'PGRST204' || codeUpper === '42703') {
+        return true;
+    }
+    return (
+        msgLower.includes('could not find') &&
+        (msgLower.includes('column') || msgLower.includes('schema cache'))
+    ) || (msgLower.includes('column') && msgLower.includes('does not exist'));
+}
+
+function isMissingColumnRestError(err: unknown, columnName: string): boolean {
+    if (err instanceof SupabaseRestError) {
+        return isMissingColumnError(err.status, err.code, err.rawBody, columnName);
+    }
+    if (err instanceof Error) {
+        const lower = err.message.toLowerCase();
+        return lower.includes(columnName.toLowerCase()) && lower.includes('column');
+    }
+    return false;
+}
+
+async function parseErrorDetails(
+    response: Response,
+    fallback: string
+): Promise<{ message: string; code: string; rawBody: string }> {
     try {
         const text = await response.text();
-        if (!text) return humanizeSupabaseError('', response.status, fallback);
-        const parsed = JSON.parse(text) as {
-            msg?: string;
-            error_description?: string;
-            message?: string;
-            error?: string;
-            code?: string;
-            details?: string;
-        };
-        const raw = [parsed.code, parsed.error_description, parsed.message, parsed.msg, parsed.error, parsed.details]
-            .filter(Boolean)
-            .join(' ');
-        return humanizeSupabaseError(raw, response.status, fallback);
+        if (!text) {
+            return {
+                message: humanizeSupabaseError('', response.status, fallback),
+                code: '',
+                rawBody: ''
+            };
+        }
+        try {
+            const parsed = JSON.parse(text) as {
+                msg?: string;
+                error_description?: string;
+                message?: string;
+                error?: string;
+                code?: string;
+                details?: string;
+            };
+            const code = typeof parsed.code === 'string' ? parsed.code : '';
+            const raw = [parsed.code, parsed.error_description, parsed.message, parsed.msg, parsed.error, parsed.details]
+                .filter(Boolean)
+                .join(' ');
+            return {
+                message: humanizeSupabaseError(raw, response.status, fallback),
+                code,
+                rawBody: text
+            };
+        } catch {
+            return {
+                message: humanizeSupabaseError(text, response.status, fallback),
+                code: '',
+                rawBody: text
+            };
+        }
     } catch {
-        return humanizeSupabaseError('', response.status, fallback);
+        return {
+            message: humanizeSupabaseError('', response.status, fallback),
+            code: '',
+            rawBody: ''
+        };
     }
+}
+
+async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
+    const details = await parseErrorDetails(response, fallback);
+    return details.message;
 }
 
 function parseContentRangeTotal(contentRange: string | null): number | null {
@@ -761,8 +868,8 @@ async function restRequest<T>(
         if (res.status === 401 && options.requireAdmin && getStoredAdminSession()?.accessToken === token) {
             saveAdminSession(null);
         }
-        const msg = await parseErrorMessage(res, 'Không thể đồng bộ dữ liệu với máy chủ. Vui lòng thử lại sau.');
-        throw new Error(msg);
+        const details = await parseErrorDetails(res, 'Không thể đồng bộ dữ liệu với máy chủ. Vui lòng thử lại sau.');
+        throw new SupabaseRestError(details.message, res.status, details.code, details.rawBody);
     }
 
     const text = await res.text();
@@ -828,6 +935,7 @@ export async function uploadContributionAudio(
                 apikey: anonKey,
                 Authorization: `Bearer ${token}`,
                 'Content-Type': contentType,
+                'cache-control': 'max-age=31536000',
                 'x-upsert': 'false'
             },
             body: blob
@@ -881,28 +989,61 @@ export async function deleteSupabaseStorageAudio(audioPathOrUrl: string): Promis
 export async function updateSupabaseDictionaryAudio(
     entryId: number,
     audioUrl: string,
-    previousAudioUrl?: string
+    previousAudioUrl?: string,
+    options?: { onlyIfAudioEmpty?: boolean }
 ): Promise<SupabaseDictionaryRow> {
     const cleanNext = (audioUrl || '').trim();
     if (cleanNext.startsWith('local-audio:')) {
         throw new Error('Không thể lưu đường dẫn âm thanh cục bộ lên máy chủ.');
     }
+    const { url } = getBaseConfig();
+    const supportsAudioPath = isDictionaryAudioPathSupported(url);
     const nextPath = cleanNext ? (extractAudioStoragePathFromUrl(cleanNext) || '') : '';
-    let updated: SupabaseDictionaryRow;
-    try {
-        updated = await updateSupabaseDictionaryEntry(entryId, {
-            audio_url: cleanNext,
-            audio_path: nextPath
-        } as Partial<SupabaseDictionaryRow>);
-    } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message.toLowerCase() : '';
-        if (msg.includes('audio_path') || msg.includes('column')) {
-            updated = await updateSupabaseDictionaryEntry(entryId, { audio_url: cleanNext });
-        } else {
-            throw err;
+    const onlyIfEmpty = Boolean(options?.onlyIfAudioEmpty);
+
+    const runPatch = async (patch: Partial<Omit<SupabaseDictionaryRow, 'id'>>): Promise<SupabaseDictionaryRow> => {
+        if (!onlyIfEmpty) {
+            return updateSupabaseDictionaryEntry(entryId, patch);
         }
+        const rows = await restRequest<SupabaseDictionaryRow[]>(
+            `dictionary_entries?id=eq.${encodeURIComponent(String(entryId))}&or=(audio_url.is.null,audio_url.eq.)&select=*`,
+            {
+                method: 'PATCH',
+                requireAdmin: true,
+                headers: { Prefer: 'return=representation' },
+                body: {
+                    ...patch,
+                    updated_at: new Date().toISOString()
+                }
+            }
+        );
+        if (!Array.isArray(rows) || !rows[0]) {
+            throw new Error('Mục từ đã có giọng đọc mới hơn trên máy chủ nên bản thu cục bộ được giữ lại để tránh ghi đè.');
+        }
+        return rows[0];
+    };
+
+    let updated: SupabaseDictionaryRow;
+    if (supportsAudioPath) {
+        try {
+            updated = await runPatch({
+                audio_url: cleanNext,
+                audio_path: nextPath
+            } as Partial<SupabaseDictionaryRow>);
+        } catch (err: unknown) {
+            if (isMissingColumnRestError(err, 'audio_path')) {
+                if (url) {
+                    dictionaryAudioPathSupport.set(url, { supported: false, checkedAt: Date.now() });
+                }
+                updated = await runPatch({ audio_url: cleanNext });
+            } else {
+                throw err;
+            }
+        }
+    } else {
+        updated = await runPatch({ audio_url: cleanNext });
     }
-    const prevPath = previousAudioUrl && previousAudioUrl.trim() !== cleanNext
+    const prevPath = !onlyIfEmpty && previousAudioUrl && previousAudioUrl.trim() !== cleanNext
         ? extractAudioStoragePathFromUrl(previousAudioUrl)
         : null;
     if (prevPath) {
@@ -1333,9 +1474,10 @@ export async function fetchSupabaseDictionaryPage(
     if (params.audioOnly) {
         queryParts.push('audio_url=neq.');
     }
-    if (params.healthFilter === 'MISSING_AUDIO') {
-        queryParts.push('audio_url=eq.');
-    } else if (params.healthFilter === 'MISSING_PRONUNCIATION') {
+    const missingAudioOrClause = params.healthFilter === 'MISSING_AUDIO'
+        ? 'audio_url.is.null,audio_url.eq.'
+        : '';
+    if (params.healthFilter === 'MISSING_PRONUNCIATION') {
         queryParts.push('pronunciation=eq.');
     } else if (params.healthFilter === 'MISSING_EXAMPLE') {
         queryParts.push('example_viet=eq.');
@@ -1355,11 +1497,18 @@ export async function fetchSupabaseDictionaryPage(
         }
     }
     const cleanSearch = sanitizePostgrestPattern(params.search || '');
-    if (cleanSearch) {
-        const pattern = encodeURIComponent(`*${cleanSearch}*`);
-        queryParts.push(
-            `or=(viet.ilike.${pattern},ethnic.ilike.${pattern},pronunciation.ilike.${pattern},dak_to_variant.ilike.${pattern},vov4_variant.ilike.${pattern},topic.ilike.${pattern},example_viet.ilike.${pattern},example_ethnic.ilike.${pattern})`
-        );
+    const searchOrClause = cleanSearch
+        ? (() => {
+              const pattern = encodeURIComponent(`*${cleanSearch}*`);
+              return `viet.ilike.${pattern},ethnic.ilike.${pattern},pronunciation.ilike.${pattern},dak_to_variant.ilike.${pattern},vov4_variant.ilike.${pattern},topic.ilike.${pattern},example_viet.ilike.${pattern},example_ethnic.ilike.${pattern}`;
+          })()
+        : '';
+    if (missingAudioOrClause && searchOrClause) {
+        queryParts.push(`and=(or(${missingAudioOrClause}),or(${searchOrClause}))`);
+    } else if (missingAudioOrClause) {
+        queryParts.push(`or=(${missingAudioOrClause})`);
+    } else if (searchOrClause) {
+        queryParts.push(`or=(${searchOrClause})`);
     }
 
     const token = isAdminAuthenticated()
@@ -1406,6 +1555,28 @@ export async function fetchSupabaseDictionaryPage(
         rows,
         total: headerTotal ?? rows.length
     };
+}
+
+export async function fetchSupabaseDictionaryEntryById(
+    id: number
+): Promise<SupabaseDictionaryRow | null> {
+    if (!Number.isFinite(id) || id <= 0) return null;
+    const rows = await restRequest<SupabaseDictionaryRow[]>(
+        `dictionary_entries?select=*&id=eq.${encodeURIComponent(String(Math.floor(id)))}&limit=1`,
+        { requireAdmin: true }
+    );
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+export async function findSupabaseDictionaryBySourceIndex(
+    sourceIndex: number
+): Promise<SupabaseDictionaryRow | null> {
+    if (!Number.isFinite(sourceIndex) || sourceIndex <= 0) return null;
+    const rows = await restRequest<SupabaseDictionaryRow[]>(
+        `dictionary_entries?select=*&source_index=eq.${encodeURIComponent(String(Math.floor(sourceIndex)))}&limit=1`,
+        { requireAdmin: true }
+    );
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
 export async function findSupabaseDictionaryDuplicate(

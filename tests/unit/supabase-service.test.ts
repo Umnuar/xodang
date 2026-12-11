@@ -3,15 +3,18 @@ import { APP_CONFIG } from '@/shared/constants/config';
 import {
     approveSupabaseContribution,
     deleteSupabaseContribution,
+    fetchSupabaseDictionaryPage,
     getCurrentAdminEmail,
     isAdminAuthenticated,
     isSupabaseConfigured,
     listSupabaseContributions,
     refreshAdminSessionIfNeeded,
     rejectSupabaseContribution,
+    resetSupabaseSchemaCachesForTests,
     signInAdmin,
     signOutAdmin,
     submitSupabaseContribution,
+    updateSupabaseDictionaryAudio,
     uploadContributionAudio
 } from '@/services/supabase.service';
 import { getAudioUrl } from '@/services/offline-sync.service';
@@ -46,6 +49,7 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
 
     beforeEach(() => {
         installSessionStorage();
+        resetSupabaseSchemaCachesForTests();
         (APP_CONFIG as unknown as Record<string, string>).SUPABASE_URL = 'https://demo-xodang.supabase.co';
         (APP_CONFIG as unknown as Record<string, string>).SUPABASE_ANON_KEY = 'anon-key-demo-123';
     });
@@ -423,5 +427,105 @@ describe('Supabase Service & Two-Way Admin Auth Tests', () => {
         expect(listCalls[0]?.headers?.Range).toBe('0-1');
         expect(listCalls[1]?.headers?.Range).toBe('2-3');
         expect(listCalls[0]?.url).toContain('order=created_at.desc,id.desc');
+    });
+
+    it('falls back cleanly when audio_path column returns 400 PGRST204, caches schema support, sends immutable cache-control, and queries NULL+empty MISSING_AUDIO', async () => {
+        window.sessionStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({
+                accessToken: 'admin-jwt-p0',
+                refreshToken: 'refresh-p0',
+                expiresAt: Math.floor(Date.now() / 1000) + 3600,
+                email: 'admin@xodang.edu.vn',
+                userId: 'uid-admin-p0'
+            })
+        );
+
+        const patchBodies: Array<Record<string, unknown>> = [];
+        const recordedCalls: Array<{ url: string; method: string; headers?: Record<string, string> }> = [];
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                const method = init?.method || 'GET';
+                const headers = init?.headers as Record<string, string> | undefined;
+                recordedCalls.push({ url, method, headers });
+
+                if (url.includes('/storage/v1/object/contributions-audio/') && method === 'POST') {
+                    return { ok: true, text: async () => '' } as Response;
+                }
+
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'PATCH') {
+                    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+                    patchBodies.push(body);
+                    if ('audio_path' in body) {
+                        const errBody = JSON.stringify({
+                            code: 'PGRST204',
+                            details: null,
+                            hint: null,
+                            message: "Could not find the 'audio_path' column of 'dictionary_entries' in the schema cache"
+                        });
+                        return {
+                            ok: false,
+                            status: 400,
+                            text: async () => errBody
+                        } as Response;
+                    }
+                    if (url.includes('id=eq.999') && url.includes('or=(audio_url.is.null,audio_url.eq.)')) {
+                        return { ok: true, text: async () => '[]' } as Response;
+                    }
+                    return {
+                        ok: true,
+                        text: async () => JSON.stringify([{ id: 101, audio_url: body.audio_url }])
+                    } as Response;
+                }
+
+                if (url.includes('/rest/v1/dictionary_entries') && method === 'GET') {
+                    return {
+                        ok: true,
+                        headers: new Headers({ 'content-range': '0-0/8053' }),
+                        text: async () => JSON.stringify([])
+                    } as Response;
+                }
+
+                return { ok: true, text: async () => '[]' } as Response;
+            })
+        );
+
+        // P1-4: immutable 1-year cache-control header on upload
+        const uploaded = await uploadContributionAudio(new Blob(['opus-bytes'], { type: 'audio/webm' }), 'tu-moi.webm', true);
+        const uploadCall = recordedCalls.find((c) => c.method === 'POST' && c.url.includes('/storage/v1/object/'));
+        expect(uploadCall?.headers?.['cache-control']).toBe('max-age=31536000');
+
+        // P0-1 call #1: sends audio_url + audio_path -> 400 PGRST204 -> auto-retries with audio_url only and succeeds!
+        const firstUpdate = await updateSupabaseDictionaryAudio(101, uploaded.publicUrl);
+        expect(firstUpdate.audio_url).toBe(uploaded.publicUrl);
+        expect(patchBodies).toHaveLength(2);
+        expect('audio_path' in patchBodies[0]).toBe(true);
+        expect('audio_path' in patchBodies[1]).toBe(false);
+        expect(patchBodies[1].audio_url).toBe(uploaded.publicUrl);
+        // Must NOT delete the newly uploaded file on successful fallback
+        expect(recordedCalls.some((c) => c.method === 'DELETE' && c.url.includes('/storage/v1/object/'))).toBe(false);
+
+        // P0-1 call #2: schema cache remembers audio_path is unsupported -> sends ONLY 1 PATCH without audio_path!
+        const secondUrl = 'https://demo-xodang.supabase.co/storage/v1/object/public/contributions-audio/uploads/2026-12-11/2_clip.webm';
+        const secondUpdate = await updateSupabaseDictionaryAudio(101, secondUrl);
+        expect(secondUpdate.audio_url).toBe(secondUrl);
+        expect(patchBodies).toHaveLength(3);
+        expect('audio_path' in patchBodies[2]).toBe(false);
+        expect(patchBodies[2].audio_url).toBe(secondUrl);
+
+        // H1: atomic conditional PATCH rejects without overwriting if row already has audio on server
+        await expect(
+            updateSupabaseDictionaryAudio(999, secondUrl, undefined, { onlyIfAudioEmpty: true })
+        ).rejects.toThrow('tránh ghi đè');
+
+        // P0-3: MISSING_AUDIO uses or=(audio_url.is.null,audio_url.eq.) and combines safely with search via and=(...)
+        await fetchSupabaseDictionaryPage({ page: 1, pageSize: 40, healthFilter: 'MISSING_AUDIO' });
+        await fetchSupabaseDictionaryPage({ page: 1, pageSize: 40, healthFilter: 'MISSING_AUDIO', search: 'sông' });
+        const pageGets = recordedCalls.filter((c) => c.method === 'GET' && c.url.includes('/rest/v1/dictionary_entries'));
+        expect(pageGets[0]?.url).toContain('or=(audio_url.is.null,audio_url.eq.)');
+        expect(pageGets[1]?.url).toContain('and=(or(audio_url.is.null,audio_url.eq.),or(');
     });
 });
