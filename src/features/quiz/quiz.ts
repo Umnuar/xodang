@@ -18,6 +18,9 @@ import { showLoading, hideLoading } from '@/components/loading-overlay';
 import { eventBus } from '@/utils/event-bus';
 import { getLucideIcon } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
+import { shouldAwardQuizCertificate } from '@/services/learner-merge';
+import { getLocalLearnerProfile, recordQuizAttempt } from '@/services/learner-sync.service';
+import { showCertificateModal } from '@/features/games/certificate';
 
 const INITIAL_VISIBLE_TOPICS = 12;
 const SEARCH_DEBOUNCE_MS = 180;
@@ -42,6 +45,13 @@ let topicFilterQuery = '';
 let showAllTopics = false;
 let selectedSessionSize = 10;
 let activeQuizCleanup: (() => void) | null = null;
+let issuedQuizCertId: string | undefined;
+let lastQuizCertPayload: {
+    topicName: string;
+    score: number;
+    total: number;
+    percent: number;
+} | null = null;
 
 function formatTime(totalSeconds: number): string {
     const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -71,6 +81,8 @@ export async function initQuiz(): Promise<void> {
     topicFilterQuery = '';
     showAllTopics = false;
     selectedSessionSize = 10;
+    issuedQuizCertId = undefined;
+    lastQuizCertPayload = null;
 
     const topicSelection = document.getElementById('studyQuizTopicSelection');
     const topicsGrid = document.getElementById('studyQuizTopicsGrid');
@@ -102,6 +114,8 @@ export async function initQuiz(): Promise<void> {
     const retryQuizBtn = document.getElementById('retryQuizBtn');
     const newTopicBtn = document.getElementById('newTopicBtn');
     const shareResultBtn = document.getElementById('shareResultBtn');
+    const quizCertAction = document.getElementById('quizCertAction');
+    const btnClaimQuizCertificate = document.getElementById('btnClaimQuizCertificate');
     const quizExitConfirmModal = document.getElementById('quizExitConfirmModal');
     const btnCancelQuizExit = document.getElementById('btnCancelQuizExit');
     const btnConfirmQuizExit = document.getElementById('btnConfirmQuizExit');
@@ -465,6 +479,9 @@ export async function initQuiz(): Promise<void> {
         currentQuestionIndex = 0;
         userAnswers = new Array(currentQuizQuestions.length).fill(null);
         isQuizActive = true;
+        issuedQuizCertId = undefined;
+        lastQuizCertPayload = null;
+        if (quizCertAction) quizCertAction.hidden = true;
 
         if (topicSelection) topicSelection.style.display = 'none';
         if (studyInterface) studyInterface.style.display = 'none';
@@ -723,6 +740,30 @@ export async function initQuiz(): Promise<void> {
         const answersAsNumbers = userAnswers.map((a) => a ?? -1);
         const { score, total, title, description, details } = evaluateQuiz(currentQuizQuestions, answersAsNumbers);
 
+        const matchedTopic = topicCatalog.find((t) => t.name === currentTopic);
+        recordQuizAttempt({
+            topicSlug: matchedTopic?.slug || '',
+            topicName: currentTopic || 'Tổng hợp',
+            score,
+            total,
+            durationSeconds: timeElapsedSeconds
+        });
+
+        issuedQuizCertId = undefined;
+        const percent = total > 0 ? Math.round((score / total) * 100) : 0;
+        const canAwardCert = shouldAwardQuizCertificate(score, total);
+        lastQuizCertPayload = canAwardCert
+            ? {
+                topicName: currentTopic || 'Tổng hợp',
+                score,
+                total,
+                percent
+            }
+            : null;
+        if (quizCertAction) {
+            quizCertAction.hidden = !canAwardCert;
+        }
+
         if (quizInterface) quizInterface.style.display = 'none';
         if (quizResult) quizResult.style.display = 'block';
 
@@ -778,6 +819,27 @@ export async function initQuiz(): Promise<void> {
 
             resultDetails.appendChild(fragment);
         }
+    }
+
+    if (btnClaimQuizCertificate) {
+        btnClaimQuizCertificate.addEventListener('click', () => {
+            if (!lastQuizCertPayload) return;
+            const studentName = getLocalLearnerProfile().displayName;
+            const certId = showCertificateModal({
+                studentName,
+                gameTitle: lastQuizCertPayload.topicName,
+                score: lastQuizCertPayload.score,
+                level: 1,
+                sourceType: 'quiz',
+                totalQuestions: lastQuizCertPayload.total,
+                percent: lastQuizCertPayload.percent,
+                id: issuedQuizCertId,
+                persist: !issuedQuizCertId
+            });
+            if (!issuedQuizCertId && certId) {
+                issuedQuizCertId = certId;
+            }
+        });
     }
 
     if (retryQuizBtn) {

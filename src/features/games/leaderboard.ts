@@ -2,6 +2,7 @@ import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { getRawStorageItem, getStorageItem, setStorageItem } from '@/services/storage.service';
 import { soundEffects } from './sound-effects';
 import { getSavedCertificates, showCertificateModal, type CertificateRecord } from './certificate';
+import { getLocalLearnerProfile, scheduleLearnerCloudSync } from '@/services/learner-sync.service';
 import { createLucideIconElement } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 
@@ -102,6 +103,7 @@ export function recordGameScore(
     }
 
     saveAllUsers(users);
+    scheduleLearnerCloudSync('game');
 }
 
 export function getLeaderboard(): LeaderboardEntry[] {
@@ -140,7 +142,15 @@ export function getUserBadges(): BadgeRecord[] {
         ? user.gamesCompleted
         : (totalScore > 0 ? gamesPlayed : 0);
     const level = user.level || 1;
-    const userCertCount = getSavedCertificates().filter(c => c.studentName === currentUsername).length;
+    const learnerName = getLocalLearnerProfile().displayName.normalize('NFC').trim().toLowerCase();
+    const activeNames = new Set<string>([
+        currentUsername.normalize('NFC').trim().toLowerCase(),
+        learnerName
+    ]);
+    const userCertCount = getSavedCertificates().filter((c) => {
+        const owner = (c.studentName || '').normalize('NFC').trim().toLowerCase();
+        return activeNames.has(owner);
+    }).length;
 
     return [
         {
@@ -497,7 +507,13 @@ function renderCertificateCardsGrid(grid: HTMLElement, certificates: Certificate
 
         const meta = document.createElement('div');
         meta.className = 'cert-card-meta';
-        meta.textContent = `Level ${c.level} • ${c.score} điểm`;
+        if (c.sourceType === 'quiz') {
+            const total = typeof c.totalQuestions === 'number' && c.totalQuestions > 0 ? c.totalQuestions : Math.max(1, c.score);
+            const pct = typeof c.percent === 'number' ? Math.round(c.percent) : Math.round((c.score / total) * 100);
+            meta.textContent = `Trắc nghiệm • ${c.score}/${total} (${pct}%)`;
+        } else {
+            meta.textContent = `Level ${c.level} • ${c.score} điểm`;
+        }
 
         const date = document.createElement('div');
         date.className = 'cert-card-date';
@@ -574,7 +590,11 @@ export function showCertificatesModal(): void {
                     level: cert.level,
                     id: cert.id,
                     date: cert.date,
-                    persist: false
+                    persist: false,
+                    sourceType: cert.sourceType,
+                    certCode: cert.certCode,
+                    totalQuestions: cert.totalQuestions,
+                    percent: cert.percent
                 });
             }
         });

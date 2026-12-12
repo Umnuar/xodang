@@ -1,6 +1,7 @@
 import '@/styles/features/games.css';
 import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
-import { getRawStorageItem, setRawStorageItem } from '@/services/storage.service';
+import { getRawStorageItem } from '@/services/storage.service';
+import { getLocalLearnerProfile, updateLocalLearnerDisplayName } from '@/services/learner-sync.service';
 import { getAudioUrl } from '@/services/offline-sync.service';
 import { showToast } from '@/components/toast';
 import { eventBus } from '@/utils/event-bus';
@@ -79,7 +80,7 @@ export function initGames(): void {
     const section = document.getElementById('game');
     if (!section) return;
 
-    const currentUser = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || DEFAULT_USER_NAME;
+    const currentUser = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || getLocalLearnerProfile().displayName || DEFAULT_USER_NAME;
     const userEl = section.querySelector('#gameCurrentUserName');
     if (userEl) userEl.textContent = currentUser;
 
@@ -90,7 +91,7 @@ export function initGames(): void {
 
     if (editNameBtn && nameForm && nameInput) {
         editNameBtn.addEventListener('click', () => {
-            const latestName = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || DEFAULT_USER_NAME;
+            const latestName = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || getLocalLearnerProfile().displayName || DEFAULT_USER_NAME;
             nameInput.value = latestName;
             nameForm.hidden = false;
             nameInput.focus();
@@ -105,8 +106,8 @@ export function initGames(): void {
                 nameInput.focus();
                 return;
             }
-            setRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER, trimmed);
-            if (userEl) userEl.textContent = trimmed;
+            const updatedProfile = updateLocalLearnerDisplayName(trimmed);
+            if (userEl) userEl.textContent = updatedProfile.displayName;
             nameForm.hidden = true;
             editNameBtn.focus();
             showToast('Đã cập nhật tên người chơi.', 'success');
@@ -202,7 +203,7 @@ export function initGames(): void {
         }
 
         if (target.closest('#btnGetCertificate')) {
-            const studentName = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || DEFAULT_USER_NAME;
+            const studentName = getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || getLocalLearnerProfile().displayName || DEFAULT_USER_NAME;
             const title = currentGameId ? GAME_TITLES[currentGameId] : 'Trò chơi Xơ Đăng';
             const certId = showCertificateModal({
                 studentName,

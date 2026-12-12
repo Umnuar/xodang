@@ -1,5 +1,6 @@
 import type { QuizQuestion, QuizTopicSummary } from '@/services/quiz.service';
 import { loadStudyProgress, saveStudyProgress } from '@/services/storage.service';
+import { scheduleLearnerCloudSync } from '@/services/learner-sync.service';
 import { getLucideIcon } from '@/utils/icons';
 
 export interface StudyCard {
@@ -58,6 +59,7 @@ export class FlashcardManager {
 
         if (anyMigrated) {
             saveStudyProgress(this.allTopicProgress);
+            scheduleLearnerCloudSync('flashcard');
         }
 
         this.updateOverallProgress();
@@ -165,6 +167,7 @@ export class FlashcardManager {
                 this.allTopicProgress.delete(topic);
             }
             saveStudyProgress(this.allTopicProgress);
+            scheduleLearnerCloudSync('flashcard');
         }
 
         this.updateCardDisplay();
@@ -247,6 +250,7 @@ export class FlashcardManager {
 
             this.allTopicProgress.set(this.currentTopic, new Set(this.studiedCards));
             saveStudyProgress(this.allTopicProgress);
+            scheduleLearnerCloudSync('flashcard');
 
             this.updateProgress();
         }

@@ -13,6 +13,8 @@ import { STORAGE_KEYS } from '@/shared/constants/storage-keys';
 import { initOfflineIndicator } from '@/components/offline-indicator';
 import { showToast } from '@/components/toast';
 import { getLucideIcon } from '@/utils/icons';
+import { isLearnerAuthenticated } from '@/services/learner-auth.service';
+import { syncLearnerDataNow } from '@/services/learner-sync.service';
 
 const VALID_GAME_IDS = new Set<GameId>(['game1', 'game2', 'game3', 'game4']);
 const DICT_DEEP_LINK_TIMEOUT_MS = 2500;
@@ -67,6 +69,10 @@ export async function bootstrapGamesApp(): Promise<void> {
                 </a>
                 <div class="games-portal-actions">
                     <span id="gamesVocabStatus" class="games-vocab-pill">Kho từ mặc định</span>
+                    <a href="./index.html#profile" class="games-theme-toggle-btn" aria-label="Hồ sơ học viên">
+                        ${getLucideIcon('user', 'lucide-icon', 16)}
+                        <span class="theme-label">Hồ sơ</span>
+                    </a>
                     <button type="button" id="gamesThemeToggle" class="games-theme-toggle-btn" aria-label="Chuyển chế độ sáng tối" aria-pressed="false" title="Chuyển chế độ giao diện">
                         ${getLucideIcon('moon', 'lucide-icon theme-icon', 16)}
                         <span class="theme-label">Chế độ tối</span>
@@ -103,6 +109,10 @@ export async function bootstrapGamesApp(): Promise<void> {
 
     initOfflineIndicator();
     initGames();
+
+    if (isLearnerAuthenticated() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void syncLearnerDataNow().catch(() => {});
+    }
 
     if ('serviceWorker' in navigator) {
         const registerSw = () => {
