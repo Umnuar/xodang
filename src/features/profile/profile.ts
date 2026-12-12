@@ -212,6 +212,9 @@ function renderCertificates(section: HTMLElement, certs: UnifiedCertificateRecor
         viewBtn.className = 'profile-btn profile-btn-primary profile-btn-sm';
         viewBtn.textContent = 'Xem & Tải PNG';
         viewBtn.addEventListener('click', () => {
+            const totalQuestions =
+                typeof cert.metadata?.totalQuestions === 'number' ? cert.metadata.totalQuestions : undefined;
+            const percent = typeof cert.metadata?.percent === 'number' ? cert.metadata.percent : undefined;
             showCertificateModal({
                 studentName: cert.studentName,
                 gameTitle: cert.title,
@@ -219,6 +222,10 @@ function renderCertificates(section: HTMLElement, certs: UnifiedCertificateRecor
                 level: cert.level,
                 date: cert.date,
                 id: cert.id,
+                sourceType: cert.sourceType,
+                certCode: cert.certCode,
+                ...(totalQuestions !== undefined ? { totalQuestions } : {}),
+                ...(percent !== undefined ? { percent } : {}),
                 persist: false
             });
         });
