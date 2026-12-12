@@ -3,6 +3,8 @@ import { getStorageItem, setStorageItem } from '@/services/storage.service';
 import { soundEffects } from './sound-effects';
 import { getLucideIcon } from '@/utils/icons';
 import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
+import { formatCertificateCode } from '@/services/learner-merge';
+import { scheduleLearnerCloudSync } from '@/services/learner-sync.service';
 
 export interface CertificateRecord {
     id: string;
@@ -12,6 +14,10 @@ export interface CertificateRecord {
     level: number;
     date: string;
     timestamp: number;
+    sourceType?: 'game' | 'quiz';
+    certCode?: string;
+    totalQuestions?: number;
+    percent?: number;
 }
 
 export interface CertificateRenderOptions {
@@ -22,6 +28,10 @@ export interface CertificateRenderOptions {
     date?: string;
     id?: string;
     scale?: number;
+    sourceType?: 'game' | 'quiz';
+    certCode?: string;
+    totalQuestions?: number;
+    percent?: number;
 }
 
 let activeCertificateCanvas: HTMLCanvasElement | null = null;
@@ -34,13 +44,19 @@ export function getSavedCertificates(): CertificateRecord[] {
 
 export function saveCertificate(cert: Omit<CertificateRecord, 'id' | 'timestamp'>): CertificateRecord {
     const list = getSavedCertificates();
+    const id = `cert_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const sourceType: 'game' | 'quiz' = cert.sourceType === 'quiz' ? 'quiz' : 'game';
+    const certCode = formatCertificateCode(cert.certCode || id);
     const newCert: CertificateRecord = {
         ...cert,
-        id: `cert_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        timestamp: Date.now()
+        id,
+        timestamp: Date.now(),
+        sourceType,
+        certCode
     };
     list.unshift(newCert);
     setStorageItem(STORAGE_KEYS.GAME_CERTIFICATES, list);
+    scheduleLearnerCloudSync('certificate');
     return newCert;
 }
 
@@ -76,8 +92,9 @@ function paintCertificateCanvas(canvas: HTMLCanvasElement, options: CertificateR
     ctx.scale(scale, scale);
 
     const { studentName, gameTitle, score, level } = options;
+    const isQuiz = options.sourceType === 'quiz';
     const dateStr = options.date || new Date().toLocaleDateString('vi-VN');
-    const serialSuffix = (options.id || String(Date.now())).slice(-6).toUpperCase();
+    const certCode = formatCertificateCode(options.certCode || options.id || String(Date.now()));
     const fontFamily = '"Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif';
 
     ctx.fillStyle = '#fbfbfa';
@@ -100,12 +117,22 @@ function paintCertificateCanvas(canvas: HTMLCanvasElement, options: CertificateR
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#1c1917';
-    ctx.font = `700 30px ${fontFamily}`;
-    ctx.fillText('GIẤY CHỨNG NHẬN HOÀN THÀNH', 400, 142, 680);
+    ctx.font = isQuiz ? `700 26px ${fontFamily}` : `700 30px ${fontFamily}`;
+    ctx.fillText(
+        isQuiz ? 'GIẤY CHỨNG NHẬN HOÀN THÀNH BÀI KIỂM TRA' : 'GIẤY CHỨNG NHẬN HOÀN THÀNH',
+        400,
+        142,
+        680
+    );
 
     ctx.fillStyle = '#1e7e48';
     ctx.font = `600 17px ${fontFamily}`;
-    ctx.fillText('KHÔNG GIAN TRÒ CHƠI HỌC TIẾNG XƠ ĐĂNG', 400, 176, 680);
+    ctx.fillText(
+        isQuiz ? 'HỆ THỐNG ÔN TẬP & TRẮC NGHIỆM TIẾNG XƠ ĐĂNG' : 'KHÔNG GIAN TRÒ CHƠI HỌC TIẾNG XƠ ĐĂNG',
+        400,
+        176,
+        680
+    );
 
     ctx.strokeStyle = '#d6d3d1';
     ctx.lineWidth = 2;
@@ -124,7 +151,14 @@ function paintCertificateCanvas(canvas: HTMLCanvasElement, options: CertificateR
 
     ctx.fillStyle = '#1c1917';
     ctx.font = `400 18px ${fontFamily}`;
-    ctx.fillText('Đã xuất sắc vượt qua các thử thách từ vựng trong trò chơi:', 400, 344, 680);
+    ctx.fillText(
+        isQuiz
+            ? 'Đã xuất sắc hoàn thành bài kiểm tra trắc nghiệm chủ đề:'
+            : 'Đã xuất sắc vượt qua các thử thách từ vựng trong trò chơi:',
+        400,
+        344,
+        680
+    );
 
     ctx.fillStyle = '#1e7e48';
     ctx.font = `700 24px ${fontFamily}`;
@@ -139,7 +173,19 @@ function paintCertificateCanvas(canvas: HTMLCanvasElement, options: CertificateR
 
     ctx.fillStyle = '#1c1917';
     ctx.font = `700 16px ${fontFamily}`;
-    ctx.fillText(`Cấp độ: ${level}    |    Tổng điểm: ${score}`, 400, 448, 350);
+    if (isQuiz) {
+        const safeTotal =
+            typeof options.totalQuestions === 'number' && Number.isFinite(options.totalQuestions) && options.totalQuestions > 0
+                ? Math.floor(options.totalQuestions)
+                : Math.max(1, score);
+        const safePercent =
+            typeof options.percent === 'number' && Number.isFinite(options.percent)
+                ? Math.max(0, Math.min(100, Math.round(options.percent)))
+                : Math.round((score / safeTotal) * 100);
+        ctx.fillText(`Điểm: ${score}/${safeTotal} (${safePercent}%)`, 400, 448, 350);
+    } else {
+        ctx.fillText(`Cấp độ: ${level}    |    Tổng điểm: ${score}`, 400, 448, 350);
+    }
 
     drawRedSeal(ctx, 668, 476, fontFamily);
 
@@ -147,7 +193,7 @@ function paintCertificateCanvas(canvas: HTMLCanvasElement, options: CertificateR
     ctx.font = `500 14px ${fontFamily}`;
     ctx.textAlign = 'left';
     ctx.fillText(`Ngày cấp: ${dateStr}`, 60, 522, 340);
-    ctx.fillText(`Số hiệu: XEDANG-EDU-${serialSuffix}`, 60, 544, 340);
+    ctx.fillText(`Số hiệu: ${certCode}`, 60, 544, 340);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#1c1917';
@@ -280,9 +326,15 @@ export function showCertificateModal(options: {
     id?: string;
     date?: string;
     persist?: boolean;
+    sourceType?: 'game' | 'quiz';
+    certCode?: string;
+    totalQuestions?: number;
+    percent?: number;
 }): string | undefined {
     const certDate = options.date || new Date().toLocaleDateString('vi-VN');
+    const sourceType: 'game' | 'quiz' = options.sourceType === 'quiz' ? 'quiz' : 'game';
     let certId = options.id;
+    let certCode = options.certCode;
     const shouldPersist = options.persist !== false;
 
     if (shouldPersist) {
@@ -291,10 +343,17 @@ export function showCertificateModal(options: {
             gameTitle: options.gameTitle,
             score: options.score,
             level: options.level,
-            date: certDate
+            date: certDate,
+            sourceType,
+            ...(options.certCode ? { certCode: options.certCode } : {}),
+            ...(options.totalQuestions !== undefined ? { totalQuestions: options.totalQuestions } : {}),
+            ...(options.percent !== undefined ? { percent: options.percent } : {})
         });
         certId = saved.id;
+        certCode = saved.certCode;
         soundEffects.levelUp();
+    } else if (!certCode && certId) {
+        certCode = formatCertificateCode(certId);
     }
 
     let modal = document.getElementById('certificateModal');
@@ -335,6 +394,13 @@ export function showCertificateModal(options: {
         });
     }
 
+    const headingEl = modal.querySelector('#certModalHeading');
+    if (headingEl) {
+        headingEl.innerHTML = `${getLucideIcon('award', 'lucide-icon', 20)} ${
+            sourceType === 'quiz' ? 'Giấy Chứng Nhận Hoàn Thành Bài Kiểm Tra' : 'Giấy Chứng Nhận Tốt Nghiệp'
+        }`;
+    }
+
     const container = modal.querySelector('#certCanvasContainer');
     if (container) {
         container.replaceChildren();
@@ -345,7 +411,11 @@ export function showCertificateModal(options: {
             level: options.level,
             date: certDate,
             id: certId,
-            scale: 2
+            scale: 2,
+            sourceType,
+            certCode,
+            totalQuestions: options.totalQuestions,
+            percent: options.percent
         };
         const canvas = renderCertificateCanvas(renderOptions);
         canvas.style.maxWidth = '100%';
