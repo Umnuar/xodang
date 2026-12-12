@@ -7,6 +7,7 @@ import {
     fetchWithTimeout,
     getSupabaseBaseConfig,
     humanizeSupabaseError,
+    isMissingTableResponse,
     isSafeAudioStoragePath,
     isSupabaseConfigured,
     parseContentRangeTotal,
@@ -1369,4 +1370,201 @@ export async function fetchSupabaseKwicDecisions(): Promise<SupabaseKwicDecision
         'kwic_decisions?select=*&order=stt.asc'
     );
     return Array.isArray(rows) ? rows : [];
+}
+
+export interface SupabaseLearnerSummaryRow {
+    user_id: string;
+    display_name: string;
+    email_masked: string;
+    updated_at: string;
+    last_synced_at: string | null;
+}
+
+export interface SupabaseLearnerCertificateAdminRow {
+    id: string;
+    cert_code: string;
+    source_type: 'game' | 'quiz';
+    title: string;
+    student_name: string;
+    score: number;
+    level: number;
+    issued_date: string;
+    issued_at: string;
+}
+
+export function maskEmailForAdmin(email: string | null | undefined): string {
+    const clean = (email || '').trim();
+    if (!clean) return '';
+    const atIndex = clean.indexOf('@');
+    if (atIndex <= 0 || atIndex === clean.length - 1) {
+        return `${clean[0]}***`;
+    }
+    const local = clean.slice(0, atIndex);
+    const domain = clean.slice(atIndex + 1);
+    return `${local[0]}***@${domain}`;
+}
+
+async function fetchAdminRangePage<TRaw>(
+    tableName: string,
+    queryParts: string[],
+    page: number,
+    pageSize: number,
+    fallbackError: string
+): Promise<{ rows: TRaw[]; total: number; schemaMissing?: boolean }> {
+    const { url, anonKey } = getSupabaseBaseConfig();
+    if (!url || !anonKey) {
+        throw new Error('Chưa cấu hình kết nối máy chủ dữ liệu trực tuyến.');
+    }
+    const token = await getAdminBearerToken();
+    const safePageSize = Math.max(1, Math.min(100, Math.floor(pageSize || 40)));
+    const safePage = Math.max(1, Math.floor(page || 1));
+    const start = (safePage - 1) * safePageSize;
+    const end = start + safePageSize - 1;
+
+    let res: Response;
+    try {
+        res = await fetchWithTimeout(
+            `${url}/rest/v1/${tableName}?${queryParts.join('&')}`,
+            {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${token}`,
+                    Range: `${start}-${end}`,
+                    Prefer: 'count=exact'
+                }
+            },
+            APP_CONFIG.REQUEST_TIMEOUT_MS
+        );
+    } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : '';
+        throw new Error(humanizeSupabaseError(raw, 0, fallbackError));
+    }
+
+    const headerTotal = parseContentRangeTotal(res.headers?.get?.('content-range') ?? null);
+    if (res.status === 416) {
+        return { rows: [], total: headerTotal ?? 0 };
+    }
+
+    if (!res.ok) {
+        if (res.status === 401 && getStoredAdminSession()?.accessToken === token) {
+            saveAdminSession(null);
+        }
+        const bodyText = await res.clone().text().catch(() => '');
+        if (isMissingTableResponse(res.status, bodyText, tableName)) {
+            return { rows: [], total: 0, schemaMissing: true };
+        }
+        const msg = await parseErrorMessage(res, fallbackError);
+        throw new Error(msg);
+    }
+
+    const text = await res.text();
+    const parsed = text ? (JSON.parse(text) as TRaw[]) : [];
+    const rows = Array.isArray(parsed) ? parsed : [];
+    return {
+        rows,
+        total: headerTotal ?? rows.length
+    };
+}
+
+export async function fetchSupabaseLearnersPage(params: {
+    page: number;
+    pageSize: number;
+    search?: string;
+}): Promise<{ rows: SupabaseLearnerSummaryRow[]; total: number; schemaMissing?: boolean }> {
+    const queryParts: string[] = [
+        'select=user_id,display_name,email,updated_at,last_synced_at',
+        'order=last_synced_at.desc.nullslast,updated_at.desc'
+    ];
+    const cleanSearch = sanitizePostgrestPattern(params.search || '');
+    if (cleanSearch) {
+        const pattern = encodeURIComponent(`*${cleanSearch}*`);
+        queryParts.push(`or=(display_name.ilike.${pattern},email.ilike.${pattern})`);
+    }
+
+    const res = await fetchAdminRangePage<{
+        user_id?: string;
+        display_name?: string;
+        email?: string;
+        updated_at?: string;
+        last_synced_at?: string | null;
+    }>(
+        'learner_profiles',
+        queryParts,
+        params.page,
+        params.pageSize,
+        'Không thể tải danh sách học viên từ máy chủ.'
+    );
+
+    if (res.schemaMissing) {
+        return { rows: [], total: 0, schemaMissing: true };
+    }
+
+    return {
+        rows: res.rows.map((row) => ({
+            user_id: String(row.user_id || ''),
+            display_name: String(row.display_name || ''),
+            email_masked: maskEmailForAdmin(row.email),
+            updated_at: String(row.updated_at || ''),
+            last_synced_at: row.last_synced_at ?? null
+        })),
+        total: res.total
+    };
+}
+
+export async function fetchSupabaseLearnerCertificatesPage(params: {
+    page: number;
+    pageSize: number;
+    search?: string;
+    sourceType?: 'ALL' | 'game' | 'quiz';
+}): Promise<{ rows: SupabaseLearnerCertificateAdminRow[]; total: number; schemaMissing?: boolean }> {
+    const queryParts: string[] = [
+        'select=id,cert_code,source_type,title,student_name,score,level,issued_date,issued_at',
+        'order=issued_at.desc,id.desc'
+    ];
+    if (params.sourceType === 'game' || params.sourceType === 'quiz') {
+        queryParts.push(`source_type=eq.${params.sourceType}`);
+    }
+    const cleanSearch = sanitizePostgrestPattern(params.search || '');
+    if (cleanSearch) {
+        const pattern = encodeURIComponent(`*${cleanSearch}*`);
+        queryParts.push(`or=(cert_code.ilike.${pattern},student_name.ilike.${pattern},title.ilike.${pattern})`);
+    }
+
+    const res = await fetchAdminRangePage<{
+        id?: string;
+        cert_code?: string;
+        source_type?: string;
+        title?: string;
+        student_name?: string;
+        score?: number;
+        level?: number;
+        issued_date?: string;
+        issued_at?: string;
+    }>(
+        'learner_certificates',
+        queryParts,
+        params.page,
+        params.pageSize,
+        'Không thể tải danh sách chứng chỉ từ máy chủ.'
+    );
+
+    if (res.schemaMissing) {
+        return { rows: [], total: 0, schemaMissing: true };
+    }
+
+    return {
+        rows: res.rows.map((row) => ({
+            id: String(row.id || ''),
+            cert_code: String(row.cert_code || ''),
+            source_type: row.source_type === 'quiz' ? 'quiz' : 'game',
+            title: String(row.title || ''),
+            student_name: String(row.student_name || ''),
+            score: Number(row.score) || 0,
+            level: Number(row.level) || 1,
+            issued_date: String(row.issued_date || ''),
+            issued_at: String(row.issued_at || '')
+        })),
+        total: res.total
+    };
 }

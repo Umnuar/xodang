@@ -70,6 +70,7 @@ import { renderContributionsTab } from './tabs/contributions-tab';
 import { renderTuDienTab } from './tabs/tudien-tab';
 import { disposeSharedLevelMeterAudioContext } from './tabs/audio-recorder-modal';
 import { renderContentTab } from './tabs/content-tab';
+import { renderLearnersTab } from './tabs/learners-tab';
 
 function createInitialUiState(): DashboardUiState {
     const cloudConfigured = isSupabaseConfigured();
@@ -104,6 +105,10 @@ function createInitialUiState(): DashboardUiState {
         tuDienPage: 1,
         tuDienStudioMode: false,
         dictToolsExpanded: false,
+        learnersSubTab: 'learners',
+        learnersSearch: '',
+        learnersPage: 1,
+        learnersCertFilter: 'ALL',
         playingAudioId: null,
         unlocked: isDashboardEditingAllowed(),
         adminEmail: getCurrentAdminEmail(),
@@ -799,6 +804,9 @@ export async function initDashboard(): Promise<void> {
             }
             return formatNumber((counts?.Tu_Dien ?? 9203) + persisted.addedEntries.length);
         }
+        if (tabId === 'learners') {
+            return state.isCloudMode ? '—' : 'Trên máy';
+        }
         const q = live?.quizTotal ?? counts?.Data_Tracnghiem ?? 0;
         const g = live ? live.gameTotal : (counts?.Game ?? 153);
         const c = live ? live.chatTotal : (counts?.Data_Chat ?? 39);
@@ -884,7 +892,8 @@ export async function initDashboard(): Promise<void> {
             overview: 'Tổng quan',
             contributions: 'Đóng góp',
             dictionary: 'Từ điển',
-            content: 'Nội dung'
+            content: 'Nội dung',
+            learners: 'Học viên'
         };
         for (const nav of DASHBOARD_NAV_ITEMS) {
             const active = state.activeTab === nav.id;
@@ -1203,6 +1212,8 @@ export async function initDashboard(): Promise<void> {
             void renderContributionsTab(mainView, ctx);
         } else if (state.activeTab === 'dictionary') {
             void renderTuDienTab(mainView, ctx);
+        } else if (state.activeTab === 'learners') {
+            void renderLearnersTab(mainView, ctx);
         } else {
             void renderContentTab(mainView, ctx);
         }

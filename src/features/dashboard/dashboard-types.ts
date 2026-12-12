@@ -1,7 +1,9 @@
-export type DashboardTabId = 'overview' | 'contributions' | 'dictionary' | 'content';
+export type DashboardTabId = 'overview' | 'contributions' | 'dictionary' | 'content' | 'learners';
 
 export type DictionarySubTabId = 'entries' | 'p0' | 'kwic';
 export type ContentSubTabId = 'quiz' | 'game' | 'chat';
+export type LearnersSubTabId = 'learners' | 'certificates';
+export type LearnersCertFilter = 'ALL' | 'game' | 'quiz';
 export type ContributionFilterStatus = 'pending' | 'approved' | 'rejected' | 'all';
 export type EntryKindValue = 'word' | 'phrase' | 'sentence';
 export type EntryKindFilter = 'ALL' | EntryKindValue;
@@ -276,6 +278,10 @@ export interface DashboardUiState {
     tuDienPage: number;
     tuDienStudioMode: boolean;
     dictToolsExpanded: boolean;
+    learnersSubTab: LearnersSubTabId;
+    learnersSearch: string;
+    learnersPage: number;
+    learnersCertFilter: LearnersCertFilter;
     playingAudioId: string | null;
     unlocked: boolean;
     adminEmail: string | null;

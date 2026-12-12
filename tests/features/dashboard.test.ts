@@ -341,7 +341,7 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         recordVisibleDom();
 
         const navCount = dashboardEl.querySelectorAll('.dash-rail-item').length;
-        expect(navCount).toBe(4);
+        expect(navCount).toBe(5);
 
         const themeBtn = document.getElementById('dashThemeToggle') as HTMLButtonElement | null;
         expect(themeBtn).not.toBeNull();
@@ -960,7 +960,7 @@ describe('4-Tab Admin Dashboard & Security Refactor Tests', () => {
         const dashboardEl = document.getElementById('dashboard')!;
 
         expect(dashboardEl.querySelector('.dash-quick-actions')).not.toBeNull();
-        expect(dashboardEl.querySelectorAll('.dash-mobile-nav-item').length).toBe(4);
+        expect(dashboardEl.querySelectorAll('.dash-mobile-nav-item').length).toBe(5);
         expect(dashboardEl.querySelector('.dash-health-panel')).not.toBeNull();
         expect(dashboardEl.querySelector('.dash-activity-panel')).not.toBeNull();
 

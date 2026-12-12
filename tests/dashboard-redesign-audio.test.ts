@@ -868,7 +868,7 @@ describe('Thread 4 — Dashboard Redesign & Direct Entry Voice Recording', () =>
 
         // Every nav item & back link has a tooltip title for collapsed icon-only hover
         const railItems = Array.from(dashboardEl.querySelectorAll<HTMLButtonElement>('.dash-rail-item'));
-        expect(railItems.length).toBe(4);
+        expect(railItems.length).toBe(5);
         for (const item of railItems) {
             expect(item.title.trim().length).toBeGreaterThan(0);
         }

@@ -141,7 +141,8 @@ export const DASHBOARD_NAV_ITEMS: Array<{
     { id: 'overview', label: 'Tổng quan', icon: 'bar-chart-2' },
     { id: 'contributions', label: 'Đóng góp cộng đồng', icon: 'inbox' },
     { id: 'dictionary', label: 'Kho từ điển', icon: 'book-open' },
-    { id: 'content', label: 'Ôn tập & Nội dung', icon: 'sliders' }
+    { id: 'content', label: 'Ôn tập & Nội dung', icon: 'sliders' },
+    { id: 'learners', label: 'Học viên & Chứng chỉ', icon: 'users' }
 ];
 
 export function formatFriendlySource(code: string): string {
