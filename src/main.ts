@@ -15,8 +15,10 @@ import { initOnboarding } from './features/onboarding/onboarding';
 import { initHome } from './features/home/home';
 import { router } from './router';
 import { flushContributionOutbox } from './services/contribution-outbox.service';
+import { getRawStorageItem } from './services/storage.service';
+import { STORAGE_KEYS } from './shared/constants/storage-keys';
 
-const LAZY_ROUTES = new Set<string>(['contribute', 'quiz', 'dashboard']);
+const LAZY_ROUTES = new Set<string>(['contribute', 'quiz', 'profile', 'dashboard']);
 const loadedRoutes = new Set<string>(['home']);
 const routeLoaders = new Map<string, Promise<void>>();
 let chatLoaded = false;
@@ -63,7 +65,7 @@ function buildStandaloneGamesUrl(): string {
 
 function getNormalizedInitialRoute(): string {
     const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
-    const hash = raw === 'admin' ? 'dashboard' : raw;
+    const hash = raw === 'admin' ? 'dashboard' : raw === 'account' ? 'profile' : raw;
     return LAZY_ROUTES.has(hash) ? hash : 'home';
 }
 
@@ -109,6 +111,16 @@ async function ensureRouteLoaded(route: string, epoch: number): Promise<void> {
             await initQuiz();
             if (epoch !== bootstrapEpoch) return;
             loadedRoutes.add('quiz');
+        } else if (route === 'profile') {
+            const [{ default: html }, { initProfile }] = await Promise.all([
+                import('./features/profile/profile.html?raw'),
+                import('./features/profile/profile')
+            ]);
+            if (epoch !== bootstrapEpoch) return;
+            mountRouteSection('profile', html);
+            await initProfile();
+            if (epoch !== bootstrapEpoch) return;
+            loadedRoutes.add('profile');
         } else if (route === 'dashboard') {
             const [{ default: html }, { initDashboard }] = await Promise.all([
                 import('./features/dashboard/dashboard.html?raw'),
@@ -224,6 +236,7 @@ function mountMarkup(): void {
                 ${homeHtml}
                 <section id="contribute" class="container"></section>
                 <section id="quiz" class="container"></section>
+                <section id="profile" class="container"></section>
                 <section id="dashboard" class="container dashboard-container"></section>
             </main>
             ${footerHtml}
@@ -347,11 +360,22 @@ export async function bootstrap(): Promise<void> {
     dismissAppLoading();
     initOnboarding();
 
+    const syncLearnerIfAuthenticated = (): void => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        const rawSession = getRawStorageItem(STORAGE_KEYS.LEARNER_SESSION);
+        if (!rawSession || !rawSession.trim()) return;
+        void import('./services/learner-sync.service')
+            .then(({ syncLearnerDataNow }) => syncLearnerDataNow())
+            .catch(() => {});
+    };
+
     if (navigator.onLine) {
         void flushContributionOutbox().catch(() => {});
+        syncLearnerIfAuthenticated();
     }
     window.addEventListener('online', () => {
         void flushContributionOutbox().catch(() => {});
+        syncLearnerIfAuthenticated();
     });
 }
 

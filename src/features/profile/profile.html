@@ -1,0 +1,210 @@
+<section id="profile" class="container profile-section" aria-label="Hồ sơ học tập">
+    <div class="profile-shell">
+        <header class="profile-hero-card">
+            <div class="profile-identity">
+                <div id="profileAvatar" class="profile-avatar" aria-hidden="true">X</div>
+                <div class="profile-identity-body">
+                    <div class="profile-name-row">
+                        <h1 id="profileDisplayName" class="profile-name">Người học Xơ Đăng</h1>
+                        <button
+                            type="button"
+                            id="btnEditProfileName"
+                            class="profile-icon-btn"
+                            aria-label="Đổi tên hiển thị"
+                            title="Đổi tên hiển thị"
+                        >
+                            <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 20h9"/>
+                                <path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>
+                            </svg>
+                        </button>
+                    </div>
+
+                    <form id="profileNameForm" class="profile-name-form" hidden>
+                        <label for="profileNameInput" class="sr-only">Tên hiển thị</label>
+                        <input
+                            type="text"
+                            id="profileNameInput"
+                            class="profile-input"
+                            maxlength="120"
+                            placeholder="Nhập tên hiển thị của bạn..."
+                            autocomplete="name"
+                        >
+                        <button type="submit" class="profile-btn profile-btn-primary profile-btn-sm">Lưu</button>
+                        <button type="button" id="btnCancelProfileName" class="profile-btn profile-btn-ghost profile-btn-sm">Hủy</button>
+                    </form>
+
+                    <div class="profile-meta-row">
+                        <span id="profileAccountSub" class="profile-account-sub">Chế độ khách — tiến độ lưu trên thiết bị này</span>
+                        <span id="profileSyncBadge" class="profile-sync-pill is-local">Lưu trên máy</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="profile-hero-actions">
+                <button type="button" id="btnProfileOpenAuth" class="profile-btn profile-btn-primary">
+                    <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+                        <circle cx="12" cy="7" r="4"/>
+                    </svg>
+                    <span>Đăng nhập / Đăng ký</span>
+                </button>
+                <button type="button" id="btnProfileSyncNow" class="profile-btn profile-btn-primary" hidden>
+                    <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                        <path d="M21 3v5h-5"/>
+                        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+                        <path d="M8 16H3v5"/>
+                    </svg>
+                    <span>Đồng bộ ngay</span>
+                </button>
+                <button type="button" id="btnProfileSignOut" class="profile-btn profile-btn-ghost" hidden>
+                    <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                        <polyline points="16 17 21 12 16 7"/>
+                        <line x1="21" x2="9" y1="12" y2="12"/>
+                    </svg>
+                    <span>Đăng xuất</span>
+                </button>
+                <div class="profile-backup-group">
+                    <button type="button" id="btnProfileExportBackup" class="profile-btn profile-btn-secondary profile-btn-sm">
+                        <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="7 10 12 15 17 10"/>
+                            <line x1="12" x2="12" y1="15" y2="3"/>
+                        </svg>
+                        <span>Xuất sao lưu JSON</span>
+                    </button>
+                    <button type="button" id="btnProfileImportBackup" class="profile-btn profile-btn-secondary profile-btn-sm">
+                        <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/>
+                            <line x1="12" x2="12" y1="3" y2="15"/>
+                        </svg>
+                        <span>Nhập sao lưu JSON</span>
+                    </button>
+                    <input type="file" id="profileBackupFileInput" accept=".json,application/json" hidden>
+                </div>
+            </div>
+        </header>
+
+        <section class="profile-kpi-grid" aria-label="Tổng quan học tập">
+            <article class="profile-kpi-card">
+                <span class="profile-kpi-label">Chủ đề đã học</span>
+                <strong id="profileKpiTopics" class="profile-kpi-value">0 / 32</strong>
+                <span id="profileKpiTopicsSub" class="profile-kpi-sub">Bắt đầu học thẻ từ vựng</span>
+            </article>
+            <article class="profile-kpi-card">
+                <span class="profile-kpi-label">Thẻ đã thuộc</span>
+                <strong id="profileKpiCards" class="profile-kpi-value">0</strong>
+                <span class="profile-kpi-sub">Tổng thẻ ghi nhớ qua các chủ đề</span>
+            </article>
+            <article class="profile-kpi-card">
+                <span class="profile-kpi-label">Bài kiểm tra đã làm</span>
+                <strong id="profileKpiQuizzes" class="profile-kpi-value">0</strong>
+                <span id="profileKpiQuizBest" class="profile-kpi-sub">Cao nhất: —</span>
+            </article>
+            <article class="profile-kpi-card">
+                <span class="profile-kpi-label">Chứng chỉ đạt được</span>
+                <strong id="profileKpiCerts" class="profile-kpi-value">0</strong>
+                <span class="profile-kpi-sub">Trắc nghiệm (&ge; 80%) &amp; Trò chơi</span>
+            </article>
+        </section>
+
+        <nav class="profile-tabs" role="tablist" aria-label="Các mục trong hồ sơ học tập">
+            <button
+                type="button"
+                id="profileTabProgress"
+                class="profile-tab active"
+                role="tab"
+                data-profile-tab="progress"
+                aria-selected="true"
+                aria-controls="profilePanelProgress"
+            >
+                Tiến độ học
+            </button>
+            <button
+                type="button"
+                id="profileTabCerts"
+                class="profile-tab"
+                role="tab"
+                data-profile-tab="certificates"
+                aria-selected="false"
+                aria-controls="profilePanelCerts"
+                tabindex="-1"
+            >
+                Chứng chỉ của tôi
+            </button>
+            <button
+                type="button"
+                id="profileTabHistory"
+                class="profile-tab"
+                role="tab"
+                data-profile-tab="history"
+                aria-selected="false"
+                aria-controls="profilePanelHistory"
+                tabindex="-1"
+            >
+                Lịch sử &amp; Huy hiệu
+            </button>
+        </nav>
+
+        <section
+            id="profilePanelProgress"
+            class="profile-panel active"
+            role="tabpanel"
+            aria-labelledby="profileTabProgress"
+        >
+            <div class="profile-panel-head">
+                <div>
+                    <h2 class="profile-panel-title">Tiến độ 32 chủ đề từ vựng</h2>
+                    <p class="profile-panel-desc">Theo dõi số thẻ từ đã thuộc ở từng chủ đề ôn tập tiếng Xơ Đăng.</p>
+                </div>
+                <a href="#quiz" class="profile-btn profile-btn-secondary profile-btn-sm">Tiếp tục học</a>
+            </div>
+            <div id="profileTopicsGrid" class="profile-topics-grid"></div>
+        </section>
+
+        <section
+            id="profilePanelCerts"
+            class="profile-panel"
+            role="tabpanel"
+            aria-labelledby="profileTabCerts"
+            hidden
+        >
+            <div class="profile-panel-head">
+                <div>
+                    <h2 class="profile-panel-title">Chứng chỉ của tôi</h2>
+                    <p class="profile-panel-desc">Xem lại và tải ảnh chứng nhận (.PNG) từ các bài kiểm tra và trò chơi.</p>
+                </div>
+                <div id="profileCertFilterBar" class="profile-filter-chips" role="group" aria-label="Lọc loại chứng chỉ">
+                    <button type="button" class="profile-filter-chip active" data-cert-filter="ALL" aria-pressed="true">Tất cả</button>
+                    <button type="button" class="profile-filter-chip" data-cert-filter="quiz" aria-pressed="false">Trắc nghiệm</button>
+                    <button type="button" class="profile-filter-chip" data-cert-filter="game" aria-pressed="false">Trò chơi</button>
+                </div>
+            </div>
+            <div id="profileCertsGrid" class="profile-certs-grid"></div>
+        </section>
+
+        <section
+            id="profilePanelHistory"
+            class="profile-panel"
+            role="tabpanel"
+            aria-labelledby="profileTabHistory"
+            hidden
+        >
+            <div class="profile-history-layout">
+                <div class="profile-subcard">
+                    <h2 class="profile-panel-title">Lịch sử bài kiểm tra gần đây</h2>
+                    <p class="profile-panel-desc">Các lượt hoàn thành trắc nghiệm được lưu tự động để bạn theo dõi sự tiến bộ.</p>
+                    <div id="profileHistoryList" class="profile-history-list"></div>
+                </div>
+                <div class="profile-subcard">
+                    <h2 class="profile-panel-title">Huy hiệu trò chơi</h2>
+                    <p class="profile-panel-desc">Điểm số và thành tích mở khóa trong Không gian Trò chơi Xơ Đăng.</p>
+                    <div id="profileBadgesGrid" class="profile-badges-grid"></div>
+                </div>
+            </div>
+        </section>
+    </div>
+</section>

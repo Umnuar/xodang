@@ -42,6 +42,7 @@ export class HashRouter {
     }
 }
 
-export const router = new HashRouter(['home', 'contribute', 'quiz', 'game', 'dashboard'], 'home', {
-    admin: 'dashboard'
+export const router = new HashRouter(['home', 'contribute', 'quiz', 'game', 'profile', 'dashboard'], 'home', {
+    admin: 'dashboard',
+    account: 'profile'
 });

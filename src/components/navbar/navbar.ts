@@ -5,6 +5,71 @@ import { router } from '@/router';
 import { getLucideIcon } from '@/utils/icons';
 import { openOnboarding } from '@/features/onboarding/onboarding';
 
+let unsubscribeLearnerAuthNav: (() => void) | null = null;
+
+function readStoredLearnerBadgeInfo(): { signedIn: boolean; shortName: string; email: string } {
+    try {
+        const rawSession = getRawStorageItem(STORAGE_KEYS.LEARNER_SESSION);
+        if (!rawSession) return { signedIn: false, shortName: '', email: '' };
+        const session = JSON.parse(rawSession) as { accessToken?: string; email?: string; userId?: string } | null;
+        if (!session || !session.accessToken || !session.userId) {
+            return { signedIn: false, shortName: '', email: '' };
+        }
+        let displayName = '';
+        const rawProfile = getRawStorageItem(STORAGE_KEYS.LEARNER_PROFILE);
+        if (rawProfile) {
+            const parsedProfile = JSON.parse(rawProfile) as { displayName?: string } | null;
+            if (typeof parsedProfile?.displayName === 'string') {
+                displayName = parsedProfile.displayName.trim();
+            }
+        }
+        if (!displayName) {
+            displayName = (getRawStorageItem(STORAGE_KEYS.GAME_CURRENT_USER) || '').trim();
+        }
+        const shortName = displayName
+            ? displayName.split(/\s+/).slice(-1)[0].slice(0, 12)
+            : (session.email || '').split('@')[0].slice(0, 12);
+        return {
+            signedIn: true,
+            shortName,
+            email: session.email || ''
+        };
+    } catch {
+        return { signedIn: false, shortName: '', email: '' };
+    }
+}
+
+export function syncNavbarLearnerBadge(): void {
+    const info = readStoredLearnerBadgeInfo();
+    document.querySelectorAll<HTMLElement>('.nav-profile-link').forEach((link) => {
+        link.classList.toggle('is-signed-in', info.signedIn);
+        const dot = link.querySelector<HTMLElement>('.nav-profile-dot');
+        if (dot) {
+            dot.hidden = !info.signedIn;
+            if (info.signedIn) {
+                dot.style.display = 'inline-block';
+                dot.style.width = '7px';
+                dot.style.height = '7px';
+                dot.style.borderRadius = '999px';
+                dot.style.backgroundColor = 'var(--color-primary, #1e7e48)';
+                dot.style.flexShrink = '0';
+            } else {
+                dot.style.display = 'none';
+            }
+        }
+        const label = link.querySelector<HTMLElement>('.nav-profile-label');
+        if (label) {
+            const isMobileLink = Boolean(link.closest('.mobile-bottom-nav'));
+            label.textContent = info.signedIn && !isMobileLink && info.shortName ? info.shortName : 'Hồ sơ';
+        }
+        const tooltip = info.signedIn
+            ? `Hồ sơ học tập (${info.email || info.shortName})`
+            : 'Hồ sơ học tập';
+        link.setAttribute('title', tooltip);
+        link.setAttribute('aria-label', tooltip);
+    });
+}
+
 function resolveInitialDarkMode(): boolean {
     const stored = getRawStorageItem(STORAGE_KEYS.DARK_MODE);
     if (stored !== null) {
@@ -136,4 +201,10 @@ export function initNavbar(): void {
             applyThemeUI(darkModeToggle, nextDark);
         });
     }
+
+    syncNavbarLearnerBadge();
+    unsubscribeLearnerAuthNav?.();
+    unsubscribeLearnerAuthNav = eventBus.on('learner:auth-change', () => {
+        syncNavbarLearnerBadge();
+    });
 }

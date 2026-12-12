@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { HashRouter } from '@/router';
+import { HashRouter, router as appRouter } from '@/router';
 
 describe('HashRouter (< 40 lines router)', () => {
     let router: HashRouter;
@@ -71,5 +71,16 @@ describe('HashRouter (< 40 lines router)', () => {
 
         router.navigate('game');
         expect(callback).toHaveBeenCalledTimes(3);
+    });
+
+    it('resolves #profile and #account alias on the app router instance', () => {
+        const cb = vi.fn();
+        window.location.hash = '#account';
+        appRouter.init(cb);
+        expect(cb).toHaveBeenLastCalledWith('profile');
+
+        appRouter.navigate('profile');
+        expect(window.location.hash).toBe('#profile');
+        expect(cb).toHaveBeenLastCalledWith('profile');
     });
 });
