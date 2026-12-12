@@ -10,7 +10,11 @@ export const STORAGE_KEYS = {
     GAME_CERTIFICATES: 'xedang_certificates',
     SHEETS_CACHE_PREFIX: 'xedang_sheets_cache_',
     AUDIO_PACK_HASHES: 'xedang_audio_hashes',
-    STT_WASM_READY: 'xedang_stt_wasm_ready'
+    STT_WASM_READY: 'xedang_stt_wasm_ready',
+    LEARNER_SESSION: 'xd_sb_learner_session_v1',
+    LEARNER_PROFILE: 'xd_learner_profile_v1',
+    LEARNER_QUIZ_ATTEMPTS: 'xd_learner_quiz_attempts_v1',
+    LEARNER_SYNC_META: 'xd_learner_sync_meta_v1'
 } as const;
 
 export type StorageKey = typeof STORAGE_KEYS[keyof typeof STORAGE_KEYS];

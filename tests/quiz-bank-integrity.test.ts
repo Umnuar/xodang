@@ -26,6 +26,7 @@ const P0_QA_PATH = path.join(ROOT_DIR, 'public/data/dashboard/p0-qa.json');
 const P0_ONLY_PATH = path.join(ROOT_DIR, 'public/data/dashboard/p0-only.json');
 const SCHEMA_PATH = path.join(ROOT_DIR, 'supabase/schema.sql');
 const MIGRATION_PATH = path.join(ROOT_DIR, 'supabase/migrations/002_functional_schema_restructure.sql');
+const MIGRATION_003_PATH = path.join(ROOT_DIR, 'supabase/migrations/003_learner_profiles_progress_certificates.sql');
 
 interface TopicEntry {
     slug: string;
@@ -404,6 +405,27 @@ describe('Quiz Bank, Standardized Topics & Schema Integrity', () => {
         expect(migrationSql).toContain('on conflict (source_ref) do nothing');
         expect(migrationSql).toContain('public.approve_contribution');
         expect(migrationSql).toContain('public.reject_contribution');
+
+        // Migration 003: 5 additive learner_* tables mirrored into schema.sql with strict RLS
+        const migration003Sql = fs.readFileSync(MIGRATION_003_PATH, 'utf-8');
+        const learnerTables = [
+            'public.learner_profiles',
+            'public.learner_study_progress',
+            'public.learner_quiz_attempts',
+            'public.learner_certificates',
+            'public.learner_game_stats'
+        ];
+        for (const table of learnerTables) {
+            expect(migration003Sql).toContain(`create table if not exists ${table}`);
+            expect(schemaSql).toContain(`create table if not exists ${table}`);
+            expect(migration003Sql).toContain(`alter table ${table} enable row level security`);
+            expect(schemaSql).toContain(`alter table ${table} enable row level security`);
+        }
+        expect(migration003Sql).toContain('revoke all on table');
+        expect(migration003Sql).toContain('using (auth.uid() = user_id)');
+        expect(migration003Sql).toContain('using (public.is_admin())');
+        expect(migration003Sql).toContain('public.set_updated_at()');
+        expect(schemaSql).toContain('public.set_updated_at()');
     });
 });
 
