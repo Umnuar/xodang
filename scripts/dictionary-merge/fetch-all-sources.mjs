@@ -6,8 +6,10 @@ import {
     EXCLUDED_MULTIMEDIA_CATS,
     PURE_XODANG_VOV4_CATEGORIES,
     appendVov4ArticlesJsonl,
+    canonicalizeVov4Category,
     extractArticleIdFromUrl,
     loadExistingVov4Keys,
+    normalizeVov4LegacyEncoding,
     writeCorpusManifest
 } from './vov4-corpus-io.mjs';
 
@@ -127,7 +129,7 @@ export function parseCliArgs(argv) {
         } else if (arg === '--categories' && argv[i + 1]) {
             opts.categories = argv[++i]
                 .split(',')
-                .map((s) => s.trim())
+                .map((s) => canonicalizeVov4Category(s))
                 .filter(Boolean);
         } else if (arg === '--page-start' && argv[i + 1] !== undefined) {
             const parsed = Number(argv[++i]);
@@ -169,27 +171,8 @@ function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function decodeHtmlEntities(text) {
-    return String(text || '')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#0*39;/gi, "'")
-        .replace(/&apos;/gi, "'")
-        .replace(/&rsquo;/gi, '’')
-        .replace(/&lsquo;/gi, '‘')
-        .replace(/&rdquo;/gi, '”')
-        .replace(/&ldquo;/gi, '“')
-        .replace(/&ndash;/gi, '–')
-        .replace(/&mdash;/gi, '—')
-        .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-        .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
-}
-
 function stripTags(html) {
-    return decodeHtmlEntities(
+    return normalizeVov4LegacyEncoding(
         String(html || '')
             .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
             .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
@@ -352,7 +335,7 @@ export function parseVov4Article(html, url, category) {
     return {
         url,
         articleId,
-        category,
+        category: canonicalizeVov4Category(category),
         title,
         date,
         hasAudio,
@@ -616,7 +599,7 @@ export async function crawlVov4Deep(outDir, opts) {
                         totalDiscoveredUrls += 1;
 
                         const linkCatMatch = link.match(/\/xodang\/([^/]+)\//);
-                        const canonicalCat = linkCatMatch?.[1] || slug;
+                        const canonicalCat = canonicalizeVov4Category(linkCatMatch?.[1] || slug);
                         if (opts.pureOnly && EXCLUDED_MULTIMEDIA_CATS.has(canonicalCat)) {
                             continue;
                         }

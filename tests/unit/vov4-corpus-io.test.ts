@@ -6,9 +6,12 @@ import {
     EXCLUDED_MULTIMEDIA_CATS,
     PURE_XODANG_VOV4_CATEGORIES,
     appendVov4ArticlesJsonl,
+    canonicalizeVov4Category,
+    decodeVov4HtmlEntities,
     extractArticleIdFromUrl,
     forEachVov4Article,
     loadExistingVov4Keys,
+    normalizeVov4LegacyEncoding,
     resolveVov4CorpusPath,
     writeCorpusManifest
     // @ts-expect-error -- untyped .mjs script module
@@ -245,6 +248,52 @@ describe('vov4-corpus-io', () => {
         writeCorpusManifest(manifestPath, { ok: true, count: 2 });
         expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8'))).toEqual({ ok: true, count: 2 });
     });
+
+    it('decodes all 44 observed VOV4 HTML4/Latin-1 named entities and numeric entities cleanly', () => {
+        expect(decodeVov4HtmlEntities('Kong pơl&ecirc; L&acirc;m Đồng&hellip;')).toBe(
+            'Kong pơlê Lâm Đồng…'
+        );
+        expect(
+            decodeVov4HtmlEntities(
+                '&Aacute;&aacute;&agrave;&acirc;&atilde;&auml;&Acirc;&Eacute;&eacute;&egrave;&Ecirc;&ecirc;&euml;&Iacute;&iacute;&Igrave;&igrave;&Oacute;&oacute;&ograve;&Ocirc;&ocirc;&otilde;&ouml;&oslash;&Uacute;&uacute;&Ugrave;&ugrave;&uuml;&Yacute;&yacute;&Ntilde;&ntilde;&ccedil;&ETH;&Scaron;&scaron;&frac14;&frac34;&permil;&deg;&ordm;&hellip;'
+            )
+        ).toBe('ÁáàâãäÂÉéèÊêëÍíÌìÓóòÔôõöøÚúÙùüÝýÑñçÐŠš¼¾‰°º…');
+        expect(decodeVov4HtmlEntities('&#x180;&#259;&nbsp;&ndash;&mdash;&ldquo;Xơ Đăng&rdquo;')).toBe(
+            'ƀă –—“Xơ Đăng”'
+        );
+    });
+
+    it('normalizes legacy VOV4 IME encoding while preserving real bracketed expressions', () => {
+        expect(normalizeVov4LegacyEncoding('[a\\ng deăng')).toBe('ƀăng deăng');
+        expect(normalizeVov4LegacyEncoding('tơru\\m')).toBe('tơrŭm');
+        expect(normalizeVov4LegacyEncoding('kơdre\\ng')).toBe('kơdrĕng');
+        expect(normalizeVov4LegacyEncoding('{u&ocirc;n')).toBe('Ƀuôn');
+        expect(normalizeVov4LegacyEncoding('[ă [lêi kơ-[ăn [ĕng K[uôr')).toBe(
+            'ƀă ƀlêi kơ-ƀăn ƀĕng Kƀuôr'
+        );
+        expect(normalizeVov4LegacyEncoding('{ă {ơrô H’{inh')).toBe('Ƀă Ƀơrô H’Ƀinh');
+        expect(normalizeVov4LegacyEncoding('ơ\\ Ơ\\ ư\\ Ư\\ ê\\ Ê\\ ô\\ Ô\\ â\\ Â\\ i\\ o\\')).toBe(
+            'ơ\u0306 Ơ\u0306 ư\u0306 Ư\u0306 ê\u0306 Ê\u0306 ô\u0306 Ô\u0306 â\u0306 Â\u0306 ĭ ŏ'.normalize(
+                'NFC'
+            )
+        );
+        // Must NOT corrupt genuine bracketed captions/notes
+        expect(normalizeVov4LegacyEncoding('[Ảnh minh họa] và {ghi chú}')).toBe(
+            '[Ảnh minh họa] và {ghi chú}'
+        );
+        expect(
+            normalizeVov4LegacyEncoding(
+                'Kon pơl&ecirc; [ă [lêi tơru\\m kơ-[ăn K[uôr [Ảnh minh họa].'
+            )
+        ).toBe('Kon pơlê ƀă ƀlêi tơrŭm kơ-ƀăn Kƀuôr [Ảnh minh họa].');
+    });
+
+    it('canonicalizes legacy chinh-sach category slug -a-reh-oi- to -ba-reh-oi-', () => {
+        expect(
+            canonicalizeVov4Category('troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song')
+        ).toBe('troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song');
+        expect(canonicalizeVov4Category('pei-chiak-nha-nong')).toBe('pei-chiak-nha-nong');
+    });
 });
 
 describe('merge-vov4-shards', () => {
@@ -310,7 +359,7 @@ describe('merge-vov4-shards', () => {
                 hasAudio: false,
                 paragraphs: ['Đoạn sức khỏe.'],
                 sentences: ['Đoạn sức khỏe.'],
-                wordCount: 4
+                wordCount: 3
             }
         ]);
 
@@ -337,7 +386,7 @@ describe('merge-vov4-shards', () => {
         expect(manifest.emptySkipped).toBe(1);
         expect(manifest.excludedMultimediaSkipped).toBe(1);
         expect(manifest.totalSentences).toBe(3);
-        expect(manifest.totalWords).toBe(12);
+        expect(manifest.totalWords).toBe(11);
         expect(manifest.totalWithAudio).toBe(1);
         expect(manifest.earliestDate).toBe('25/12/2024');
         expect(manifest.latestDate).toBe('10/02/2025');
@@ -359,6 +408,49 @@ describe('merge-vov4-shards', () => {
         expect(kept3001?.title).toBe('Bản đầy đủ hơn');
         expect(kept3001?.hasAudio).toBe(true);
         expect(fs.existsSync(path.join(outDir, 'vov4_manifest.json'))).toBe(true);
+    });
+
+    it('normalizes legacy HTML entities, IME text, wordCount, and -a-reh-oi- slug during shard merge', () => {
+        const dir = makeTempDir('merge-normalize');
+        const shardsDir = path.join(dir, 'shards');
+        const outDir = path.join(dir, 'out');
+
+        appendVov4ArticlesJsonl(path.join(shardsDir, 'legacy.jsonl'), [
+            {
+                url: 'https://vov4.vov.vn/xodang/troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song/legacy-8801.vov4',
+                articleId: '8801',
+                category: 'troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song',
+                title: 'Kong pơl&ecirc; {u&ocirc;n [a\\ng deăng',
+                date: '10/05/2017',
+                hasAudio: false,
+                lead: 'Kơdre\\ng tơru\\m [ă [Ảnh minh họa]&hellip;',
+                paragraphs: ['Kong pơl&ecirc;&nbsp;L&acirc;m Đồng tơru\\m kơ-[ăn [Ảnh minh họa].'],
+                sentences: ['Kong pơl&ecirc;&nbsp;L&acirc;m Đồng tơru\\m kơ-[ăn [Ảnh minh họa].'],
+                wordCount: 999
+            }
+        ]);
+
+        const manifest = mergeVov4Shards({ inDir: dir, outDir });
+        expect(manifest.totalArticles).toBe(1);
+        expect(
+            manifest.byCategory['troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song']?.articles
+        ).toBe(1);
+        expect(
+            manifest.byCategory['troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song']
+        ).toBeUndefined();
+
+        const cleaned: Vov4ArticleRecord[] = [];
+        forEachVov4Article(path.join(outDir, 'vov4_corpus.jsonl'), (art: Vov4ArticleRecord) => {
+            cleaned.push(art);
+        });
+        expect(cleaned).toHaveLength(1);
+        expect(cleaned[0].category).toBe('troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song');
+        expect(cleaned[0].title).toBe('Kong pơlê Ƀuôn ƀăng deăng');
+        expect(cleaned[0].lead).toBe('Kơdrĕng tơrŭm ƀă [Ảnh minh họa]…');
+        expect(cleaned[0].paragraphs).toEqual(['Kong pơlê Lâm Đồng tơrŭm kơ-ƀăn [Ảnh minh họa].']);
+        expect(cleaned[0].sentences).toEqual(['Kong pơlê Lâm Đồng tơrŭm kơ-ƀăn [Ảnh minh họa].']);
+        expect(cleaned[0].wordCount).toBe(9);
+        expect(manifest.totalWords).toBe(9);
     });
 });
 
@@ -424,11 +516,14 @@ describe('fetch-all-sources helpers', () => {
         expect(parsed.paragraphs).toEqual(['Kon pơlê pêi chiăk lĕm rơngŏi ƀă kŏ pŭn.']);
 
         const noAudio = parseVov4Article(
-            '<article><h1>Bài chữ</h1><p>Kon pơlê pêi chiăk tơdrăng hngêi.</p></article>',
-            'https://vov4.vov.vn/xodang/pei-chiak-nha-nong/text-42053.vov4',
-            'pei-chiak-nha-nong'
+            '<article><h1>Kong pơl&ecirc; {u&ocirc;n</h1><p>Kon pơl&ecirc; [a\\ng deăng tơru\\m kơdre\\ng [Ảnh minh họa].</p></article>',
+            'https://vov4.vov.vn/xodang/troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song/text-42053.vov4',
+            'troang-mono-pro-xiam-a-reh-oi-chinh-sach-va-cuoc-song'
         );
         expect(noAudio.hasAudio).toBe(false);
+        expect(noAudio.category).toBe('troang-mono-pro-xiam-ba-reh-oi-chinh-sach-va-cuoc-song');
+        expect(noAudio.title).toBe('Kong pơlê Ƀuôn');
+        expect(noAudio.paragraphs).toEqual(['Kon pơlê ƀăng deăng tơrŭm kơdrĕng [Ảnh minh họa].']);
 
         const listHtml = `
             <a href="/xodang/pei-chiak-nha-nong/a-101.vov4">A</a>

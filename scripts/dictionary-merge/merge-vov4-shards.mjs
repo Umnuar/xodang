@@ -5,8 +5,10 @@ import {
     DEFAULT_CORPUS_CACHE_DIR,
     EXCLUDED_MULTIMEDIA_CATS,
     appendVov4ArticlesJsonl,
+    canonicalizeVov4Category,
     extractArticleIdFromUrl,
     forEachVov4Article,
+    normalizeVov4LegacyEncoding,
     writeCorpusManifest
 } from './vov4-corpus-io.mjs';
 
@@ -32,6 +34,35 @@ function formatDateFromIso(isoDate) {
     if (!isoDate) return '';
     const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     return m ? `${m[3]}/${m[2]}/${m[1]}` : isoDate;
+}
+
+function cleanArticleText(text) {
+    return normalizeVov4LegacyEncoding(text || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function normalizeMergedArticle(article) {
+    const category = canonicalizeVov4Category(article.category || 'khac') || 'khac';
+    const title = cleanArticleText(article.title);
+    const lead = cleanArticleText(article.lead);
+    const paragraphs = Array.isArray(article.paragraphs)
+        ? article.paragraphs.map((p) => cleanArticleText(p)).filter(Boolean)
+        : [];
+    const sentences = Array.isArray(article.sentences)
+        ? article.sentences.map((s) => cleanArticleText(s)).filter(Boolean)
+        : [];
+    const wordCount = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
+
+    return {
+        ...article,
+        category,
+        title,
+        lead,
+        paragraphs,
+        sentences,
+        wordCount
+    };
 }
 
 function getArticleQualityScore(article) {
@@ -99,7 +130,7 @@ export function mergeVov4Shards(options = {}) {
         forEachVov4Article(shardPath, (article, recordIdx) => {
             totalInputRecords += 1;
 
-            const category = String(article.category || '').normalize('NFC').trim();
+            const category = canonicalizeVov4Category(article.category);
             if (EXCLUDED_MULTIMEDIA_CATS.has(category)) {
                 excludedMultimediaSkipped += 1;
                 return;
@@ -162,12 +193,13 @@ export function mergeVov4Shards(options = {}) {
             const wantedIndices = winnersPerShard[shardIdx];
             if (wantedIndices.size === 0) continue;
 
-            forEachVov4Article(shardFiles[shardIdx], (article, recordIdx) => {
+            forEachVov4Article(shardFiles[shardIdx], (rawArticle, recordIdx) => {
                 if (!wantedIndices.has(recordIdx)) return;
 
-                const cat = String(article.category || 'khac').normalize('NFC').trim() || 'khac';
-                const sentences = Array.isArray(article.sentences) ? article.sentences.length : 0;
-                const words = Number.isFinite(Number(article.wordCount)) ? Number(article.wordCount) : 0;
+                const article = normalizeMergedArticle(rawArticle);
+                const cat = article.category;
+                const sentences = article.sentences.length;
+                const words = article.wordCount;
                 const hasAudio = Boolean(article.hasAudio);
                 const isoDate = parseSortableDate(article.date);
 
