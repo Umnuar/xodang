@@ -586,15 +586,19 @@ export async function crawlVov4Deep(outDir, opts) {
                     const html = res.buffer.toString('utf8');
                     const rawLinks = extractArticleLinksFromHtml(html);
 
-                    // Keep only main content links (exclude the ~8 sidebar widget links repeated on every page)
+                    // Keep main content links on every page, and include the ~8 pinned newest
+                    // category-header links exactly once on page 0 (they repeat on ?page=1..9999).
                     const pageQueue = [];
                     let newMainLinksOnPage = 0;
 
                     for (const link of rawLinks) {
-                        if (widgetLinkSet.has(link)) continue;
+                        const isWidgetLink = widgetLinkSet.has(link);
+                        if (isWidgetLink && page !== 0) continue;
                         if (catSeenInRun.has(link)) continue;
                         catSeenInRun.add(link);
-                        newMainLinksOnPage += 1;
+                        if (!isWidgetLink) {
+                            newMainLinksOnPage += 1;
+                        }
                         listedUrls += 1;
                         totalDiscoveredUrls += 1;
 
