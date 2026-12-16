@@ -9,8 +9,15 @@ import {
     stripToSkeleton,
     tokenizeXoDang
 } from '../dictionary-audit/normalizer.mjs';
+import { iterateVov4Articles, resolveVov4CorpusPath } from './vov4-phrase-miner.mjs';
 
-const DEFAULT_CACHE_DIR = 'C:\\Users\\umnuar\\.gemini\\antigravity-cli\\brain\\9f2735a4-e6c4-4737-b370-8a5b0d9f7750\\scratch\\audit_corpus';
+const DEFAULT_CACHE_DIR = path.resolve(process.env.VOV4_CACHE_DIR || 'data-cache/vov4');
+const MAX_KWIC_SAMPLES_PER_TOKEN = 5;
+const MAX_COLLOCATIONS_PER_TOKEN = 5;
+const MAX_SURFACE_VARIANTS_PER_TOKEN = 12;
+const DEFAULT_BIGRAM_PRUNE_THRESHOLD = 250_000;
+const DEFAULT_TOKEN_PRUNE_THRESHOLD = 250_000;
+const DEFAULT_PRUNE_BATCH_ARTICLES = 3_000;
 
 const EXCLUDED_MULTIMEDIA_CATS = new Set([
     'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
@@ -410,11 +417,16 @@ function computeKwicRank(sent) {
 }
 
 function pushKwicSample(list, item) {
+    if (list.length >= MAX_KWIC_SAMPLES_PER_TOKEN && item.rank >= list[list.length - 1].rank) {
+        return;
+    }
     const lower = item.sentence.toLowerCase();
     if (list.some((x) => x.sentence.toLowerCase() === lower)) return;
     list.push(item);
     list.sort((a, b) => a.rank - b.rank);
-    if (list.length > 10) list.length = 10;
+    if (list.length > MAX_KWIC_SAMPLES_PER_TOKEN) {
+        list.length = MAX_KWIC_SAMPLES_PER_TOKEN;
+    }
 }
 
 function selectTopVovKwic(samples) {
@@ -435,7 +447,52 @@ function selectTopVovKwic(samples) {
     return chosen;
 }
 
-function processVov4Corpus(vov4CorpusPath, dictIndices) {
+function pushTopCollocation(map, tokKey, candidate) {
+    if (!tokKey) return;
+    let list = map.get(tokKey);
+    if (!list) {
+        map.set(tokKey, [candidate]);
+        return;
+    }
+    if (list.length >= MAX_COLLOCATIONS_PER_TOKEN && candidate.freq <= list[list.length - 1].freq) {
+        return;
+    }
+    if (list.some((x) => x.phrase === candidate.phrase)) return;
+    list.push(candidate);
+    list.sort((a, b) => b.freq - a.freq);
+    if (list.length > MAX_COLLOCATIONS_PER_TOKEN) {
+        list.length = MAX_COLLOCATIONS_PER_TOKEN;
+    }
+}
+
+function pruneCountMap(map, threshold) {
+    for (const [key, count] of map.entries()) {
+        if (count <= 1) {
+            map.delete(key);
+        }
+    }
+    if (map.size > Math.floor(threshold * 1.5)) {
+        for (const [key, count] of map.entries()) {
+            if (count <= 2) {
+                map.delete(key);
+            }
+        }
+    }
+}
+
+function pruneTokenStatsMap(tokenStats, artIdx, pruneBatchArticles, protectedTokenKeys) {
+    for (const [key, rec] of tokenStats.entries()) {
+        if (
+            rec.vovFreq <= 1
+            && (artIdx - rec.lastArtIdx) > pruneBatchArticles
+            && !(protectedTokenKeys && protectedTokenKeys.has(key))
+        ) {
+            tokenStats.delete(key);
+        }
+    }
+}
+
+export function processVov4Corpus(vov4CorpusPath, dictIndices, options = {}) {
     const tokenStats = new Map();
     const bigramCounts = new Map();
     const bigramByToken = new Map();
@@ -446,7 +503,8 @@ function processVov4Corpus(vov4CorpusPath, dictIndices) {
     let pureXodangSentences = 0;
     let pureXodangTokens = 0;
 
-    if (!fs.existsSync(vov4CorpusPath)) {
+    const resolvedCorpusPath = resolveVov4CorpusPath(vov4CorpusPath);
+    if (!resolvedCorpusPath) {
         return {
             tokenStats,
             bigramCounts,
@@ -459,17 +517,26 @@ function processVov4Corpus(vov4CorpusPath, dictIndices) {
         };
     }
 
-    const corpus = JSON.parse(fs.readFileSync(vov4CorpusPath, 'utf8'));
-    const articles = Array.isArray(corpus.articles) ? corpus.articles : [];
-    totalArticlesInCorpus = articles.length;
+    const bigramPruneThreshold = options.bigramPruneThreshold || DEFAULT_BIGRAM_PRUNE_THRESHOLD;
+    const tokenPruneThreshold = options.tokenPruneThreshold || DEFAULT_TOKEN_PRUNE_THRESHOLD;
+    const pruneBatchArticles = options.pruneBatchArticles || DEFAULT_PRUNE_BATCH_ARTICLES;
+    const protectedTokenKeys = options.protectedTokenKeys || null;
+    const standaloneHeadwords = dictIndices?.standaloneHeadwords || new Set();
 
-    for (const art of articles) {
+    let artIdx = -1;
+    let articlesSincePrune = 0;
+
+    for (const art of iterateVov4Articles(resolvedCorpusPath, { chunkSize: options.chunkSize })) {
+        totalArticlesInCorpus += 1;
         const cat = normalizeNfc(art?.category || '');
         if (EXCLUDED_MULTIMEDIA_CATS.has(cat)) {
             excludedMultimediaArticles += 1;
             continue;
         }
+        artIdx += 1;
         pureXodangArticles += 1;
+        articlesSincePrune += 1;
+
         const url = normalizeNfc(art?.url || '');
         const title = fixCaronToBreve(art?.title || '');
         const sentences = Array.isArray(art?.sentences) ? art.sentences : [];
@@ -506,7 +573,8 @@ function processVov4Corpus(vov4CorpusPath, dictIndices) {
                             vars: cur.vars,
                             surfaceCounts: new Map(),
                             vovFreq: 0,
-                            articleUrls: new Set(),
+                            articleCount: 0,
+                            lastArtIdx: -1,
                             lowercaseCount: 0,
                             nonInitialCapCount: 0,
                             allCapsCount: 0,
@@ -519,8 +587,13 @@ function processVov4Corpus(vov4CorpusPath, dictIndices) {
                     }
 
                     rec.vovFreq += 1;
-                    rec.surfaceCounts.set(cur.surface, (rec.surfaceCounts.get(cur.surface) || 0) + 1);
-                    if (url) rec.articleUrls.add(url);
+                    if (rec.surfaceCounts.has(cur.surface) || rec.surfaceCounts.size < MAX_SURFACE_VARIANTS_PER_TOKEN) {
+                        rec.surfaceCounts.set(cur.surface, (rec.surfaceCounts.get(cur.surface) || 0) + 1);
+                    }
+                    if (rec.lastArtIdx !== artIdx) {
+                        rec.articleCount += 1;
+                        rec.lastArtIdx = artIdx;
+                    }
 
                     const raw = cur.raw;
                     const isLower = raw === raw.toLowerCase();
@@ -572,31 +645,44 @@ function processVov4Corpus(vov4CorpusPath, dictIndices) {
                     if (isHardNoiseToken(a.surface) || isHardNoiseToken(b.surface)) continue;
                     const bgText = `${a.surface} ${b.surface}`;
                     bigramCounts.set(bgText, (bigramCounts.get(bgText) || 0) + 1);
-                    pushMapArray(bigramByToken, a.vars.exact, bgText);
-                    if (b.vars.exact !== a.vars.exact) {
-                        pushMapArray(bigramByToken, b.vars.exact, bgText);
-                    }
                 }
 
                 isFirstClauseOfSentence = false;
             }
         }
+
+        if (articlesSincePrune >= pruneBatchArticles || bigramCounts.size > bigramPruneThreshold * 2) {
+            if (bigramCounts.size > bigramPruneThreshold) {
+                pruneCountMap(bigramCounts, bigramPruneThreshold);
+            }
+            if (tokenStats.size > tokenPruneThreshold) {
+                pruneTokenStatsMap(tokenStats, artIdx, pruneBatchArticles, protectedTokenKeys);
+            }
+            articlesSincePrune = 0;
+        }
     }
 
-    for (const [tokKey, list] of bigramByToken.entries()) {
-        const unique = [...new Set(list)]
-            .map((phrase) => ({ phrase, freq: bigramCounts.get(phrase) || 0, source: 'VOV4_Bigram' }))
-            .filter((item) => {
-                if (item.freq < 2) return false;
-                const parts = item.phrase.split(' ');
-                const partner = parts.find((p) => normalizeXoDangVariants(p).exact !== tokKey);
-                if (!partner) return false;
-                const partnerVars = normalizeXoDangVariants(partner);
-                return matchesVariantSet(dictIndices.standaloneHeadwords, partnerVars)
-                    || hasXodangMarker(partner, detectMorphPrefix(partner));
-            })
-            .sort((a, b) => b.freq - a.freq);
-        bigramByToken.set(tokKey, unique);
+    for (const [phrase, freq] of bigramCounts.entries()) {
+        if (freq < 2) continue;
+        const spaceIdx = phrase.indexOf(' ');
+        if (spaceIdx <= 0) continue;
+        const partA = phrase.slice(0, spaceIdx);
+        const partB = phrase.slice(spaceIdx + 1);
+        const varsA = normalizeXoDangVariants(partA);
+        const varsB = normalizeXoDangVariants(partB);
+        if (!varsA.exact || !varsB.exact || varsA.exact === varsB.exact) continue;
+
+        const aValidPartner = matchesVariantSet(standaloneHeadwords, varsA)
+            || hasXodangMarker(partA, detectMorphPrefix(partA));
+        const bValidPartner = matchesVariantSet(standaloneHeadwords, varsB)
+            || hasXodangMarker(partB, detectMorphPrefix(partB));
+
+        if (bValidPartner) {
+            pushTopCollocation(bigramByToken, varsA.exact, { phrase, freq, source: 'VOV4_Bigram' });
+        }
+        if (aValidPartner) {
+            pushTopCollocation(bigramByToken, varsB.exact, { phrase, freq, source: 'VOV4_Bigram' });
+        }
     }
 
     return {
@@ -770,23 +856,38 @@ function computeReviewPriority(vovFreq) {
     return 'P3_BO_SUNG';
 }
 
+function readOptionalXlsxWorkbook(filePath) {
+    if (filePath && fs.existsSync(filePath)) {
+        return readXlsxWorkbook(filePath);
+    }
+    return { sheets: new Map(), sheetOrder: [] };
+}
+
 export function extractKwicWordCandidates(options = {}) {
     const cacheDir = options.cacheDir || DEFAULT_CACHE_DIR;
     const mergedXlsxPath = options.mergedXlsxPath || 'docs/tu-dien-xo-dang-tong-hop-chuan-hoa.xlsx';
     const vxd2008Path = options.vxd2008Path || 'docs/tu-dien-viet-xo-dang-2008.xlsx';
-    const vov4CorpusPath = options.vov4CorpusPath || path.join(cacheDir, 'vov4_corpus.json');
+    const vov4CorpusPath = options.vov4CorpusPath
+        || resolveVov4CorpusPath(cacheDir)
+        || path.join(cacheDir, 'vov4_corpus.jsonl');
     const sealangPath = options.sealangPath || path.join(cacheDir, 'sealang_sedang.tsv');
     const outputPath = options.outputPath || path.join(cacheDir, 'extracted', 'vov4_kwic_candidates.json');
     const writeOutput = options.writeOutput !== false;
 
-    const mergedWb = readXlsxWorkbook(mergedXlsxPath);
-    const vxdWb = readXlsxWorkbook(vxd2008Path);
+    const mergedWb = readOptionalXlsxWorkbook(mergedXlsxPath);
+    const vxdWb = readOptionalXlsxWorkbook(vxd2008Path);
 
     const dictIndices = buildDictionaryIndices(mergedWb, vxdWb);
     const sealangIndex = buildSealangIndex(sealangPath);
     const cumTuIndex = buildCumTuIndex(mergedWb);
     const bilingualIndex = buildBilingualSentenceIndex(mergedWb);
-    const vovResult = processVov4Corpus(vov4CorpusPath, dictIndices);
+    const vovResult = processVov4Corpus(vov4CorpusPath, dictIndices, {
+        chunkSize: options.chunkSize,
+        protectedTokenKeys: bilingualIndex.byTokenKey,
+        bigramPruneThreshold: options.bigramPruneThreshold,
+        tokenPruneThreshold: options.tokenPruneThreshold,
+        pruneBatchArticles: options.pruneBatchArticles
+    });
 
     const allCandidateKeys = new Set([
         ...vovResult.tokenStats.keys(),
@@ -810,7 +911,7 @@ export function extractKwicWordCandidates(options = {}) {
         const vovRec = vovResult.tokenStats.get(key);
         const bilRec = bilingualIndex.byTokenKey.get(key);
         const vovFreq = vovRec ? vovRec.vovFreq : 0;
-        const articleCount = vovRec ? vovRec.articleUrls.size : 0;
+        const articleCount = vovRec ? vovRec.articleCount : 0;
         const bilingualSentFreq = bilRec ? bilRec.freq : 0;
 
         if (vovFreq < 3 && bilingualSentFreq < 2) continue;
@@ -926,7 +1027,7 @@ function parseCliArgs(argv) {
             opts.mergedXlsxPath = path.resolve(argv[++i]);
         } else if (arg === '--vxd-xlsx' && argv[i + 1]) {
             opts.vxd2008Path = path.resolve(argv[++i]);
-        } else if (arg === '--vov4' && argv[i + 1]) {
+        } else if ((arg === '--corpus' || arg === '--vov4') && argv[i + 1]) {
             opts.vov4CorpusPath = path.resolve(argv[++i]);
         } else if (arg === '--sealang' && argv[i + 1]) {
             opts.sealangPath = path.resolve(argv[++i]);

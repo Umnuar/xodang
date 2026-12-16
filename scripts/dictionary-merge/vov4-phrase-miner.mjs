@@ -1,5 +1,13 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { normalizeNfc, tokenizeXoDang } from '../dictionary-audit/normalizer.mjs';
+
+const DEFAULT_STREAM_CHUNK_BYTES = 64 * 1024;
+const DEFAULT_NGRAM_PRUNE_THRESHOLD = 350_000;
+const DEFAULT_NGRAM_PRUNE_BATCH_ARTICLES = 3_000;
+const MAX_SEEN_SENTENCE_HASHES = 300_000;
+const MAX_CATEGORY_BIT_INDEX = 30;
 
 const EXCLUDED_MULTIMEDIA_CATS = new Set([
     'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
@@ -55,6 +63,133 @@ const GRAMMAR_TAG_SPECS = [
 const V1_LIST = new Set(['lăm', 'lám', 'troh', 'pêi', 'xo', 'vêh', 'kơtau', 'mot', 'lo', 'tăk', 'chu', 'châ', 'va', 'thế', 'hro']);
 const V2_LIST = new Set(['lăm', 'lám', 'troh', 'pêi', 'lo', 'pro', 'klêi', 'kâ', 'ôu', 'ngăn', 'hriâm', "hơ'muăn", 'tối', 'xo', 'mot', 'tăk', 'chu', 'vêh', 'gum', 'rêh', 'ối', 'pơkâ', 'tơbleăng', 'tơkŭm', 'mơnhông']);
 
+/**
+ * Resolve a VOV4 corpus input path (directory, .jsonl, or legacy .json).
+ * Prefers .jsonl automatically when given a directory or a non-existent .json path
+ * whose sibling .jsonl exists.
+ */
+export function resolveVov4CorpusPath(inputPath) {
+    if (!inputPath || typeof inputPath !== 'string') return null;
+
+    if (fs.existsSync(inputPath)) {
+        try {
+            const stat = fs.statSync(inputPath);
+            if (stat.isDirectory()) {
+                const jsonlInDir = path.join(inputPath, 'vov4_corpus.jsonl');
+                if (fs.existsSync(jsonlInDir)) return jsonlInDir;
+                const jsonInDir = path.join(inputPath, 'vov4_corpus.json');
+                if (fs.existsSync(jsonInDir)) return jsonInDir;
+                return null;
+            }
+            return inputPath;
+        } catch {
+            return null;
+        }
+    }
+
+    if (/\.json$/i.test(inputPath)) {
+        const jsonlSibling = inputPath.replace(/\.json$/i, '.jsonl');
+        if (fs.existsSync(jsonlSibling)) return jsonlSibling;
+    } else if (/\.(?:jsonl|ndjson)$/i.test(inputPath)) {
+        const jsonSibling = inputPath.replace(/\.(?:jsonl|ndjson)$/i, '.json');
+        if (fs.existsSync(jsonSibling)) return jsonSibling;
+    }
+
+    return null;
+}
+
+/**
+ * Stream articles synchronously from either a .jsonl (64KB fs.readSync + StringDecoder)
+ * or a legacy .json ({ articles: [...] } / [...]) corpus file without loading large .jsonl files into RAM.
+ */
+export function* iterateVov4Articles(inputPath, options = {}) {
+    const resolvedPath = resolveVov4CorpusPath(inputPath);
+    if (!resolvedPath) return;
+
+    const lower = resolvedPath.toLowerCase();
+    if (lower.endsWith('.jsonl') || lower.endsWith('.ndjson')) {
+        const chunkSize = Math.max(16, Number(options.chunkSize) || DEFAULT_STREAM_CHUNK_BYTES);
+        const fd = fs.openSync(resolvedPath, 'r');
+        const buf = Buffer.allocUnsafe(chunkSize);
+        const decoder = new StringDecoder('utf8');
+        let leftover = '';
+        let isFirstLine = true;
+
+        try {
+            let bytesRead = 0;
+            while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+                leftover += decoder.write(buf.subarray(0, bytesRead));
+                let start = 0;
+                let nlIdx = leftover.indexOf('\n', start);
+                while (nlIdx !== -1) {
+                    let line = leftover.slice(start, nlIdx).trim();
+                    if (isFirstLine) {
+                        isFirstLine = false;
+                        if (line.charCodeAt(0) === 0xfeff) line = line.slice(1).trim();
+                    }
+                    if (line.length > 0) {
+                        const parsed = JSON.parse(line);
+                        if (parsed && typeof parsed === 'object') yield parsed;
+                    }
+                    start = nlIdx + 1;
+                    nlIdx = leftover.indexOf('\n', start);
+                }
+                if (start > 0) {
+                    leftover = leftover.slice(start);
+                }
+            }
+
+            let tail = (leftover + decoder.end()).trim();
+            if (isFirstLine && tail.charCodeAt(0) === 0xfeff) {
+                tail = tail.slice(1).trim();
+            }
+            if (tail.length > 0) {
+                const parsed = JSON.parse(tail);
+                if (parsed && typeof parsed === 'object') yield parsed;
+            }
+        } finally {
+            fs.closeSync(fd);
+        }
+        return;
+    }
+
+    const raw = fs.readFileSync(resolvedPath, 'utf8');
+    const corpus = JSON.parse(raw);
+    const articles = Array.isArray(corpus)
+        ? corpus
+        : (Array.isArray(corpus?.articles) ? corpus.articles : []);
+    for (let i = 0; i < articles.length; i += 1) {
+        const art = articles[i];
+        if (art && typeof art === 'object') yield art;
+    }
+}
+
+/**
+ * Dual-32bit FNV-1a combined into a 53-bit safe integer hash for compact sentence deduplication.
+ */
+function hashSentenceCompact(str) {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < str.length; i += 1) {
+        const ch = str.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= (ch + (i & 0xff));
+        h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return ((h1 >>> 0) * 2097152) + ((h2 >>> 0) & 0x1fffff);
+}
+
+function decodeCategoryMask(mask, bitToCategory) {
+    const cats = [];
+    for (let i = 0; i < bitToCategory.length; i += 1) {
+        if ((mask & (1 << i)) !== 0) {
+            cats.push(bitToCategory[i]);
+        }
+    }
+    return cats.sort();
+}
+
 function classifyPhraseDomain(phrase, categories) {
     const low = phrase.toLowerCase();
     if (/^(?:ôh\s+t[aá]|rế\s+hía|hlối|tâng|xua|laga|kơnôm|méluâ|mâu\s+|tâi\s+tâng|klêi\s+kơ|tơdrêng|sap\s+ing|pakĭng)/.test(low)) {
@@ -101,13 +236,40 @@ function splitCleanClauses(sentence) {
     return out;
 }
 
+function pruneNgramMap(ngramMap, artIdx, pruneThreshold, pruneBatchArticles) {
+    for (const [key, item] of ngramMap.entries()) {
+        if (item.totalFreq === 1) {
+            ngramMap.delete(key);
+        }
+    }
+    if (ngramMap.size > Math.floor(pruneThreshold * 1.5)) {
+        for (const [key, item] of ngramMap.entries()) {
+            if (
+                item.articleCount <= 1
+                && item.totalFreq <= 2
+                && (artIdx - item.lastArtIdx) > pruneBatchArticles
+            ) {
+                ngramMap.delete(key);
+            }
+        }
+    }
+}
+
 export function mineVov4PhrasesAndGrammar(options) {
     const maxPhrases = options.maxPhrases || 1800;
     const maxCuratedSentences = options.maxCuratedSentences || 4000;
-    const corpus = JSON.parse(fs.readFileSync(options.vov4CorpusPath, 'utf8'));
-    const articles = Array.isArray(corpus.articles) ? corpus.articles : [];
+    const ngramPruneThreshold = options.ngramPruneThreshold || DEFAULT_NGRAM_PRUNE_THRESHOLD;
+    const ngramPruneBatchArticles = options.ngramPruneBatchArticles || DEFAULT_NGRAM_PRUNE_BATCH_ARTICLES;
+    const maxCategoryShare = options.maxCategoryShare ?? 0.28;
+
+    const resolvedCorpusPath = resolveVov4CorpusPath(options.vov4CorpusPath);
+    if (!resolvedCorpusPath) {
+        throw new Error(`VOV4 corpus file not found: ${options.vov4CorpusPath}`);
+    }
 
     const catStatsMap = new Map();
+    const categoryToBit = new Map();
+    const bitToCategory = [];
     const genreWordTotals = { DanGian_VanHoa: 0, ThoiSu_ChinhSach_KinhTe: 0 };
     const genreMetricCounts = GENRE_METRICS.map((m) => ({
         spec: m,
@@ -117,17 +279,38 @@ export function mineVov4PhrasesAndGrammar(options) {
     }));
     const svcMap = new Map();
     const ngramMap = new Map();
-    const curatedCandidates = [];
-    const seenSentences = new Set();
+
+    // Per-category capped candidate pools to prevent unbounded RAM growth across 210k+ sentences
+    const perCatCap = Math.max(800, Math.ceil((maxCuratedSentences * 1.5) / 9));
+    const perCatPruneTrigger = Math.ceil(perCatCap * 1.5);
+    const catPools = new Map();
+    const seenSentenceHashes = new Set();
 
     let totalArticles = 0;
     let totalSentences = 0;
     let totalWords = 0;
+    let artIdx = -1;
+    let articlesSincePrune = 0;
 
-    for (const art of articles) {
+    for (const art of iterateVov4Articles(resolvedCorpusPath, { chunkSize: options.chunkSize })) {
         const cat = normalizeNfc(art.category || 'khac');
         if (EXCLUDED_MULTIMEDIA_CATS.has(cat)) continue;
+
+        artIdx += 1;
         totalArticles += 1;
+        articlesSincePrune += 1;
+
+        let catBit = categoryToBit.get(cat);
+        if (catBit === undefined) {
+            if (bitToCategory.length <= MAX_CATEGORY_BIT_INDEX) {
+                catBit = bitToCategory.length;
+                categoryToBit.set(cat, catBit);
+                bitToCategory.push(cat);
+            } else {
+                catBit = -1;
+            }
+        }
+
         const genreGroup = FOLK_CULTURE_CATS.has(cat) ? 'DanGian_VanHoa' : 'ThoiSu_ChinhSach_KinhTe';
         const url = normalizeNfc(art.url || '');
         const title = normalizeNfc(art.title || '');
@@ -193,8 +376,9 @@ export function mineVov4PhrasesAndGrammar(options) {
                                 phrase,
                                 tokenCount: n,
                                 totalFreq: 0,
-                                articleUrls: new Set(),
-                                categories: new Set(),
+                                articleCount: 0,
+                                lastArtIdx: -1,
+                                catMask: 0,
                                 sampleSentence: sent,
                                 sampleTitle: title,
                                 sampleUrl: url
@@ -202,8 +386,13 @@ export function mineVov4PhrasesAndGrammar(options) {
                             ngramMap.set(phrase, item);
                         }
                         item.totalFreq += 1;
-                        item.articleUrls.add(url);
-                        item.categories.add(cat);
+                        if (item.lastArtIdx !== artIdx) {
+                            item.articleCount += 1;
+                            item.lastArtIdx = artIdx;
+                        }
+                        if (catBit >= 0) {
+                            item.catMask |= (1 << catBit);
+                        }
                         if (sent.length < item.sampleSentence.length && sent.length >= 25) {
                             item.sampleSentence = sent;
                             item.sampleTitle = title;
@@ -213,34 +402,72 @@ export function mineVov4PhrasesAndGrammar(options) {
                 }
             }
 
-            const sentKey = cleanLower;
-            if (!seenSentences.has(sentKey) && sent.length >= 20 && sent.length <= 240 && /[.!?]$/.test(sent)) {
-                seenSentences.add(sentKey);
-                const grammarTags = [];
-                for (const [tag, re] of GRAMMAR_TAG_SPECS) {
-                    if (re.test(cleanLower)) grammarTags.push(tag);
-                }
+            if (sent.length >= 20 && sent.length <= 240 && /[.!?]$/.test(sent)) {
                 const xdTokenRatio = sentTokens.filter((t) => XO_DANG_MARKER_RE.test(t)).length / sentTokens.length;
                 if (xdTokenRatio >= 0.25) {
-                    const priorityBoost = (genreGroup === 'DanGian_VanHoa' ? 10 : 0) + (grammarTags.length * 3) + (sentTokens.length >= 7 && sentTokens.length <= 26 ? 2 : 0);
-                    curatedCandidates.push({
-                        category: cat,
-                        genreGroup,
-                        grammarTags,
-                        xd: sent,
-                        title,
-                        url,
-                        wordCount: sentTokens.length,
-                        score: priorityBoost
-                    });
+                    let pool = catPools.get(cat);
+                    if (!pool) {
+                        pool = { items: [], minScore: -Infinity };
+                        catPools.set(cat, pool);
+                    }
+                    const grammarTags = [];
+                    for (const [tag, re] of GRAMMAR_TAG_SPECS) {
+                        if (re.test(cleanLower)) grammarTags.push(tag);
+                    }
+                    const priorityBoost = (genreGroup === 'DanGian_VanHoa' ? 10 : 0)
+                        + (grammarTags.length * 3)
+                        + (sentTokens.length >= 7 && sentTokens.length <= 26 ? 2 : 0);
+
+                    if (pool.items.length < perCatCap || priorityBoost >= pool.minScore) {
+                        const sentHash = hashSentenceCompact(cleanLower);
+                        if (!seenSentenceHashes.has(sentHash)) {
+                            if (seenSentenceHashes.size >= MAX_SEEN_SENTENCE_HASHES) {
+                                seenSentenceHashes.clear();
+                                for (const p of catPools.values()) {
+                                    for (const it of p.items) {
+                                        seenSentenceHashes.add(it.hash);
+                                    }
+                                }
+                            }
+                            seenSentenceHashes.add(sentHash);
+                            pool.items.push({
+                                category: cat,
+                                genreGroup,
+                                grammarTags,
+                                xd: sent,
+                                title,
+                                url,
+                                wordCount: sentTokens.length,
+                                score: priorityBoost,
+                                hash: sentHash
+                            });
+                            if (pool.items.length >= perCatPruneTrigger) {
+                                pool.items.sort((a, b) => b.score - a.score);
+                                pool.items.length = perCatCap;
+                                pool.minScore = pool.items[perCatCap - 1].score;
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        if (
+            (articlesSincePrune >= ngramPruneBatchArticles && ngramMap.size > ngramPruneThreshold)
+            || ngramMap.size > ngramPruneThreshold * 2
+        ) {
+            pruneNgramMap(ngramMap, artIdx, ngramPruneThreshold, ngramPruneBatchArticles);
+            articlesSincePrune = 0;
+        }
     }
 
-    const rawPhrases = [...ngramMap.values()]
-        .filter((p) => p.articleUrls.size >= 4 && p.totalFreq >= 6)
-        .sort((a, b) => (b.articleUrls.size * b.tokenCount * 10 + b.totalFreq) - (a.articleUrls.size * a.tokenCount * 10 + a.totalFreq));
+    const rawPhrases = [];
+    for (const p of ngramMap.values()) {
+        if (p.articleCount >= 4 && p.totalFreq >= 6) {
+            rawPhrases.push(p);
+        }
+    }
+    rawPhrases.sort((a, b) => (b.articleCount * b.tokenCount * 10 + b.totalFreq) - (a.articleCount * a.tokenCount * 10 + a.totalFreq));
 
     const keptPhrases = [];
     const seenPhraseFreqs = [];
@@ -251,12 +478,12 @@ export function mineVov4PhrasesAndGrammar(options) {
             && longer.totalFreq >= p.totalFreq * 0.78
         ));
         if (coveredByLonger) continue;
-        const cats = [...p.categories].sort();
+        const cats = decodeCategoryMask(p.catMask, bitToCategory);
         keptPhrases.push({
             phrase: p.phrase,
             tokenCount: p.tokenCount,
             totalFreq: p.totalFreq,
-            articleCount: p.articleUrls.size,
+            articleCount: p.articleCount,
             categories: cats,
             semanticGroup: classifyPhraseDomain(p.phrase, cats),
             sampleSentence: p.sampleSentence,
@@ -267,27 +494,43 @@ export function mineVov4PhrasesAndGrammar(options) {
         if (keptPhrases.length >= maxPhrases) break;
     }
 
-    const byCategoryOrder = [];
     const catBuckets = new Map();
-    for (const s of curatedCandidates.sort((a, b) => b.score - a.score)) {
-        let arr = catBuckets.get(s.category);
-        if (!arr) {
-            arr = [];
-            catBuckets.set(s.category, arr);
-        }
-        arr.push(s);
+    let totalAvailable = 0;
+    for (const [cat, pool] of catPools.entries()) {
+        if (pool.items.length === 0) continue;
+        pool.items.sort((a, b) => b.score - a.score);
+        if (pool.items.length > perCatCap) pool.items.length = perCatCap;
+        catBuckets.set(cat, pool.items);
+        totalAvailable += pool.items.length;
     }
 
+    const numCats = catBuckets.size;
+    const catCaps = new Map();
+    for (const [cat, list] of catBuckets.entries()) {
+        if (numCats >= 4) {
+            const otherAvailable = totalAvailable - list.length;
+            const capFromTarget = Math.max(1, Math.floor(maxCuratedSentences * maxCategoryShare));
+            const capFromBalance = otherAvailable > 0
+                ? Math.max(1, Math.floor((otherAvailable * maxCategoryShare) / (1 - maxCategoryShare)))
+                : capFromTarget;
+            catCaps.set(cat, Math.min(list.length, capFromTarget, capFromBalance));
+        } else {
+            catCaps.set(cat, list.length);
+        }
+    }
+
+    const byCategoryOrder = [];
     const catPtrs = new Map([...catBuckets.keys()].map((k) => [k, 0]));
     let added = true;
     while (byCategoryOrder.length < maxCuratedSentences && added) {
         added = false;
         for (const [cat, list] of catBuckets.entries()) {
             const idx = catPtrs.get(cat) || 0;
-            if (idx < list.length) {
+            const cap = catCaps.get(cat) || 0;
+            if (idx < cap) {
                 catPtrs.set(cat, idx + 1);
                 added = true;
-                const { score: _drop, ...cleanItem } = list[idx];
+                const { score: _dropScore, hash: _dropHash, ...cleanItem } = list[idx];
                 byCategoryOrder.push(cleanItem);
                 if (byCategoryOrder.length >= maxCuratedSentences) break;
             }
