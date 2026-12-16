@@ -21,6 +21,8 @@ import { openAccessibleModal, closeAccessibleModal } from '@/utils/modal-a11y';
 import { shouldAwardQuizCertificate } from '@/services/learner-merge';
 import { getLocalLearnerProfile, recordQuizAttempt } from '@/services/learner-sync.service';
 import { showCertificateModal } from '@/features/games/certificate';
+import { consumePendingQuizSubView, isGrammarHash, type QuizSubView } from '@/router';
+import type { GrammarGuideHandle } from './grammar-guide';
 
 const INITIAL_VISIBLE_TOPICS = 12;
 const SEARCH_DEBOUNCE_MS = 180;
@@ -45,6 +47,9 @@ let topicFilterQuery = '';
 let showAllTopics = false;
 let selectedSessionSize = 10;
 let activeQuizCleanup: (() => void) | null = null;
+let activeQuizSubView: QuizSubView = 'practice';
+let grammarGuideHandle: GrammarGuideHandle | null = null;
+let grammarLoadPromise: Promise<void> | null = null;
 let issuedQuizCertId: string | undefined;
 let lastQuizCertPayload: {
     topicName: string;
@@ -81,8 +86,18 @@ export async function initQuiz(): Promise<void> {
     topicFilterQuery = '';
     showAllTopics = false;
     selectedSessionSize = 10;
+    activeQuizSubView = 'practice';
+    grammarGuideHandle = null;
+    grammarLoadPromise = null;
     issuedQuizCertId = undefined;
     lastQuizCertPayload = null;
+
+    const practiceTabBtn = document.getElementById('quizModePracticeTab') as HTMLButtonElement | null;
+    const grammarTabBtn = document.getElementById('quizModeGrammarTab') as HTMLButtonElement | null;
+    const practiceView = document.getElementById('quizPracticeView');
+    const grammarView = document.getElementById('quizGrammarView');
+    const uiAbortController = new AbortController();
+    let isDisposed = false;
 
     const topicSelection = document.getElementById('studyQuizTopicSelection');
     const topicsGrid = document.getElementById('studyQuizTopicsGrid');
@@ -189,8 +204,92 @@ export async function initQuiz(): Promise<void> {
     stopTimer();
     clearSearchDebounce();
 
+    const ensureGrammarGuideLoaded = (): Promise<void> => {
+        if (isDisposed || !grammarView) return Promise.resolve();
+        if (grammarGuideHandle) return Promise.resolve();
+        if (grammarLoadPromise) return grammarLoadPromise;
+
+        const pending = (async () => {
+            const { mountGrammarGuide } = await import('./grammar-guide');
+            if (isDisposed || !grammarView) return;
+            grammarGuideHandle = await mountGrammarGuide(grammarView);
+        })();
+        grammarLoadPromise = pending;
+        return pending
+            .catch((err: unknown) => {
+                console.error('Failed to load grammar guide:', err);
+                showToast('Không thể tải Cẩm nang Ngữ pháp v4.0.', 'error');
+            })
+            .finally(() => {
+                if (grammarLoadPromise === pending) {
+                    grammarLoadPromise = null;
+                }
+            });
+    };
+
+    const setQuizSubView = (nextView: QuizSubView): void => {
+        activeQuizSubView = nextView;
+        const isGrammar = nextView === 'grammar';
+
+        if (practiceTabBtn) {
+            practiceTabBtn.setAttribute('aria-selected', String(!isGrammar));
+            practiceTabBtn.tabIndex = isGrammar ? -1 : 0;
+            practiceTabBtn.classList.toggle('btn-secondary', isGrammar);
+        }
+        if (grammarTabBtn) {
+            grammarTabBtn.setAttribute('aria-selected', String(isGrammar));
+            grammarTabBtn.tabIndex = isGrammar ? 0 : -1;
+            grammarTabBtn.classList.toggle('btn-secondary', !isGrammar);
+        }
+        if (practiceView) {
+            practiceView.hidden = isGrammar;
+        }
+        if (grammarView) {
+            grammarView.hidden = !isGrammar;
+        }
+
+        if (isGrammar) {
+            stopTimer();
+            void ensureGrammarGuideLoaded();
+        } else if (topicCatalog.length === 0) {
+            void loadTopicCatalog();
+        } else if (isQuizActive && quizInterface && quizInterface.style.display !== 'none') {
+            startTimer(false);
+        }
+    };
+
+    if (practiceTabBtn) {
+        practiceTabBtn.addEventListener(
+            'click',
+            () => {
+                setQuizSubView('practice');
+            },
+            { signal: uiAbortController.signal }
+        );
+    }
+
+    if (grammarTabBtn) {
+        grammarTabBtn.addEventListener(
+            'click',
+            () => {
+                setQuizSubView('grammar');
+            },
+            { signal: uiAbortController.signal }
+        );
+    }
+
     const handleTabChange = (sectionId: string): void => {
         if (sectionId === 'quiz') {
+            const requestedSubView =
+                consumePendingQuizSubView() ?? (isGrammarHash(window.location.hash) ? 'grammar' : null);
+            if (requestedSubView === 'grammar') {
+                setQuizSubView('grammar');
+                return;
+            }
+            if (activeQuizSubView === 'grammar') {
+                void ensureGrammarGuideLoaded();
+                return;
+            }
             if (topicCatalog.length === 0) {
                 void loadTopicCatalog();
             } else if (isQuizActive && quizInterface && quizInterface.style.display !== 'none') {
@@ -205,11 +304,22 @@ export async function initQuiz(): Promise<void> {
     };
     const unsubscribeTabChange = eventBus.on('tab:change', handleTabChange);
 
+    if (consumePendingQuizSubView() === 'grammar' || isGrammarHash(window.location.hash)) {
+        setQuizSubView('grammar');
+    }
+
     activeQuizCleanup = () => {
+        isDisposed = true;
+        uiAbortController.abort();
         stopTimer();
         clearSearchDebounce();
         flashcardManager.dispose();
         unsubscribeTabChange();
+        if (grammarGuideHandle) {
+            grammarGuideHandle.destroy();
+            grammarGuideHandle = null;
+        }
+        grammarLoadPromise = null;
     };
 
     function renderTopicErrorState(): void {

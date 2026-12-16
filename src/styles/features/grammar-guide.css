@@ -1,0 +1,728 @@
+/* ==========================================================================
+   Cẩm nang Ngữ pháp Tiếng Xơ Đăng v4.0 (Lazy-loaded inside #quiz)
+   Low-end friendly: no blur filters, targeted transitions only, 0px overflow
+   on 390px, full Light / Dark ([data-theme="dark"] & .dark-mode) / lite-mode.
+   ========================================================================== */
+
+.grammar-guide {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: clip;
+    color: var(--text-primary);
+}
+
+.grammar-guide *,
+.grammar-guide *::before,
+.grammar-guide *::after {
+    box-sizing: border-box;
+}
+
+/* Header Banner */
+.grammar-hero {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-left: 4px solid var(--color-primary);
+    border-radius: var(--radius-lg);
+    padding: 1.15rem 1.25rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.grammar-hero-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.45rem;
+}
+
+.grammar-hero-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--text-primary);
+}
+
+.grammar-version-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-full);
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+.grammar-hero-desc {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+/* 4 KPI Cards */
+.grammar-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    width: 100%;
+}
+
+.grammar-kpi-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 0.9rem 1rem;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.grammar-kpi-value {
+    font-size: 1.35rem;
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--color-primary);
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+}
+
+.grammar-kpi-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.grammar-kpi-sub {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+}
+
+/* Search & Group Filter Toolbar */
+.grammar-controls {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.grammar-search-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.grammar-search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.55rem 0.9rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface-subtle);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.95rem;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.grammar-search-input:focus {
+    outline: none;
+    border-color: var(--border-focus);
+    background: var(--bg-surface);
+    box-shadow: 0 0 0 3px var(--color-primary-glow);
+}
+
+.grammar-clear-btn {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0.45rem 0.85rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.grammar-clear-btn:hover {
+    border-color: var(--color-primary);
+    color: var(--text-primary);
+    background: var(--bg-surface-hover);
+}
+
+.grammar-chip-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    width: 100%;
+}
+
+.grammar-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 38px;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface-subtle);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.83rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.grammar-chip:hover {
+    border-color: var(--color-primary);
+    color: var(--text-primary);
+}
+
+.grammar-chip.is-active,
+.grammar-chip[aria-pressed='true'] {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--text-inverse);
+}
+
+.grammar-chip:focus-visible,
+.grammar-clear-btn:focus-visible,
+.grammar-retry-btn:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+}
+
+.grammar-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+/* 12 Grammar Chapters Accordion */
+.grammar-chapters-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 100%;
+}
+
+.grammar-chapter {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    transition: border-color var(--transition-fast);
+}
+
+.grammar-chapter[open] {
+    border-color: var(--color-primary);
+}
+
+.grammar-chapter-summary {
+    list-style: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.95rem 1.05rem;
+    cursor: pointer;
+    user-select: none;
+    background: var(--bg-surface);
+    transition: background-color var(--transition-fast);
+}
+
+.grammar-chapter-summary::-webkit-details-marker {
+    display: none;
+}
+
+.grammar-chapter-summary:hover {
+    background: var(--bg-surface-hover);
+}
+
+.grammar-chapter-summary:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+}
+
+.grammar-chapter-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.grammar-chapter-badge {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-sm);
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.grammar-chapter-title {
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.4;
+    color: var(--text-primary);
+    word-break: break-word;
+}
+
+.grammar-chapter-right {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.grammar-rule-count {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: var(--bg-surface-elevated);
+    padding: 0.18rem 0.5rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.grammar-chevron {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid var(--text-secondary);
+    border-bottom: 2px solid var(--text-secondary);
+    transform: rotate(45deg);
+    margin-top: -2px;
+    transition: transform var(--transition-fast);
+}
+
+.grammar-chapter[open] .grammar-chevron {
+    transform: rotate(-135deg);
+    margin-top: 3px;
+}
+
+.grammar-chapter-body {
+    padding: 0 1.05rem 1.05rem;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.grammar-chapter-summary-text {
+    margin: 0.8rem 0 0;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+.grammar-formula-box {
+    background: var(--bg-surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--color-primary);
+    border-radius: var(--radius-md);
+    padding: 0.65rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.grammar-formula-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-primary);
+}
+
+.grammar-formula-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+/* Rules Table (Overflow-Safe on 390px) */
+.grammar-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+}
+
+.grammar-rules-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    min-width: 560px;
+}
+
+.grammar-rules-table th {
+    text-align: left;
+    padding: 0.6rem 0.75rem;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-secondary);
+    background: var(--bg-surface-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+}
+
+.grammar-rules-table td {
+    padding: 0.65rem 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+    color: var(--text-primary);
+}
+
+.grammar-rules-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.grammar-rule-form {
+    display: block;
+    font-weight: 700;
+    color: var(--color-primary);
+    margin-bottom: 0.15rem;
+}
+
+.grammar-rule-label {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.grammar-rule-count-cell {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--color-secondary-text);
+}
+
+.grammar-rule-example {
+    font-size: 0.83rem;
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+/* Diachronic 12-Year Curve (2015-2026) */
+.grammar-section-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.1rem 1.15rem;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.grammar-section-title {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.grammar-section-sub {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.grammar-diachronic-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+}
+
+.grammar-diachronic-row {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) 68px 76px;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.84rem;
+}
+
+.grammar-year-label {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.grammar-bar-track {
+    width: 100%;
+    height: 12px;
+    border-radius: var(--radius-full);
+    background: var(--bg-surface-elevated);
+    overflow: hidden;
+}
+
+.grammar-bar-fill {
+    height: 100%;
+    border-radius: var(--radius-full);
+    background: var(--color-primary);
+    transition: width var(--transition-normal);
+}
+
+.grammar-bar-fill.is-mid {
+    background: var(--color-warning);
+}
+
+.grammar-bar-fill.is-low {
+    background: var(--color-secondary);
+}
+
+.grammar-pct-label {
+    text-align: right;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.grammar-articles-label {
+    text-align: right;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+/* 24 Modern Terminology Patterns */
+.grammar-term-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem;
+    width: 100%;
+}
+
+.grammar-term-card {
+    background: var(--bg-surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.75rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.grammar-term-phrase {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--color-primary);
+    word-break: break-word;
+}
+
+.grammar-term-group {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--color-tertiary);
+    background: var(--color-tertiary-light);
+    padding: 0.14rem 0.45rem;
+    border-radius: var(--radius-sm);
+    align-self: flex-start;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.grammar-term-meta {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Status / Loading / Empty / Error Boxes */
+.grammar-status-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem 1.25rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.grammar-status-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.grammar-status-desc {
+    margin: 0;
+    font-size: 0.9rem;
+    max-width: 460px;
+    line-height: 1.5;
+}
+
+.grammar-retry-btn {
+    min-height: 44px;
+    padding: 0.55rem 1.15rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-primary);
+    background: var(--color-primary);
+    color: var(--text-inverse);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.grammar-retry-btn:hover {
+    background: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
+}
+
+/* Dark Mode support for BOTH .dark-mode AND [data-theme="dark"] */
+[data-theme='dark'] .grammar-guide {
+    color: var(--text-primary, #f4f4f5);
+}
+
+:root.dark-mode .grammar-term-group,
+body.dark-mode .grammar-term-group,
+[data-theme='dark'] .grammar-term-group {
+    background: rgba(96, 165, 250, 0.14);
+    color: #93c5fd;
+}
+
+:root.dark-mode .grammar-rule-count-cell,
+body.dark-mode .grammar-rule-count-cell,
+[data-theme='dark'] .grammar-rule-count-cell {
+    color: #fbbf24;
+}
+
+:root.dark-mode .grammar-chip.is-active,
+body.dark-mode .grammar-chip.is-active,
+[data-theme='dark'] .grammar-chip.is-active,
+:root.dark-mode .grammar-chip[aria-pressed='true'],
+body.dark-mode .grammar-chip[aria-pressed='true'],
+[data-theme='dark'] .grammar-chip[aria-pressed='true'] {
+    color: #0b1210;
+}
+
+:root.dark-mode .grammar-retry-btn,
+body.dark-mode .grammar-retry-btn,
+[data-theme='dark'] .grammar-retry-btn {
+    color: #0b1210;
+}
+
+/* Lite / Low-End Device Mode */
+body.lite-mode .grammar-hero,
+body.lite-mode .grammar-kpi-card,
+body.lite-mode .grammar-chapter,
+body.lite-mode .grammar-section-card {
+    box-shadow: none;
+}
+
+body.lite-mode .grammar-guide * {
+    transition: none;
+}
+
+/* Responsive Breakpoints (390x844 -> 1440px, 0 horizontal overflow) */
+@media (max-width: 960px) {
+    .grammar-term-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .grammar-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.6rem;
+    }
+
+    .grammar-kpi-card {
+        padding: 0.75rem 0.8rem;
+    }
+
+    .grammar-kpi-value {
+        font-size: 1.18rem;
+    }
+
+    .grammar-hero,
+    .grammar-controls,
+    .grammar-section-card {
+        padding: 0.9rem;
+    }
+
+    .grammar-chapter-summary {
+        padding: 0.8rem 0.85rem;
+    }
+
+    .grammar-chapter-body {
+        padding: 0 0.85rem 0.85rem;
+    }
+
+    .grammar-term-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 480px) {
+    .grammar-diachronic-row {
+        grid-template-columns: 42px minmax(0, 1fr) 58px 66px;
+        gap: 0.4rem;
+        font-size: 0.78rem;
+    }
+
+    .grammar-chapter-head {
+        flex-direction: column;
+        gap: 0.3rem;
+    }
+
+    .grammar-rule-count {
+        display: none;
+    }
+}

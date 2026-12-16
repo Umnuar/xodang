@@ -7,6 +7,38 @@
         </div>
     </header>
 
+    <div
+        class="quiz-mode-tabs"
+        role="tablist"
+        aria-label="Chế độ học và tra cứu ngữ pháp tiếng Xơ Đăng"
+        style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem;"
+    >
+        <button
+            type="button"
+            id="quizModePracticeTab"
+            class="quiz-control-btn"
+            role="tab"
+            aria-selected="true"
+            aria-controls="quizPracticeView"
+            style="flex: 1 1 200px; min-height: 44px; padding: 0.55rem 1rem;"
+        >
+            <span>Ôn từ &amp; Trắc nghiệm</span>
+        </button>
+        <button
+            type="button"
+            id="quizModeGrammarTab"
+            class="quiz-control-btn btn-secondary"
+            role="tab"
+            aria-selected="false"
+            aria-controls="quizGrammarView"
+            tabindex="-1"
+            style="flex: 1 1 200px; min-height: 44px; padding: 0.55rem 1rem;"
+        >
+            <span>Cẩm nang Ngữ pháp v4.0</span>
+        </button>
+    </div>
+
+    <div id="quizPracticeView" role="tabpanel" aria-labelledby="quizModePracticeTab">
     <div id="studyQuizTopicSelection" class="study-quiz-topic-selection">
         <div class="section-title-wrap">
             <h2>
@@ -310,6 +342,9 @@
             </button>
         </div>
     </div>
+    </div>
+
+    <div id="quizGrammarView" role="tabpanel" aria-labelledby="quizModeGrammarTab" hidden></div>
 
     <div id="quizExitConfirmModal" class="quiz-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="quizExitModalTitle">
         <div class="quiz-modal-card">

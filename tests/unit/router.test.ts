@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { HashRouter, router as appRouter } from '@/router';
+import {
+    HashRouter,
+    consumePendingQuizSubView,
+    isGrammarHash,
+    router as appRouter
+} from '@/router';
 
 describe('HashRouter (< 40 lines router)', () => {
     let router: HashRouter;
@@ -82,5 +87,28 @@ describe('HashRouter (< 40 lines router)', () => {
         appRouter.navigate('profile');
         expect(window.location.hash).toBe('#profile');
         expect(cb).toHaveBeenLastCalledWith('profile');
+    });
+
+    it('resolves #grammar and #ngu-phap aliases to quiz and signals grammar subview', () => {
+        const cb = vi.fn();
+        expect(isGrammarHash('#grammar')).toBe(true);
+        expect(isGrammarHash('#/ngu-phap?tab=v4')).toBe(true);
+        expect(isGrammarHash('#quiz')).toBe(false);
+
+        window.location.hash = '#grammar';
+        appRouter.init(cb);
+        expect(cb).toHaveBeenLastCalledWith('quiz');
+        expect(consumePendingQuizSubView()).toBe('grammar');
+        expect(consumePendingQuizSubView()).toBeNull();
+
+        window.location.hash = '#ngu-phap';
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        expect(cb).toHaveBeenLastCalledWith('quiz');
+        expect(consumePendingQuizSubView()).toBe('grammar');
+
+        appRouter.navigate('grammar');
+        expect(window.location.hash).toBe('#quiz');
+        expect(cb).toHaveBeenLastCalledWith('quiz');
+        expect(consumePendingQuizSubView()).toBe('grammar');
     });
 });

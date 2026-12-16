@@ -1,4 +1,22 @@
 export type RouteChangeCallback = (route: string) => void | Promise<void>;
+export type QuizSubView = 'practice' | 'grammar';
+
+const GRAMMAR_HASH_ALIASES = new Set<string>(['grammar', 'ngu-phap']);
+let pendingQuizSubView: QuizSubView | null = null;
+
+function extractNormalizedHashKey(rawHash: string): string {
+    return rawHash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+}
+
+export function isGrammarHash(rawHash: string): boolean {
+    return GRAMMAR_HASH_ALIASES.has(extractNormalizedHashKey(rawHash));
+}
+
+export function consumePendingQuizSubView(): QuizSubView | null {
+    const next = pendingQuizSubView;
+    pendingQuizSubView = null;
+    return next;
+}
 
 export class HashRouter {
     private routes = new Set<string>();
@@ -22,6 +40,9 @@ export class HashRouter {
 
     navigate(route: string): void {
         const normalized = this.resolveRoute(route);
+        if (isGrammarHash(route)) {
+            pendingQuizSubView = 'grammar';
+        }
         const targetHash = `#${normalized}`;
         if (window.location.hash.toLowerCase() === targetHash) {
             this.handleRoute();
@@ -31,12 +52,15 @@ export class HashRouter {
     }
 
     private resolveRoute(rawRoute: string): string {
-        const cleaned = rawRoute.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+        const cleaned = extractNormalizedHashKey(rawRoute);
         const mapped = this.aliases.get(cleaned) || cleaned;
         return this.routes.has(mapped) ? mapped : this.defaultRoute;
     }
 
     private handleRoute(): void {
+        if (isGrammarHash(window.location.hash)) {
+            pendingQuizSubView = 'grammar';
+        }
         const activeRoute = this.resolveRoute(window.location.hash);
         this.listener?.(activeRoute);
     }
@@ -44,5 +68,7 @@ export class HashRouter {
 
 export const router = new HashRouter(['home', 'contribute', 'quiz', 'game', 'profile', 'dashboard'], 'home', {
     admin: 'dashboard',
-    account: 'profile'
+    account: 'profile',
+    grammar: 'quiz',
+    'ngu-phap': 'quiz'
 });
