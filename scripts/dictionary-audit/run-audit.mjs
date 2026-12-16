@@ -5,8 +5,9 @@ import { writeXlsxWorkbook } from '../pdf-to-excel/xlsx-writer.mjs';
 import { verifyXlsxWorkbook } from '../pdf-to-excel/verify-xlsx.mjs';
 import { runFullWorkbookAudit } from './audit-engine.mjs';
 import { analyzeGrammarCorpora } from './grammar-analyzer.mjs';
+import { DEFAULT_CORPUS_CACHE_DIR } from './corpus-reader.mjs';
 
-const DEFAULT_CACHE_DIR = 'C:\\Users\\umnuar\\.gemini\\antigravity-cli\\brain\\9f2735a4-e6c4-4737-b370-8a5b0d9f7750\\scratch\\audit_corpus';
+const DEFAULT_CACHE_DIR = DEFAULT_CORPUS_CACHE_DIR;
 
 function pct(count, total) {
     if (!total) return '0.0%';

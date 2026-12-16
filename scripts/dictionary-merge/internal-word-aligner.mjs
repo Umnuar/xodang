@@ -9,10 +9,15 @@ import {
     stripParentheticalNotes,
     stripToSkeleton
 } from '../dictionary-audit/normalizer.mjs';
+import {
+    DEFAULT_CORPUS_CACHE_DIR,
+    forEachVov4ArticleSync,
+    resolveVov4CorpusFile
+} from '../dictionary-audit/corpus-reader.mjs';
 
 const DEFAULT_MERGED_XLSX = 'docs/tu-dien-xo-dang-tong-hop-chuan-hoa.xlsx';
 const DEFAULT_VXD_XLSX = 'docs/tu-dien-viet-xo-dang-2008.xlsx';
-const DEFAULT_CACHE_DIR = 'C:\\Users\\umnuar\\.gemini\\antigravity-cli\\brain\\9f2735a4-e6c4-4737-b370-8a5b0d9f7750\\scratch\\audit_corpus';
+const DEFAULT_CACHE_DIR = DEFAULT_CORPUS_CACHE_DIR;
 
 const EXCLUDED_MULTIMEDIA_CATS = new Set([
     'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
@@ -358,14 +363,13 @@ function runVovPhoneticLinker(vov4CorpusPath, lex, sealang) {
     let vovArticlesIncluded = 0;
     let vovArticlesExcluded = 0;
 
-    if (fs.existsSync(vov4CorpusPath)) {
-        const corpus = JSON.parse(fs.readFileSync(vov4CorpusPath, 'utf8'));
-        const articles = Array.isArray(corpus.articles) ? corpus.articles : [];
-        for (const art of articles) {
+    const resolvedVovPath = vov4CorpusPath ? resolveVov4CorpusFile(vov4CorpusPath) : '';
+    if (resolvedVovPath && fs.existsSync(resolvedVovPath)) {
+        forEachVov4ArticleSync(resolvedVovPath, (art) => {
             const cat = normalizeNfc(art?.category || '');
             if (EXCLUDED_MULTIMEDIA_CATS.has(cat)) {
                 vovArticlesExcluded += 1;
-                continue;
+                return;
             }
             vovArticlesIncluded += 1;
             const sents = Array.isArray(art?.sentences) ? art.sentences : [];
@@ -378,7 +382,7 @@ function runVovPhoneticLinker(vov4CorpusPath, lex, sealang) {
                     tokenCounts.set(tok, (tokenCounts.get(tok) || 0) + 1);
                 }
             }
-        }
+        });
     }
 
     const candidates = [];
@@ -815,7 +819,9 @@ export function runInternalWordAlignment(customOptions = {}) {
     const cacheDir = customOptions.cacheDir || DEFAULT_CACHE_DIR;
     const mergedXlsxPath = customOptions.mergedXlsxPath || DEFAULT_MERGED_XLSX;
     const vxd2008Path = customOptions.vxd2008Path || DEFAULT_VXD_XLSX;
-    const vov4CorpusPath = customOptions.vov4CorpusPath || path.join(cacheDir, 'vov4_corpus.json');
+    const vov4CorpusPath = customOptions.vov4CorpusPath
+        ? resolveVov4CorpusFile(customOptions.vov4CorpusPath)
+        : resolveVov4CorpusFile(cacheDir);
     const sealangPath = customOptions.sealangPath || path.join(cacheDir, 'sealang_sedang.tsv');
     const outputPath = customOptions.outputPath || path.join(cacheDir, 'extracted', 'internal_aligned_words.json');
 

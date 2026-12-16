@@ -7,6 +7,7 @@ import {
     stripToSkeleton,
     tokenizeXoDang
 } from '../dictionary-audit/normalizer.mjs';
+import { forEachVov4ArticleSync, resolveVov4CorpusFile } from '../dictionary-audit/corpus-reader.mjs';
 
 const ALLOWED_SUBGROUPS = /^(?:tơ\s*đrá|todrah|ca\s*dong|kayong|kơtua|mơ\s*nâm|monom)/i;
 const EXCLUDED_EXTERNAL_LANGUAGES = /\b(?:hre|hal|halang|rengao|ren|jeh|cua|hadang|bahnar|jrai)\b/i;
@@ -83,15 +84,15 @@ function ipaToSkeleton(ipa) {
 function buildVovTokenIndex(vov4CorpusPath) {
     const byExact = new Map();
     const byUnified = new Map();
-    if (!fs.existsSync(vov4CorpusPath)) return { byExact, byUnified };
+    const resolvedCorpusPath = vov4CorpusPath ? resolveVov4CorpusFile(vov4CorpusPath) : '';
+    if (!resolvedCorpusPath || !fs.existsSync(resolvedCorpusPath)) return { byExact, byUnified };
     const excludedMultimedia = new Set([
         'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
         'video-clip-hodrue-xuang-video-clip-ca-nhac',
         'rongei-ting-ting-tay-nguyen-dan-ca-tay-nguyen'
     ]);
-    const corpus = JSON.parse(fs.readFileSync(vov4CorpusPath, 'utf8'));
-    for (const art of corpus.articles || []) {
-        if (excludedMultimedia.has(normalizeNfc(art?.category || ''))) continue;
+    forEachVov4ArticleSync(resolvedCorpusPath, (art) => {
+        if (excludedMultimedia.has(normalizeNfc(art?.category || ''))) return;
         for (const s of art.sentences || []) {
             for (const tok of tokenizeXoDang(s)) {
                 const vars = normalizeXoDangVariants(tok);
@@ -102,7 +103,7 @@ function buildVovTokenIndex(vov4CorpusPath) {
                 }
             }
         }
-    }
+    });
     return { byExact, byUnified };
 }
 
