@@ -22,6 +22,32 @@ const CARON_OR_COMBINING_CARON_REGEX = /[ěǒǎǐǔĚǑǍǏǓ\u030C]/;
 const COMBINING_CARON_REGEX = /\u030C/g;
 const APOSTROPHE_VARIANTS_REGEX = /[’‘ʼ`]/g;
 const INTERNAL_HYPHEN_REGEX = /(?<=[\p{L}\p{M}])-(?=[\p{L}\p{M}])/gu;
+const SINGLE_LETTER_CHAR_REGEX = /^\p{L}$/u;
+
+// Pure character-level legacy Central Highlands IME vowel-backslash -> breve mapping (Rule S1)
+const LEGACY_IME_BACKSLASH_REGEX = /([aAeEiIoOuUơƠưƯêÊôÔâÂ])\\/g;
+const LEGACY_IME_BREVE_MAP: Record<string, string> = {
+    a: 'ă',
+    A: 'Ă',
+    e: 'ĕ',
+    E: 'Ĕ',
+    i: 'ĭ',
+    I: 'Ĭ',
+    o: 'ŏ',
+    O: 'Ŏ',
+    u: 'ŭ',
+    U: 'Ŭ',
+    ơ: 'ơ\u0306',
+    Ơ: 'Ơ\u0306',
+    ư: 'ư\u0306',
+    Ư: 'Ư\u0306',
+    ê: 'ê\u0306',
+    Ê: 'Ê\u0306',
+    ô: 'ô\u0306',
+    Ô: 'Ô\u0306',
+    â: 'â\u0306',
+    Â: 'Â\u0306'
+};
 
 // Pure orthographic shape markers for Sedang syllables (presyllable structure Cơ-, preglottal ƀ/'C,
 // breve vowels, or diphthongs with register marks). Token-local only — operates on lowercased keys.
@@ -84,13 +110,13 @@ function hasAlnumFast(str: string): boolean {
     return false;
 }
 
-// Returns true iff every character is guaranteed already in canonical NFC with no caron vowels
-// and no variant apostrophes (skips expensive ICU normalize('NFC') on 99%+ of corpus strings).
+// Returns true iff every character is guaranteed already in canonical NFC with no caron vowels,
+// no variant apostrophes, and no legacy IME markers (\, [, {) — skips expensive normalization on 99%+ of strings.
 function isAlreadyCanonicalOrthography(str: string): boolean {
     for (let i = 0; i < str.length; i += 1) {
         const c = str.charCodeAt(i);
         if (c < 0x80) {
-            if (c === 0x60) return false; // backtick `
+            if (c === 0x60 || c === 0x5c || c === 0x5b || c === 0x7b) return false; // `, \, [, {
             continue;
         }
         // Combining marks or caron precomposed vowels need full NFC/caron normalization
@@ -110,15 +136,87 @@ function isAlreadyCanonicalOrthography(str: string): boolean {
     return true;
 }
 
+/**
+ * Character-level Rule S1: converts unmatched legacy IME bracket (`[` -> `ƀ`, `{` -> `Ƀ`)
+ * immediately preceding a letter, while preserving genuine paired brackets (`[...]`, `{...}`).
+ */
+function replaceUnmatchedLegacyBracket(
+    text: string,
+    openChar: string,
+    closeChar: string,
+    replacementChar: string
+): string {
+    if (text.indexOf(openChar) < 0) return text;
+
+    const openStack: number[] = [];
+    const matchedOpens = new Set<number>();
+
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === openChar) {
+            const prev = i > 0 ? text[i - 1] : '';
+            const prev2 = i > 1 ? text[i - 2] : '';
+            const isMidWord =
+                (prev !== '' && SINGLE_LETTER_CHAR_REGEX.test(prev)) ||
+                prev === "'" ||
+                prev === '’' ||
+                prev === '‘' ||
+                prev === 'ʼ' ||
+                (prev === '-' && prev2 !== '' && SINGLE_LETTER_CHAR_REGEX.test(prev2));
+            if (!isMidWord) {
+                openStack.push(i);
+            }
+        } else if (ch === closeChar && openStack.length > 0) {
+            matchedOpens.add(openStack.pop()!);
+        }
+    }
+
+    let out = '';
+    let changed = false;
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (
+            ch === openChar &&
+            !matchedOpens.has(i) &&
+            i + 1 < text.length &&
+            SINGLE_LETTER_CHAR_REGEX.test(text[i + 1])
+        ) {
+            out += replacementChar;
+            changed = true;
+        } else {
+            out += ch;
+        }
+    }
+    return changed ? out : text;
+}
+
 export function normalizeOrthography(raw: string): string {
     if (!raw) return '';
     if (isAlreadyCanonicalOrthography(raw)) {
         return raw;
     }
-    if (!NON_ASCII_REGEX.test(raw)) {
-        return raw.indexOf('`') >= 0 ? raw.replace(/`/g, "'") : raw;
+
+    let text = NON_ASCII_REGEX.test(raw) ? raw.normalize('NFC') : raw;
+
+    // Rule S1: Legacy Central Highlands IME character conversions (vowel+\ -> breve, unmatched [/{ -> ƀ/Ƀ)
+    if (text.indexOf('\\') >= 0) {
+        text = text.replace(
+            LEGACY_IME_BACKSLASH_REGEX,
+            (match, vowel: string) => LEGACY_IME_BREVE_MAP[vowel] ?? match
+        );
     }
-    let nfc = raw.normalize('NFC');
+    if (text.indexOf('[') >= 0) {
+        text = replaceUnmatchedLegacyBracket(text, '[', ']', 'ƀ');
+    }
+    if (text.indexOf('{') >= 0) {
+        text = replaceUnmatchedLegacyBracket(text, '{', '}', 'Ƀ');
+    }
+
+    if (!NON_ASCII_REGEX.test(text)) {
+        return text.indexOf('`') >= 0 ? text.replace(/`/g, "'") : text;
+    }
+
+    let nfc = text.normalize('NFC');
     if (CARON_OR_COMBINING_CARON_REGEX.test(nfc)) {
         nfc = nfc.normalize('NFD').replace(COMBINING_CARON_REGEX, '\u0306').normalize('NFC');
     }

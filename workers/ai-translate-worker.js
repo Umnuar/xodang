@@ -18,10 +18,20 @@
  */
 
 const MAX_INPUT_CHARS = 2500;
+const MAX_GRAMMAR_RULES = 20;
+const MAX_GRAMMAR_RULE_CHARS = 260;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 45;
 const EDGE_CACHE_TTL_SECONDS = 86_400; // 24 hours
 const ipBuckets = new Map();
+
+function sanitizeGrammarRules(grammarRules) {
+    if (!Array.isArray(grammarRules)) return [];
+    return grammarRules
+        .slice(0, MAX_GRAMMAR_RULES)
+        .map((rule) => String(rule || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, MAX_GRAMMAR_RULE_CHARS))
+        .filter(Boolean);
+}
 
 async function buildEdgeCacheRequest(direction, text, corpusVersion = '', evidenceDigest = '') {
     const normalized = `${corpusVersion}::${evidenceDigest}::${direction}::${text
@@ -33,10 +43,18 @@ async function buildEdgeCacheRequest(direction, text, corpusVersion = '', eviden
     const hex = Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
-    return new Request(`https://cache.xodang-ai-translate.internal/v3/${hex}`, { method: 'GET' });
+    return new Request(`https://cache.xodang-ai-translate.internal/v4/${hex}`, { method: 'GET' });
 }
 
-function summarizeEvidenceDigest(glossary, examples, draft, lockedSentences, segments) {
+function summarizeEvidenceDigest(
+    glossary,
+    examples,
+    draft,
+    lockedSentences,
+    segments,
+    grammarRules = [],
+    grammarVersion = ''
+) {
     const gSig = Array.isArray(glossary)
         ? glossary
               .slice(0, 100)
@@ -67,7 +85,9 @@ function summarizeEvidenceDigest(glossary, examples, draft, lockedSentences, seg
               .join('|')
         : '';
     const dSig = typeof draft === 'string' ? draft.trim() : '';
-    return `${gSig}##${eSig}##${dSig}##${sSig}##${lSig}`;
+    const grSig = sanitizeGrammarRules(grammarRules).join('|');
+    const gvSig = typeof grammarVersion === 'string' ? grammarVersion.trim().slice(0, 32) : '';
+    return `${gSig}##${eSig}##${dSig}##${sSig}##${lSig}##${gvSig}::${grSig}`;
 }
 
 function getEdgeCache() {
@@ -118,7 +138,8 @@ export function buildPrompt(
     examples,
     draft,
     lockedSentences = [],
-    segments = []
+    segments = [],
+    grammarRules = []
 ) {
     const dirLabel =
         direction === 'ethnic_to_viet'
@@ -179,6 +200,9 @@ export function buildPrompt(
               .join('\n')
         : '';
 
+    const cleanGrammarRules = sanitizeGrammarRules(grammarRules);
+    const grammarLines = cleanGrammarRules.map((rule) => `- ${rule}`).join('\n');
+
     // Strictly language-general RAG instructions: ZERO hardcoded vocabulary or proper-noun examples.
     const systemPrompt = [
         'Bạn là chuyên gia dịch thuật song ngữ Xơ Đăng (Sedang) – tiếng Việt dựa trên ngữ liệu truy hồi động (RAG).',
@@ -192,6 +216,11 @@ export function buildPrompt(
     ].join('\n');
 
     const userParts = [`Văn bản gốc:\n${text}`];
+    if (grammarLines) {
+        userParts.push(
+            `Quy tắc ngữ pháp chuẩn truy hồi động (áp dụng cho trật tự từ, thì-thể, bị động và chính tả):\n${grammarLines}`
+        );
+    }
     if (exampleLines) {
         userParts.push(
             `Các cặp câu ví dụ song ngữ tương đồng nhất từ kho từ điển (tham khảo cấu trúc & văn phong):\n${exampleLines}`
@@ -369,6 +398,9 @@ export default {
         const draft = typeof payload?.draft === 'string' ? payload.draft.slice(0, MAX_INPUT_CHARS * 3) : '';
         const lockedSentences = Array.isArray(payload?.lockedSentences) ? payload.lockedSentences.slice(0, 20) : [];
         const segments = Array.isArray(payload?.segments) ? payload.segments.slice(0, 80) : [];
+        const grammarRules = sanitizeGrammarRules(payload?.grammarRules);
+        const grammarVersion =
+            typeof payload?.grammarVersion === 'string' ? payload.grammarVersion.trim().slice(0, 32) : '';
 
         if (!text || text.length > MAX_INPUT_CHARS) {
             return Response.json(
@@ -377,7 +409,7 @@ export default {
             );
         }
 
-        // Scope Edge Cache to corpusVersion + retrieved RAG evidence so corpus updates
+        // Scope Edge Cache to corpusVersion + retrieved RAG evidence + dynamic grammarRules so updates
         // immediately invalidate cached translations while identical shared-Wi-Fi queries hit cache.
         const edgeCache = getEdgeCache();
         let cacheKeyReq = null;
@@ -388,7 +420,9 @@ export default {
                     examples,
                     draft,
                     lockedSentences,
-                    segments
+                    segments,
+                    grammarRules,
+                    grammarVersion
                 );
                 cacheKeyReq = await buildEdgeCacheRequest(direction, text, corpusVersion, evidenceDigest);
                 const cachedResp = await edgeCache.match(cacheKeyReq);
@@ -418,7 +452,16 @@ export default {
             );
         }
 
-        const prompt = buildPrompt(text, direction, glossary, examples, draft, lockedSentences, segments);
+        const prompt = buildPrompt(
+            text,
+            direction,
+            glossary,
+            examples,
+            draft,
+            lockedSentences,
+            segments,
+            grammarRules
+        );
         const providers = [callGemini, callGroq, callCloudflareAi];
         const diagnostics = [];
         let lastStatus = 503;

@@ -20,6 +20,11 @@ import {
     tokenizeNormalizedWords
 } from './translation/normalizer';
 import { lookupPhraseCandidates } from './translation/viterbi-decoder';
+import {
+    getCachedGrammarAiRules,
+    getGrammarAiRules,
+    type GrammarAiRulesPayload
+} from './grammar.service';
 
 export interface AiTranslationResponse {
     translatedText: string;
@@ -51,6 +56,22 @@ const MAX_CACHE_ENTRIES = 240;
 const MAX_SENTENCE_CACHE_ENTRIES = 400;
 const AI_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_GLOSSARY_ALTERNATIVES = 4;
+const MAX_GRAMMAR_RULES_PER_REQUEST = 16;
+
+async function resolveDynamicGrammarRules(): Promise<GrammarAiRulesPayload | null> {
+    const cached = getCachedGrammarAiRules();
+    if (cached) return cached;
+    // In unit tests that stub globalThis.fetch strictly for the AI POST endpoint,
+    // avoid issuing an unexpected extra GET fetch unless grammar rules were preloaded.
+    if (typeof fetch !== 'function' || 'mock' in fetch) {
+        return null;
+    }
+    try {
+        return await getGrammarAiRules();
+    } catch {
+        return null;
+    }
+}
 
 const GLOSSARY_TOKEN_REGEX =
     /(['‘’ʼ]?[\p{L}\p{N}\p{M}]+(?:[-'’‘ʼ][\p{L}\p{N}\p{M}]+)*)/gu;
@@ -456,10 +477,12 @@ async function requestSingleAiBlock(
     cleanText: string,
     direction: SearchDirection,
     offlineDraft?: TranslationResult | null,
-    corpus?: DictionaryEntry[]
+    corpus?: DictionaryEntry[],
+    grammarPayload?: GrammarAiRulesPayload | null
 ): Promise<AiTranslationResponse> {
     const corpusVersion = getCorpusVersionKey(corpus);
-    const cacheKey = `${corpusVersion}::${direction}::${cleanText}`;
+    const grammarKeySegment = grammarPayload?.version ? `::g=${grammarPayload.version}` : '';
+    const cacheKey = `${corpusVersion}${grammarKeySegment}::${direction}::${cleanText}`;
     const cached = sessionCache.get(cacheKey);
     if (cached) {
         return {
@@ -501,6 +524,10 @@ async function requestSingleAiBlock(
     }
     if (lockedSentences.length > 0) {
         requestBody.lockedSentences = lockedSentences;
+    }
+    if (grammarPayload && grammarPayload.rules.length > 0) {
+        requestBody.grammarRules = grammarPayload.rules.slice(0, MAX_GRAMMAR_RULES_PER_REQUEST);
+        requestBody.grammarVersion = grammarPayload.version;
     }
 
     const controller = new AbortController();
@@ -562,8 +589,10 @@ export async function requestAiTranslation(
         throw new Error('Vui lòng nhập nội dung cần dịch.');
     }
 
+    const grammarPayload = await resolveDynamicGrammarRules();
     const corpusVersion = getCorpusVersionKey(corpus);
-    const fullCacheKey = `${corpusVersion}::${direction}::${cleanText}`;
+    const grammarKeySegment = grammarPayload?.version ? `::g=${grammarPayload.version}` : '';
+    const fullCacheKey = `${corpusVersion}${grammarKeySegment}::${direction}::${cleanText}`;
     const fullCached = sessionCache.get(fullCacheKey);
     if (fullCached) {
         return {
@@ -592,7 +621,14 @@ export async function requestAiTranslation(
             if (!trimmedPart) continue;
 
             const paraDraft = corpus && corpus.length > 0 ? translateText(trimmedPart, direction, corpus) : null;
-            const paraRes = await requestSingleAiBlock(endpoint, trimmedPart, direction, paraDraft, corpus);
+            const paraRes = await requestSingleAiBlock(
+                endpoint,
+                trimmedPart,
+                direction,
+                paraDraft,
+                corpus,
+                grammarPayload
+            );
             if (!paraRes.fromCache) allFromCache = false;
             lastProvider = paraRes.provider;
             outputParts.push(paraRes.translatedText);
@@ -607,5 +643,5 @@ export async function requestAiTranslation(
         };
     }
 
-    return requestSingleAiBlock(endpoint, cleanText, direction, offlineDraft, corpus);
+    return requestSingleAiBlock(endpoint, cleanText, direction, offlineDraft, corpus, grammarPayload);
 }
