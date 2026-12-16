@@ -60,8 +60,38 @@ const WORD_CHAR_REGEX = /[\p{L}\p{N}\p{M}]/u;
 const NON_ASCII_REGEX = /[^\x00-\x7f]/;
 const dictionaryIndexCache = new WeakMap<DictionaryEntry[], DictionaryIndex>();
 
+const LEGACY_IME_OR_CARON_REGEX = /[\\[{ěǒǎǐǔĚǑǍǏǓ\u030C]/;
+const LEGACY_VOWEL_SLASH_REGEX = /([aAeEiIoOuUơƠưƯêÊôÔâÂ])\\/g;
+const LEGACY_BREVE_MAP: Record<string, string> = {
+    a: 'ă', A: 'Ă', e: 'ĕ', E: 'Ĕ', i: 'ĭ', I: 'Ĭ', o: 'ŏ', O: 'Ŏ', u: 'ŭ', U: 'Ŭ',
+    'ơ': 'ơ̆', 'Ơ': 'Ơ̆', 'ư': 'ư̆', 'Ư': 'Ư̆', 'ê': 'ê̆', 'Ê': 'Ê̆', 'ô': 'ô̆', 'Ô': 'Ô̆', 'â': 'â̆', 'Â': 'Â̆'
+};
+const UNPAIRED_BRACKET_B_REGEX = /\[(?=[\p{L}](?![^\[\]]*\]))/gu;
+const UNPAIRED_BRACE_B_REGEX = /\{(?=[\p{L}](?![^{}]*\}))/gu;
+
 export function normalizeUnicodeNFC(str: string): string {
     return (str || '').normalize('NFC');
+}
+
+function normalizeSearchQuery(str: string): string {
+    const raw = str || '';
+    if (!raw || !LEGACY_IME_OR_CARON_REGEX.test(raw)) {
+        return normalizeUnicodeNFC(raw);
+    }
+    let out = raw.normalize('NFC');
+    if (out.includes('\\')) {
+        out = out.replace(LEGACY_VOWEL_SLASH_REGEX, (_, v: string) => LEGACY_BREVE_MAP[v] || `${v}\\`);
+    }
+    if (out.includes('[')) {
+        out = out.replace(UNPAIRED_BRACKET_B_REGEX, 'ƀ');
+    }
+    if (out.includes('{')) {
+        out = out.replace(UNPAIRED_BRACE_B_REGEX, 'Ƀ');
+    }
+    if (/[ěǒǎǐǔĚǑǍǏǓ\u030C]/.test(out)) {
+        out = out.normalize('NFD').replace(/\u030C/g, '\u0306').normalize('NFC');
+    }
+    return out.normalize('NFC');
 }
 
 export function stripDiacritics(str: string): string {
@@ -448,7 +478,7 @@ function runPaginatedSearch(
     offset: number,
     limit: number
 ): PaginatedSearchResult {
-    const rawKeyword = normalizeUnicodeNFC(term).toLowerCase().trim();
+    const rawKeyword = normalizeSearchQuery(term).toLowerCase().trim();
     if (!rawKeyword || rawKeyword.length > 100) {
         return { entries: [], total: 0, hasMore: false, nextOffset: 0 };
     }
@@ -600,7 +630,7 @@ export function hasDictionaryMatch(
     direction: SearchDirection,
     dictionary: DictionaryEntry[]
 ): boolean {
-    const rawQuery = normalizeUnicodeNFC(query).toLowerCase().trim();
+    const rawQuery = normalizeSearchQuery(query).toLowerCase().trim();
     if (!rawQuery || rawQuery.length > 100 || dictionary.length === 0) {
         return false;
     }
@@ -643,7 +673,7 @@ export function getSuggestions(
     dictionary: DictionaryEntry[],
     maxResults: number = 8
 ): string[] {
-    const raw = normalizeUnicodeNFC(term).toLowerCase().trim();
+    const raw = normalizeSearchQuery(term).toLowerCase().trim();
     if (!raw || raw.length > 100 || maxResults <= 0) return [];
 
     const isVietToEthnic = direction === 'viet_to_ethnic';

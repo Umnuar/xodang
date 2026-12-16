@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_CONFIG } from '@/shared/constants/config';
 import { normalizeOrthography } from '@/services/translation/normalizer';
 import {
+    getSuggestions,
+    hasDictionaryMatch,
+    searchDictionary,
+    type DictionaryEntry
+} from '@/services/dictionary.service';
+import {
     clearGrammarCache,
     fetchGrammarV4,
     getCachedGrammarAiRules,
@@ -323,6 +329,23 @@ describe('Grammar v4.0 Integration — Normalizer S1-S4, grammar.service & Dynam
             // All cache keys use /v4/ namespace
             expect(cacheKeys.length).toBeGreaterThanOrEqual(3);
             expect(cacheKeys.every((url) => url.includes('/v4/'))).toBe(true);
+        });
+    });
+
+    describe('5. Dictionary card search & suggestions with legacy VOV4 IME queries', () => {
+        const sampleDict: DictionaryEntry[] = [
+            { viet: 'Tay', ethnic: 'kŏ' },
+            { viet: 'Thứ tư', ethnic: 'hai pŭn' },
+            { viet: 'Tham gia', ethnic: 'mot ƀă' }
+        ];
+
+        it('normalizes legacy IME queries in searchDictionary, hasDictionaryMatch, and getSuggestions', () => {
+            expect(searchDictionary('ko\\', 'ethnic_to_viet', sampleDict)[0]?.viet).toBe('Tay');
+            expect(searchDictionary('hai pu\\n', 'ethnic_to_viet', sampleDict)[0]?.viet).toBe('Thứ tư');
+            expect(searchDictionary('mot [ă', 'ethnic_to_viet', sampleDict)[0]?.viet).toBe('Tham gia');
+            expect(hasDictionaryMatch('mot [ă', 'ethnic_to_viet', sampleDict)).toBe(true);
+            expect(getSuggestions('ko\\', 'ethnic_to_viet', sampleDict)).toContain('kŏ');
+            expect(getSuggestions('mot [ă', 'ethnic_to_viet', sampleDict)).toContain('mot ƀă');
         });
     });
 });
