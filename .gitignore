@@ -67,3 +67,7 @@ docs/audit-remediation-plan.md
 docs/rust-optimization-plan.md
 docs/tidy-plan.md
 docs/ux-audit.md
+
+# Local VOV4 & research corpus cache (never commit or deploy to GitHub Pages)
+/data-cache/
+
