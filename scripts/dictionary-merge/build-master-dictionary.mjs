@@ -17,8 +17,9 @@ import {
 import { parseAllStructuredSources } from './source-parsers.mjs';
 import { mineVov4PhrasesAndGrammar } from './vov4-phrase-miner.mjs';
 import { mergeAllXoDangCorpora } from './merge-lexicon.mjs';
+import { DEFAULT_CORPUS_CACHE_DIR, resolveVov4CorpusFile } from '../dictionary-audit/corpus-reader.mjs';
 
-const DEFAULT_CACHE_DIR = 'C:\\Users\\umnuar\\.gemini\\antigravity-cli\\brain\\9f2735a4-e6c4-4737-b370-8a5b0d9f7750\\scratch\\audit_corpus';
+const DEFAULT_CACHE_DIR = DEFAULT_CORPUS_CACHE_DIR;
 
 const EXCLUDED_MULTIMEDIA_CATS = new Set([
     'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
@@ -763,7 +764,9 @@ export function buildMasterDictionaryWorkbook(customOptions = {}) {
     const cacheDir = customOptions.cacheDir || DEFAULT_CACHE_DIR;
     const outputXlsxPath = customOptions.outputXlsxPath || 'docs/tu-dien-xo-dang-tong.xlsx';
 
-    const vov4CorpusPath = path.join(cacheDir, 'vov4_corpus.json');
+    const vov4CorpusPath = customOptions.vov4CorpusPath
+        ? resolveVov4CorpusFile(customOptions.vov4CorpusPath)
+        : resolveVov4CorpusFile(cacheDir);
     const academicPdfData = readJsonIfExists(path.join(cacheDir, 'extracted', 'academic_pdf_entries.json'));
     const internalAligned = readJsonIfExists(path.join(cacheDir, 'extracted', 'internal_aligned_words.json'));
     const vovParallelAligned = readJsonIfExists(path.join(cacheDir, 'extracted', 'vov_parallel_aligned.json'));

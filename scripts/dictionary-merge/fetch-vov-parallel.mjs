@@ -10,8 +10,13 @@ import {
     stripToSkeleton,
     tokenizeXoDang
 } from '../dictionary-audit/normalizer.mjs';
+import {
+    DEFAULT_CORPUS_CACHE_DIR,
+    forEachVov4ArticleSync,
+    resolveVov4CorpusFile
+} from '../dictionary-audit/corpus-reader.mjs';
 
-const DEFAULT_CACHE_DIR = 'C:\\Users\\umnuar\\.gemini\\antigravity-cli\\brain\\9f2735a4-e6c4-4737-b370-8a5b0d9f7750\\scratch\\audit_corpus';
+const DEFAULT_CACHE_DIR = DEFAULT_CORPUS_CACHE_DIR;
 const DEFAULT_XLSX_PATH = 'docs/tu-dien-xo-dang-tong-hop-chuan-hoa.xlsx';
 const USER_AGENT = 'TuDienXoDangResearchHarvester/2.0 (+academic-language-preservation)';
 
@@ -1451,27 +1456,29 @@ function induceAlignmentsForTargets(parallelUnits, targetExtractor, options) {
 
 export function alignVovParallelCorpora(options = {}) {
     const cacheDir = options.cacheDir || DEFAULT_CACHE_DIR;
-    const vov4CorpusPath = options.vov4CorpusPath || path.join(cacheDir, 'vov4_corpus.json');
+    const vov4CorpusPath = options.vov4CorpusPath
+        ? resolveVov4CorpusFile(options.vov4CorpusPath)
+        : resolveVov4CorpusFile(cacheDir);
     const viArticlesPath = options.viArticlesPath || path.join(cacheDir, 'vov_vi_articles.json');
     const xlsxPath = options.xlsxPath || DEFAULT_XLSX_PATH;
     const outPath = options.outPath || path.join(cacheDir, 'extracted', 'vov_parallel_aligned.json');
 
-    const vov4Raw = JSON.parse(fs.readFileSync(vov4CorpusPath, 'utf8'));
     const viRaw = JSON.parse(fs.readFileSync(viArticlesPath, 'utf8'));
     const dict = loadDictionaryResources(xlsxPath);
 
-    const xdAll = Array.isArray(vov4Raw.articles) ? vov4Raw.articles : [];
     const xdPure = [];
+    let xdTotalArticles = 0;
     let xdExcludedMultimedia = 0;
-    for (const art of xdAll) {
+    forEachVov4ArticleSync(vov4CorpusPath, (art) => {
+        xdTotalArticles += 1;
         const cat = normalizeNfc(art.category || '');
         if (EXCLUDED_XD_MULTIMEDIA_CATS.has(cat)) {
             xdExcludedMultimedia += 1;
-            continue;
+            return;
         }
         const title = cleanXdTextForAlignment(art.title || '');
         const sentences = cleanXdSentences(art);
-        if (!title && sentences.length === 0) continue;
+        if (!title && sentences.length === 0) return;
         const fullText = `${title}. ${sentences.join(' ')}`;
         xdPure.push({
             articleId: String(art.articleId || art.url || ''),
@@ -1483,7 +1490,7 @@ export function alignVovParallelCorpora(options = {}) {
             sentences,
             anchors: extractAnchors(fullText, true)
         });
-    }
+    });
 
     const viAll = Array.isArray(viRaw.articles) ? viRaw.articles : [];
     const viClean = [];
@@ -1798,7 +1805,7 @@ export function alignVovParallelCorpora(options = {}) {
     const result = {
         alignedAt: new Date().toISOString(),
         stats: {
-            xdTotalArticles: xdAll.length,
+            xdTotalArticles,
             xdPureArticles: xdPure.length,
             xdExcludedMultimedia,
             viTotalArticles: viClean.length,

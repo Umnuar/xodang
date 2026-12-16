@@ -10,6 +10,7 @@ import {
     stripToSkeleton,
     tokenizeXoDang
 } from './normalizer.mjs';
+import { forEachVov4ArticleSync, resolveVov4CorpusFile } from './corpus-reader.mjs';
 
 function pushMapArray(map, key, val) {
     if (!key) return;
@@ -375,21 +376,13 @@ export function loadReferenceSources(options) {
         'peirosHadangCount'
     );
 
-    const vovPath = path.join(options.cacheDir, 'vov4_corpus.json');
+    const vovPath = resolveVov4CorpusFile(options.vov4CorpusPath || options.cacheDir);
     if (fs.existsSync(vovPath)) {
         const excludedMultimedia = new Set([
             'hodrue-tay-nguyen-bai-hat-hay-tay-nguyen',
             'video-clip-hodrue-xuang-video-clip-ca-nhac',
             'rongei-ting-ting-tay-nguyen-dan-ca-tay-nguyen'
         ]);
-        const corpus = JSON.parse(fs.readFileSync(vovPath, 'utf8'));
-        const articles = (Array.isArray(corpus.articles) ? corpus.articles : []).filter(
-            (a) => !excludedMultimedia.has(normalizeNfc(a?.category || ''))
-        );
-        indices.vovArticlesCount = articles.length;
-        indices.vovSentencesCount = articles.reduce((a, b) => a + (b.sentences?.length || 0), 0);
-        indices.vovWordsCount = articles.reduce((a, b) => a + (b.wordCount || 0), 0);
-
         const bumpVov = (map, key, token, sentence, url, title) => {
             if (!key) return;
             const existing = map.get(key);
@@ -406,10 +399,16 @@ export function loadReferenceSources(options) {
             }
         };
 
-        for (const art of articles) {
+        forEachVov4ArticleSync(vovPath, (art) => {
+            if (excludedMultimedia.has(normalizeNfc(art?.category || ''))) return;
+            indices.vovArticlesCount += 1;
+            const sents = Array.isArray(art.sentences) ? art.sentences : [];
+            indices.vovSentencesCount += sents.length;
+            indices.vovWordsCount += Number(art.wordCount || 0);
+
             const url = normalizeNfc(art.url ?? '');
             const title = normalizeNfc(art.title ?? '');
-            for (const sent of art.sentences || []) {
+            for (const sent of sents) {
                 const sClean = normalizeNfc(sent);
                 for (const tok of tokenizeXoDang(sClean)) {
                     const vars = normalizeXoDangVariants(tok);
@@ -431,7 +430,7 @@ export function loadReferenceSources(options) {
                     }
                 }
             }
-        }
+        });
     }
 
     return indices;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readXlsxWorkbook } from './xlsx-reader.mjs';
 import { normalizeNfc, tokenizeXoDang } from './normalizer.mjs';
+import { forEachVov4ArticleSync, resolveVov4CorpusFile } from './corpus-reader.mjs';
 
 const FEATURE_SPECS = [
     { id: 'pron_1sg_a', category: 'Đại từ', label: 'Ngôi 1 số ít (á / áu)', regex: '(?:^|[^\\p{L}])(?:á|áu)(?=[^\\p{L}]|$)' },
@@ -82,7 +83,7 @@ function cleanForPattern(text) {
 }
 
 function collectSentenceBuckets(options) {
-    const vovPath = path.join(options.cacheDir, 'vov4_corpus.json');
+    const vovPath = resolveVov4CorpusFile(options.vov4CorpusPath || options.cacheDir);
     const vovSentences = [];
     const vovCategoryMap = new Map();
     let vovArticlesCount = 0;
@@ -93,12 +94,9 @@ function collectSentenceBuckets(options) {
             'video-clip-hodrue-xuang-video-clip-ca-nhac',
             'rongei-ting-ting-tay-nguyen-dan-ca-tay-nguyen'
         ]);
-        const corpus = JSON.parse(fs.readFileSync(vovPath, 'utf8'));
-        const articles = (Array.isArray(corpus.articles) ? corpus.articles : []).filter(
-            (a) => !excludedMultimedia.has(normalizeNfc(a?.category || ''))
-        );
-        vovArticlesCount = articles.length;
-        for (const art of articles) {
+        forEachVov4ArticleSync(vovPath, (art) => {
+            if (excludedMultimedia.has(normalizeNfc(art?.category || ''))) return;
+            vovArticlesCount += 1;
             const cat = normalizeNfc(art.category || 'khac');
             const title = normalizeNfc(art.title || '');
             const url = normalizeNfc(art.url || '');
@@ -121,7 +119,7 @@ function collectSentenceBuckets(options) {
                     vi: ''
                 });
             }
-        }
+        });
     }
 
     const wbTarget = readXlsxWorkbook(options.targetPath);
